@@ -21,13 +21,13 @@ def _audit(conn, workspace_id, actor_id, event_type, details):
     conn.execute("INSERT INTO finance_audit_events(id,workspace_id,actor_id,event_type,details_json,event_seq,previous_hash,event_hash,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
         (_uid(),workspace_id,actor_id,event_type,json.dumps(details,sort_keys=True),seq,previous,digest,created))
 
-def create_account(conn, *, workspace_id, code, name, account_type, currency="USD", is_system=False):
+def create_account(conn, *, workspace_id, code, name, account_type, currency="USD", is_system=False, actor_id=None):
     if account_type not in {"asset","liability","equity","revenue","expense"}: raise LedgerError("Invalid account type")
     if not code.strip() or not name.strip() or len(currency)!=3 or not currency.isalpha(): raise LedgerError("Invalid account details")
     account_id=_uid()
     conn.execute("INSERT INTO finance_accounts(id,workspace_id,code,name,account_type,currency,is_system,created_at) VALUES(?,?,?,?,?,?,?,?)",
         (account_id,workspace_id,code.strip(),name.strip(),account_type,currency.upper(),int(is_system),_now()))
-    _audit(conn,workspace_id,None,"finance.account.created",{"account_id":account_id,"code":code.strip(),"account_type":account_type,"currency":currency.upper()})
+    _audit(conn,workspace_id,actor_id,"finance.account.created",{"account_id":account_id,"code":code.strip(),"account_type":account_type,"currency":currency.upper()})
     return account_id
 
 def post_journal_entry(conn, *, workspace_id, actor_id, source_type, source_id, idempotency_key, description, currency, lines, effective_at=None):
