@@ -1525,3 +1525,18 @@ def test_job_event_hash_chain_detects_tampering(client):
         db.execute("UPDATE agent_job_events SET details_json='{}' WHERE job_id=?",(jid,))
     result=verify_job_event_chain(wid,jid)
     assert result['valid'] is False and result['failed_event_id']
+
+
+def test_idempotency_key_reuse_with_different_payload_is_rejected(client):
+    from app.agent_runtime import prepare_job
+    from app.agent_job_store import create_job,JobStoreError
+    data,job=setup_job(client,gated=True)
+    create_job(job,workspace_id=data['workspace_id'],idempotency_key='fixed-key')
+    changed=prepare_job(agent_id='chief-strategy',capability_id='task.suggestions.draft',
+        action='draft_task_suggestions',data_scope='task_context',payload={'objective':'Different approved task'},
+        requested_by=job['requested_by'],agent_specs=[{'id':'chief-strategy','version':'1.0.0'}],
+        capability_catalog=[{'id':'task.suggestions.draft','allowed_data_scopes':['task_context'],
+            'allowed_actions':['draft_task_suggestions'],'human_review_required_actions':['draft_task_suggestions']}],
+        grants={'chief-strategy':['task.suggestions.draft']})
+    with pytest.raises(JobStoreError,match='different job payload'):
+        create_job(changed,workspace_id=data['workspace_id'],idempotency_key='fixed-key')
