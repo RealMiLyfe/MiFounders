@@ -27,10 +27,13 @@ def reserve_request(conn, *, idempotency_key, workspace_id, user_id, venture_id,
     if not price or price["model_status"]!="enabled": raise MeterError("Model or current price version is not enabled")
     if not isinstance(budget_ids,list) or len(budget_ids)<2 or len(set(budget_ids))!=len(budget_ids): raise MeterError("Workspace and platform budgets are both required")
     budgets=[]
+    today=datetime.now(timezone.utc).date()
     for budget_id in budget_ids:
         budget=conn.execute("SELECT * FROM ai_cost_budgets WHERE id=? AND status='active'",(budget_id,)).fetchone()
         if not budget or budget["scope_type"] not in {"workspace","platform"} or (budget["scope_type"]=="workspace" and budget["scope_id"]!=workspace_id) or (budget["scope_type"]=="platform" and budget["scope_id"]!="global"):
             raise MeterError("An active matching workspace/platform budget is required")
+        expected_start=today.isoformat() if budget["period_type"]=="daily" else today.replace(day=1).isoformat()
+        if budget["period_start"]!=expected_start: raise MeterError("Budget period is not the current UTC period")
         budgets.append(budget)
     if not any(b["scope_type"]=="workspace" for b in budgets) or not any(b["scope_type"]=="platform" for b in budgets): raise MeterError("Workspace and platform budgets are both required")
     estimate=estimate_micro_usd(input_tokens,output_token_cap,price["input_micro_usd_per_million"],price["output_micro_usd_per_million"])
