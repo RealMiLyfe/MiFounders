@@ -1130,11 +1130,18 @@ def test_migrations_are_idempotent_and_add_pending_invitation_index(client):
         stamp='2026-12-09T00:00:00+00:00'
         insert_sql="INSERT INTO organization_invitations(id,organization_id,workspace_id,email,role,invited_by,expires_at,created_at) VALUES(?,?,?,?,?,?,?,?)"
         db.execute(insert_sql,('index-first',organization_id,workspace_id,'index-bound@example.com','member',owner_id,stamp,stamp))
+        # A failed statement aborts a PostgreSQL transaction. Isolate the
+        # expected uniqueness violation so the rest of this test can continue
+        # on both PostgreSQL and SQLite.
+        db.execute("SAVEPOINT duplicate_invitation_probe")
         rejected=False
         try:
             db.execute(insert_sql,('index-second',organization_id,workspace_id,'INDEX-BOUND@example.com','member',owner_id,stamp,stamp))
         except Exception:
             rejected=True
+            db.execute("ROLLBACK TO SAVEPOINT duplicate_invitation_probe")
+        finally:
+            db.execute("RELEASE SAVEPOINT duplicate_invitation_probe")
         assert rejected
         db.execute("UPDATE organization_invitations SET revoked_at=? WHERE id='index-first'",(stamp,))
         db.execute(insert_sql,('index-third',organization_id,workspace_id,'index-bound@example.com','member',owner_id,stamp,stamp))
