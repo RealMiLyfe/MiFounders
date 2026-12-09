@@ -73,6 +73,9 @@ def verify_audit_chain(conn, workspace_id):
 def reverse_journal_entry(conn, *, workspace_id, actor_id, entry_id, idempotency_key, reason):
     original=conn.execute("SELECT * FROM finance_journal_entries WHERE id=? AND workspace_id=?",(entry_id,workspace_id)).fetchone()
     if not original: raise LedgerError("Journal entry not found")
+    if original["status"]=="reversed" and original["reversal_of"]:
+        existing=conn.execute("SELECT id FROM finance_journal_entries WHERE id=? AND workspace_id=?",(original["reversal_of"],workspace_id)).fetchone()
+        if existing: return existing["id"]
     if original["status"]!="posted": raise LedgerError("Only a posted entry can be reversed")
     rows=conn.execute("SELECT account_id,debit_minor,credit_minor,memo FROM finance_journal_lines WHERE entry_id=? ORDER BY id",(entry_id,)).fetchall()
     reversal_lines=[{"account_id":r["account_id"],"debit_minor":r["credit_minor"],"credit_minor":r["debit_minor"],"memo":"Reversal: "+r["memo"]} for r in rows]
