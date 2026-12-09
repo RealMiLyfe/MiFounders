@@ -741,6 +741,9 @@ def create_agent_tool_job(body: AgentToolJobIn,
         raise HTTPException(404,"Tool is not registered for execution")
     if not isinstance(body.arguments,dict) or len(json.dumps(body.arguments,default=str))>12000:
         raise HTTPException(422,"Tool arguments must be an object no larger than 12 KB")
+    required=set(tool["arguments"]["required"]); allowed=set(tool["arguments"]["allowed"])
+    if set(body.arguments)-allowed or not required.issubset(body.arguments):
+        raise HTTPException(422,"Tool arguments do not match the registered schema")
     with connect() as conn:
         ws=member_workspace(conn,user["id"],body.workspace_id); owner_required(ws)
         agent=one(conn,"SELECT * FROM agents WHERE id=? AND workspace_id=? AND status='active'",(body.agent_id,body.workspace_id))
