@@ -624,6 +624,24 @@ def division_workflow_catalog(user=Depends(get_user)):
     return {"items": DIVISION_WORKFLOWS, "execution_enabled": False,
             "note": "Each workflow creates a persistent approval-gated job; no external side effects are enabled."}
 
+@app.get("/api/workspaces/{workspace_id}/workforce/registry")
+def workspace_workforce_registry(workspace_id: str, user=Depends(get_user)):
+    with connect() as conn:
+        member_workspace(conn, user["id"], workspace_id)
+        instances = many(conn, "SELECT id,spec_id,name,status,spec_version,custom_specification_id FROM agents WHERE workspace_id=? ORDER BY created_at", (workspace_id,))
+    by_spec = {}
+    for item in instances:
+        by_spec.setdefault(item["spec_id"], []).append(item)
+    registry = []
+    for spec in AGENT_SPECS:
+        registry.append({**spec, "instances": by_spec.get(spec["id"], []),
+                         "workflow": WORKFLOW_BY_DIVISION.get(spec["division"]),
+                         "registered": bool(by_spec.get(spec["id"]))})
+    return {"agents": registry, "capabilities": AGENT_CAPABILITIES,
+            "divisions": DIVISION_WORKFLOWS, "execution_enabled": False,
+            "runtime": "persistent-jobs-with-human-approval"}
+
+
 def _prepare_division_job(workspace_id: str, division_id: str, objective: str, inputs: dict, requested_by: str):
     workflow = WORKFLOW_BY_DIVISION.get(division_id)
     if not workflow:
