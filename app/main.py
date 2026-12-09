@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from email_validator import validate_email, EmailNotValidError
 from pydantic import AfterValidator, BaseModel, Field
 from .db import connect, initialize, one, many
+from .finance_ledger import LedgerError, create_account as create_finance_account, post_journal_entry, reverse_journal_entry, verify_audit_chain
 from .divisions import DIVISIONS
 from .planning_gateway import GatewayUnavailable, generate_plan as generate_ai_plan, settings as planning_gateway_settings
 from .division_workflows import DIVISION_WORKFLOWS, WORKFLOW_BY_DIVISION
@@ -1871,3 +1872,83 @@ def audit_events(workspace_id:str,user=Depends(get_user)):
         ws=member_workspace(conn,user["id"],workspace_id)
         if ws["role"] not in ("owner","admin"): raise HTTPException(403,"Owner/admin role required")
         return many(conn,"SELECT id,event_type,details,created_at,actor_id FROM audit_events WHERE workspace_id=? ORDER BY created_at DESC LIMIT 100",(workspace_id,))
+
+# FIN-1 / FIN-2 authenticated financial foundation APIs.
+@app.post("/api/finance/accounts")
+def finance_create_account(body: dict, user=Depends(get_user)):
+    workspace_id=str(body.get("workspace_id",""))
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id); owner_required(ws)
+        try:
+            account_id=create_finance_account(conn,workspace_id=workspace_id,actor_id=user["id"],code=str(body.get("code","")),
+                name=str(body.get("name","")),account_type=str(body.get("account_type","")),currency=str(body.get("currency","USD")))
+        except LedgerError as exc: raise HTTPException(422,str(exc)) from exc
+        return {"id":account_id,"workspace_id":workspace_id,"status":"active"}
+
+@app.post("/api/finance/journal-entries")
+def finance_post_journal_entry(body: dict, user=Depends(get_user)):
+    workspace_id=str(body.get("workspace_id",""))
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id); owner_required(ws)
+        try:
+            entry_id=post_journal_entry(conn,workspace_id=workspace_id,actor_id=user["id"],source_type=str(body.get("source_type","manual")),
+                source_id=str(body.get("source_id","")),idempotency_key=str(body.get("idempotency_key","")),
+                description=str(body.get("description","")),currency=str(body.get("currency","USD")),lines=body.get("lines",[]),
+                effective_at=body.get("effective_at"))
+        except LedgerError as exc: raise HTTPException(422,str(exc)) from exc
+        audit(conn,user["id"],ws["organization_id"],workspace_id,"finance.journal_api_posted",{"entry_id":entry_id})
+        return {"id":entry_id,"status":"posted","workspace_id":workspace_id}
+
+@app.post("/api/finance/journal-entries/{entry_id}/reverse")
+def finance_reverse_journal_entry(entry_id: str, body: dict, user=Depends(get_user)):
+    workspace_id=str(body.get("workspace_id",""))
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id); owner_required(ws)
+        try:
+            reversal_id=reverse_journal_entry(conn,workspace_id=workspace_id,actor_id=user["id"],entry_id=entry_id,
+                idempotency_key=str(body.get("idempotency_key","")),reason=str(body.get("reason","")))
+        except LedgerError as exc: raise HTTPException(422,str(exc)) from exc
+        audit(conn,user["id"],ws["organization_id"],workspace_id,"finance.journal_api_reversed",{"entry_id":entry_id,"reversal_entry_id":reversal_id})
+        return {"id":reversal_id,"reverses":entry_id,"status":"posted"}
+
+@app.get("/api/finance/journal-entries")
+def finance_list_journal_entries(workspace_id: str, user=Depends(get_user)):
+    with connect() as conn:
+        member_workspace(conn,user["id"],workspace_id)
+        return many(conn,"SELECT id,source_type,source_id,description,currency,status,effective_at,posted_at,posted_by,reversal_of FROM finance_journal_entries WHERE workspace_id=? ORDER BY effective_at DESC LIMIT 200",(workspace_id,))
+
+@app.get("/api/finance/audit/verify")
+def finance_verify_audit(workspace_id: str, user=Depends(get_user)):
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id); owner_required(ws)
+        return verify_audit_chain(conn,workspace_id)
+
+@app.post("/api/ai/budgets")
+def ai_create_workspace_budget(body: dict, user=Depends(get_user)):
+    workspace_id=str(body.get("workspace_id",""))
+    try:
+        limit=int(body.get("limit_micro_usd"))
+        period_type=str(body.get("period_type","monthly"))
+        period_start=str(body.get("period_start",""))
+    except (TypeError,ValueError): raise HTTPException(422,"A positive integer micro-USD limit and valid period are required")
+    if limit<0 or period_type not in {"daily","monthly"} or len(period_start)!=10: raise HTTPException(422,"Invalid AI budget configuration")
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id); owner_required(ws)
+        budget_id=uid()
+        conn.execute("INSERT INTO ai_cost_budgets(id,scope_type,scope_id,period_type,period_start,limit_micro_usd,updated_at) VALUES(?,'workspace',?,?,?,?,?) ON CONFLICT(scope_type,scope_id,period_type,period_start) DO UPDATE SET limit_micro_usd=excluded.limit_micro_usd,updated_at=excluded.updated_at,status='active'",
+            (budget_id,workspace_id,period_type,period_start,limit,now()))
+        row=one(conn,"SELECT * FROM ai_cost_budgets WHERE scope_type='workspace' AND scope_id=? AND period_type=? AND period_start=?",(workspace_id,period_type,period_start))
+        audit(conn,user["id"],ws["organization_id"],workspace_id,"ai.cost_budget.updated",{"budget_id":row["id"],"limit_micro_usd":limit,"period_type":period_type,"period_start":period_start})
+        return row
+
+@app.get("/api/ai/budgets")
+def ai_list_workspace_budgets(workspace_id: str, user=Depends(get_user)):
+    with connect() as conn:
+        member_workspace(conn,user["id"],workspace_id)
+        return many(conn,"SELECT id,scope_type,period_type,period_start,currency,limit_micro_usd,reserved_micro_usd,spent_micro_usd,status FROM ai_cost_budgets WHERE scope_type='workspace' AND scope_id=? ORDER BY period_start DESC",(workspace_id,))
+
+@app.get("/api/ai/usage")
+def ai_workspace_usage(workspace_id: str, user=Depends(get_user)):
+    with connect() as conn:
+        member_workspace(conn,user["id"],workspace_id)
+        return many(conn,"SELECT r.id,r.user_id,r.venture_id,r.agent_id,r.workflow_id,r.task_class,r.status,r.input_tokens,r.actual_input_tokens,r.actual_output_tokens,r.estimated_micro_usd,r.actual_micro_usd,r.created_at,r.settled_at,m.provider,m.model_name FROM ai_model_requests r JOIN model_catalog m ON m.id=r.model_id WHERE r.workspace_id=? ORDER BY r.created_at DESC LIMIT 200",(workspace_id,))
