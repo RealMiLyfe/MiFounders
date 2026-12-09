@@ -50,8 +50,9 @@ def settle_request(conn, *, request_id, input_tokens, output_tokens, provider_re
     reservations=conn.execute("SELECT * FROM ai_cost_reservations WHERE request_id=? ORDER BY budget_id",(request_id,)).fetchall()
     if not row or not reservations: raise MeterError("Request reservation not found")
     if row["status"]!="reserved" or any(r["state"]!="reserved" for r in reservations): raise MeterError("Request has already been settled")
-    if output_tokens>row["output_token_cap"]: raise MeterError("Provider usage exceeds reserved output token cap; mark unreconciled for manual review")
+    if input_tokens>row["input_tokens"] or output_tokens>row["output_token_cap"]: raise MeterError("Provider usage exceeds reserved token caps; mark unreconciled for manual review")
     actual=estimate_micro_usd(input_tokens,output_tokens,row["input_micro_usd_per_million"],row["output_micro_usd_per_million"])
+    if any(actual>r["amount_micro_usd"] for r in reservations): raise MeterError("Actual provider cost exceeds reserved amount; manual reconciliation required")
     for reservation in reservations:
         changed=conn.execute("UPDATE ai_cost_budgets SET reserved_micro_usd=reserved_micro_usd-?,spent_micro_usd=spent_micro_usd+?,updated_at=? WHERE id=? AND reserved_micro_usd>=?",
             (reservation["amount_micro_usd"],actual,_now(),reservation["budget_id"],reservation["amount_micro_usd"]))
