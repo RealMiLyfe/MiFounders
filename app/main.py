@@ -722,7 +722,8 @@ def review_agent_job(job_id: str, body: AgentJobReviewIn, user=Depends(get_user)
             job = review_persisted_job(body.workspace_id, job_id, reviewer_id=user["id"],
                                        decision=body.decision, notes=body.notes)
         except JobStoreError as exc:
-            raise HTTPException(409, str(exc))
+            message = str(exc)
+            raise HTTPException(403 if "cannot approve their own job" in message else 409, message)
         audit(conn, user["id"], ws["organization_id"], body.workspace_id, "agent_job.reviewed",
               {"job_id": job_id, "decision": body.decision, "payload_sha256": job["payload_sha256"]})
         return {"job": job, "execution_enabled": False}
