@@ -18,3 +18,8 @@ Adds migration-backed job persistence and a workspace-scoped service layer. This
 
 ## Deliberate limits
 No authenticated HTTP routes, worker daemon, scheduler, model provider, external tool adapter, or side-effect execution is included. Worker IDs are trusted service identities at this layer; a future worker gateway must authenticate them before exposing claims over a network.
+
+
+## Validation notes
+
+The PostgreSQL invitation uniqueness regression test uses a savepoint to recover from the intentionally rejected duplicate insert. The persistence integration tests share the existing application test module's database-isolation fixture so both SQLite and PostgreSQL exercise the same schema lifecycle. CI remains the source of truth for the pass/fail result.
