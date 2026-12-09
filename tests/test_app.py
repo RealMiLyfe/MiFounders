@@ -1428,6 +1428,8 @@ def test_worker_processes_approved_division_workflow_and_verifies_hash_chain(cli
     agent=client.post('/api/agents',json={'workspace_id':wid,'spec_id':'chief-strategy'}).json()
     job=client.post('/api/divisions/founder-hq/workflows',
         json={'workspace_id':wid,'objective':'Prepare a practical founder weekly plan','inputs':{'week':'next'}}).json()['job']
+    from app.agent_job_store import claim_next_job
+    assert claim_next_job(worker_id='worker-before-approval') is None
     reviewer,reviewer_id=_add_workspace_admin(client,wid,'division-worker-reviewer@example.com')
     approved=reviewer.post(f"/api/agent-jobs/{job['id']}/review",
         json={'workspace_id':wid,'decision':'approve'})
@@ -1551,3 +1553,18 @@ def test_idempotency_key_reuse_with_different_payload_is_rejected(client):
         grants={'chief-strategy':['task.suggestions.draft']})
     with pytest.raises(JobStoreError,match='different job payload'):
         create_job(changed,workspace_id=data['workspace_id'],idempotency_key='fixed-key')
+
+
+def test_staging_preflight_requires_secure_postgres_configuration(monkeypatch):
+    from app.staging_preflight import validate
+    monkeypatch.setenv('MIFOUNDERS_DATABASE_URL','postgresql://worker:secret@db:5432/mifounders')
+    monkeypatch.setenv('MIFOUNDERS_SECRET_KEY','s'*64)
+    monkeypatch.setenv('MIFOUNDERS_PUBLIC_BASE_URL','https://staging.example.test')
+    monkeypatch.setenv('MIFOUNDERS_COOKIE_SECURE','true')
+    monkeypatch.setenv('MIFOUNDERS_ENV','staging')
+    monkeypatch.setenv('MIFOUNDERS_WORKER_ENABLED','true')
+    monkeypatch.setenv('MIFOUNDERS_WORKER_ID','ci-worker')
+    assert validate(worker=True)=={'database':'postgresql','https':True,'worker':True}
+    monkeypatch.setenv('MIFOUNDERS_DATABASE_URL','sqlite:///not-staging.sqlite')
+    with pytest.raises(SystemExit,match='PostgreSQL'):
+        validate(worker=True)
