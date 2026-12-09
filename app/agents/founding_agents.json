@@ -37,7 +37,8 @@
     ],
     "failure_handling": "Stop and request missing context; do not fabricate data.",
     "capability_grants": [
-      "division.workflow.draft"
+      "division.workflow.draft",
+      "workspace.task.create"
     ]
   },
   {
@@ -77,7 +78,8 @@
     ],
     "failure_handling": "Report inaccessible sources and uncertainty.",
     "capability_grants": [
-      "division.workflow.draft"
+      "division.workflow.draft",
+      "workspace.task.create"
     ]
   },
   {
@@ -117,7 +119,8 @@
     ],
     "failure_handling": "Flag unknown regulatory and market conditions for human review.",
     "capability_grants": [
-      "division.workflow.draft"
+      "division.workflow.draft",
+      "workspace.task.create"
     ]
   },
   {
@@ -157,7 +160,8 @@
     ],
     "failure_handling": "Stop analysis on missing or inconsistent source records; request an accountant when appropriate.",
     "capability_grants": [
-      "division.workflow.draft"
+      "division.workflow.draft",
+      "workspace.task.create"
     ]
   },
   {
@@ -197,7 +201,8 @@
     ],
     "failure_handling": "Request brand facts and claims evidence; do not invent testimonials.",
     "capability_grants": [
-      "division.workflow.draft"
+      "division.workflow.draft",
+      "workspace.task.create"
     ]
   },
   {
@@ -236,7 +241,8 @@
     ],
     "failure_handling": "Flag missing consent or contact data; stop outreach.",
     "capability_grants": [
-      "division.workflow.draft"
+      "division.workflow.draft",
+      "workspace.task.create"
     ]
   },
   {
@@ -276,7 +282,8 @@
     ],
     "failure_handling": "Escalate safety, compliance, or service continuity concerns.",
     "capability_grants": [
-      "division.workflow.draft"
+      "division.workflow.draft",
+      "workspace.task.create"
     ]
   },
   {
@@ -315,7 +322,8 @@
     ],
     "failure_handling": "Pause when protected or sensitive personal information is encountered.",
     "capability_grants": [
-      "division.workflow.draft"
+      "division.workflow.draft",
+      "workspace.task.create"
     ]
   },
   {
@@ -354,7 +362,8 @@
     ],
     "failure_handling": "Escalate permission ambiguity to workspace owner.",
     "capability_grants": [
-      "division.workflow.draft"
+      "division.workflow.draft",
+      "workspace.task.create"
     ]
   },
   {
@@ -393,7 +402,8 @@
     ],
     "failure_handling": "Default closed on unknown errors; provide operator review steps.",
     "capability_grants": [
-      "division.workflow.draft"
+      "division.workflow.draft",
+      "workspace.task.create"
     ]
   },
   {
@@ -432,7 +442,8 @@
     ],
     "failure_handling": "Escalate legal or compliance determinations to qualified counsel.",
     "capability_grants": [
-      "division.workflow.draft"
+      "division.workflow.draft",
+      "workspace.task.create"
     ]
   },
   {
@@ -471,7 +482,8 @@
     ],
     "failure_handling": "Display unavailable metrics as unavailable, never fill gaps with estimates.",
     "capability_grants": [
-      "division.workflow.draft"
+      "division.workflow.draft",
+      "workspace.task.create"
     ]
   }
 ]
