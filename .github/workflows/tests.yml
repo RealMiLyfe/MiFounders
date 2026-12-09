@@ -40,3 +40,5 @@ jobs:
         env:
           MIFOUNDERS_DATABASE_URL: postgresql://mifounders_app_test:ci-app-password@localhost:5432/mifounders_app_test
         run: python -m pytest -q
+      - name: Build application and worker container
+        run: docker build --pull -t mifounders-ci:${{ github.sha }} .
