@@ -1,6 +1,6 @@
 # MiLyfe: MiFounders — v0.9.0-dev (unreleased)
 
-MiFounders is an independent product codebase and does not depend on MiLyfe runtime services. The current working-tree target is v0.9 private-beta readiness, not an official release. The released v0.2.0 artifacts remain unchanged. The official brand asset is retained at `app/static/official-logo.webp`.
+MiFounders is an independent product codebase and does not depend on MiLyfe runtime services. The current working-tree target is v0.9 private-beta readiness, not an official release. The released v0.2.0 artifacts remain unchanged. The original `app/static/official-logo.webp` binary asset is not included in this GitHub import yet. The Dropbox ZIP text-extraction path exposed source text but not binary bytes; restore that asset from the original archive before treating the UI asset set as complete.
 
 ## Released v0.2.0 foundation
 
