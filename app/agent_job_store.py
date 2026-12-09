@@ -1,4 +1,4 @@
-"""Persistent, workspace-scoped AI Workforce job storage; no tool execution."""
+"""Persistent, workspace-scoped AI Workforce job storage, leases, retries, and audit events."""
 from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -92,7 +92,7 @@ def claim_job(workspace_id,job_id,*,worker_id,lease_seconds=60):
         row=one(db,"SELECT id FROM agent_jobs WHERE workspace_id=? AND id=?",(workspace_id,job_id))
         if not row: raise JobStoreError("Job not found.")
         cur=db.execute("""UPDATE agent_jobs SET status='running',lease_worker_id=?,lease_expires_at=?,attempt=attempt+1,available_at=NULL,updated_at=?
-        WHERE workspace_id=? AND id=? AND status='queued' AND (available_at IS NULL OR available_at<=?)""",(worker_id,expires,stamp,workspace_id,job_id,stamp))
+        WHERE workspace_id=? AND id=? AND ((status='queued' AND (available_at IS NULL OR available_at<=?)) OR (status='running' AND lease_expires_at<=?))""",(worker_id,expires,stamp,workspace_id,job_id,stamp,stamp))
         if cur.rowcount!=1: raise JobStoreError("Job is not queued or its lease is still active.")
         _event(db,workspace_id,job_id,worker_id,"job.claimed",{"worker_id":worker_id,"lease_expires_at":expires})
         return _decode(one(db,"SELECT * FROM agent_jobs WHERE workspace_id=? AND id=?",(workspace_id,job_id)))
