@@ -17,6 +17,7 @@ from .divisions import DIVISIONS
 from .planning_gateway import GatewayUnavailable, generate_plan as generate_ai_plan, settings as planning_gateway_settings
 from .division_workflows import DIVISION_WORKFLOWS, WORKFLOW_BY_DIVISION
 from .agent_runtime import prepare_job, RuntimePolicyError
+from .tool_executor import TOOLS as REGISTERED_TOOLS
 from .agent_job_store import (JobStoreError, create_job as persist_agent_job, get_job as read_agent_job,
     list_jobs as read_agent_jobs, list_job_events as read_agent_job_events,
     review_job as review_persisted_job, claim_job as claim_persisted_job,
@@ -445,6 +446,12 @@ class WorkerCompleteIn(BaseModel):
 class WorkerFailIn(BaseModel):
     workspace_id: str
     error_code: str = Field(min_length=1, max_length=80)
+class AgentToolJobIn(BaseModel):
+    workspace_id: str
+    agent_id: str
+    tool_name: Literal["workspace.task.create"]
+    arguments: dict
+
 
 class AgentSpecDraftIn(BaseModel):
     name: str = Field(min_length=2, max_length=120)
@@ -715,6 +722,48 @@ def get_agent_job_events(job_id: str, workspace_id: str, user=Depends(get_user))
     if not read_agent_job(workspace_id, job_id):
         raise HTTPException(404, "Agent job not found")
     return read_agent_job_events(workspace_id, job_id)
+
+@app.get("/api/agent-jobs/{job_id}/verify-audit")
+def verify_agent_job_audit(job_id: str, workspace_id: str, user=Depends(get_user)):
+    with connect() as conn:
+        member_workspace(conn,user["id"],workspace_id)
+    if not read_agent_job(workspace_id,job_id):
+        raise HTTPException(404,"Agent job not found")
+    from .agent_job_store import verify_job_event_chain
+    return verify_job_event_chain(workspace_id,job_id)
+
+@app.post("/api/agent-tools/jobs",status_code=201)
+def create_agent_tool_job(body: AgentToolJobIn,
+                          idempotency_key: Optional[str]=Header(default=None,alias="Idempotency-Key"),
+                          user=Depends(get_user)):
+    tool=next((item for item in REGISTERED_TOOLS if item["id"]==body.tool_name),None)
+    if not tool or not tool.get("human_approval_required"):
+        raise HTTPException(404,"Tool is not registered for execution")
+    if not isinstance(body.arguments,dict) or len(json.dumps(body.arguments,default=str))>12000:
+        raise HTTPException(422,"Tool arguments must be an object no larger than 12 KB")
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],body.workspace_id); owner_required(ws)
+        agent=one(conn,"SELECT * FROM agents WHERE id=? AND workspace_id=? AND status='active'",(body.agent_id,body.workspace_id))
+        if not agent: raise HTTPException(404,"Active workspace agent not found")
+        spec=next((item for item in AGENT_SPECS if item["id"]==agent["spec_id"]),None)
+        if not spec or agent["spec_version"]!=spec["version"]:
+            raise HTTPException(409,"Agent specification is unavailable or has changed")
+        capability_id="workspace.task.create"
+        try:
+            prepared=prepare_job(agent_id=spec["id"],capability_id=capability_id,action=tool["action"],
+                data_scope=tool["data_scope"],payload={"tool_name":tool["id"],"arguments":body.arguments},
+                requested_by=user["id"],agent_specs=AGENT_SPECS,capability_catalog=AGENT_CAPABILITIES,
+                grants={spec["id"]:spec.get("capability_grants",[])})
+        except RuntimePolicyError as exc:
+            raise HTTPException(403,str(exc))
+        prepared["agent_id"]=agent["id"]; prepared["agent_version"]=agent["spec_version"]
+        try:
+            job=persist_agent_job(prepared,workspace_id=body.workspace_id,idempotency_key=idempotency_key)
+        except JobStoreError as exc:
+            raise HTTPException(409,str(exc))
+        audit(conn,user["id"],ws["organization_id"],body.workspace_id,"agent_tool.proposed",
+              {"job_id":job["id"],"agent_id":agent["id"],"tool_id":tool["id"],"payload_sha256":job["payload_sha256"]})
+        return {"job":job,"tool":tool,"execution_enabled":False,"approval_required":True}
 
 @app.post("/api/agent-jobs/{job_id}/review")
 def review_agent_job(job_id: str, body: AgentJobReviewIn, user=Depends(get_user)):
