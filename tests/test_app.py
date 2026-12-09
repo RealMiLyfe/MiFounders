@@ -48,7 +48,7 @@ def register(c, email="founder@example.com"):
 
 def test_health_and_auth_workspace(client):
     assert client.get('/health').json()['version']=='0.9.0-dev'
-    ready=client.get('/ready'); assert ready.status_code==200 and ready.json()['status']=='ready' and ready.json()['migrations_applied']==13
+    ready=client.get('/ready'); assert ready.status_code==200 and ready.json()['status']=='ready' and ready.json()['migrations_applied']==15
     data=register(client)
     me=client.get('/api/auth/me').json()
     assert me['user']['email']=='founder@example.com'
@@ -416,7 +416,7 @@ def test_migrations_are_versioned(client):
     from app.db import connect, many, DATABASE_URL
     with connect() as db:
         versions=many(db,'SELECT version FROM schema_migrations ORDER BY version')
-        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs']
+        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit']
         if DATABASE_URL.startswith(("postgresql://", "postgres://")):
             table= db.execute("SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='auth_rate_limits'").fetchone()
         else:
@@ -1124,7 +1124,7 @@ def test_migrations_are_idempotent_and_add_pending_invitation_index(client):
         else:
             index_row=db.execute("SELECT name FROM sqlite_master WHERE type='index' AND name='uq_org_invitations_pending_email'").fetchone()
         assert index_row is not None
-        assert len(versions)==len(set(versions)) and versions[-1]=='0013_agent_workforce_jobs'
+        assert len(versions)==len(set(versions)) and versions[-1]=='0015_agent_tool_execution_audit'
         organization_id=db.execute('SELECT organization_id FROM workspaces WHERE id=?',(workspace_id,)).fetchone()['organization_id']
         owner_id=db.execute("SELECT id FROM users WHERE email='founder@example.com'").fetchone()['id']
         stamp='2026-12-09T00:00:00+00:00'
@@ -1407,3 +1407,115 @@ def test_worker_gateway_fails_closed_without_configured_secret(client,monkeypatc
     with TestClient(app) as anonymous:
         assert anonymous.get('/api/divisions/workflows').status_code==401
         assert anonymous.get(f"/api/workspaces/{data['workspace_id']}/workforce/registry").status_code==401
+
+
+def _add_workspace_admin(client, workspace_id, email):
+    with TestClient(app) as reviewer:
+        register(reviewer,email)
+        reviewer_id=reviewer.get('/api/auth/me').json()['user']['id']
+        from app.db import connect
+        with connect() as db:
+            org=db.execute('SELECT organization_id FROM workspaces WHERE id=?',(workspace_id,)).fetchone()['organization_id']
+            db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,'admin')",(reviewer_id,org))
+        return reviewer,reviewer_id
+
+
+def test_worker_processes_approved_division_workflow_and_verifies_hash_chain(client):
+    from app.worker import run_once
+    from app.agent_job_store import get_job,verify_job_event_chain
+    data=register(client,'division-worker-owner@example.com')
+    wid=data['workspace_id']
+    agent=client.post('/api/agents',json={'workspace_id':wid,'spec_id':'chief-strategy'}).json()
+    job=client.post('/api/divisions/founder-hq/workflows',
+        json={'workspace_id':wid,'objective':'Prepare a practical founder weekly plan','inputs':{'week':'next'}}).json()['job']
+    reviewer,reviewer_id=_add_workspace_admin(client,wid,'division-worker-reviewer@example.com')
+    approved=reviewer.post(f"/api/agent-jobs/{job['id']}/review",
+        json={'workspace_id':wid,'decision':'approve'})
+    assert approved.status_code==200
+    assert run_once(worker_id='worker-test-division') is True
+    done=get_job(wid,job['id'])
+    assert done['status']=='succeeded'
+    assert done['result']['kind']=='division_workflow_draft'
+    assert done['result']['workflow_version']=='1.0.0'
+    assert done['result']['execution_note'].startswith('Deterministic workflow draft')
+    assert verify_job_event_chain(wid,job['id'])['valid'] is True
+    assert len(client.get(f"/api/agent-jobs/{job['id']}/events",params={'workspace_id':wid}).json())>=4
+
+
+def test_worker_executes_approved_task_tool_once_with_audit_receipt(client):
+    from app.worker import run_once
+    from app.agent_job_store import get_job,verify_job_event_chain
+    from app.tool_executor import execute_approved_job
+    data=register(client,'task-tool-owner@example.com')
+    wid=data['workspace_id']
+    agent=client.post('/api/agents',json={'workspace_id':wid,'spec_id':'operations'}).json()
+    proposed=client.post('/api/agent-tools/jobs',json={
+        'workspace_id':wid,'agent_id':agent['id'],'tool_name':'workspace.task.create',
+        'arguments':{'title':'Review weekly operating checklist','description':'Created only after approval',
+                     'division_id':'operations-center','priority':'high'}})
+    assert proposed.status_code==201,proposed.text
+    job=proposed.json()['job']
+    assert job['status']=='awaiting_approval'
+    assert proposed.json()['approval_required'] is True
+    try:
+        execute_approved_job(wid,job['id'])
+        assert False,'unapproved job must not execute'
+    except Exception as exc:
+        assert getattr(exc,'code',None)=='approval_required'
+    reviewer,_=_add_workspace_admin(client,wid,'task-tool-reviewer@example.com')
+    approved=reviewer.post(f"/api/agent-jobs/{job['id']}/review",
+        json={'workspace_id':wid,'decision':'approve','notes':'Approved internal task creation'})
+    assert approved.status_code==200
+    assert run_once(worker_id='worker-test-tools') is True
+    done=get_job(wid,job['id'])
+    assert done['status']=='succeeded'
+    result=done['result']
+    assert result['kind']=='task_created' and result['title']=='Review weekly operating checklist'
+    replay=execute_approved_job(wid,job['id'])
+    assert replay==result
+    with connect() as db:
+        rows=db.execute('SELECT id FROM tasks WHERE workspace_id=? AND title=?',(wid,result['title'])).fetchall()
+        receipts=db.execute('SELECT job_id FROM agent_tool_executions WHERE job_id=?',(job['id'],)).fetchall()
+        audit_rows=db.execute("SELECT id FROM audit_events WHERE workspace_id=? AND event_type='agent_tool.task_created'",(wid,)).fetchall()
+    assert len(rows)==1 and len(receipts)==1 and len(audit_rows)==1
+    assert verify_job_event_chain(wid,job['id'])['valid'] is True
+
+
+def test_worker_retry_backoff_lease_recovery_and_dead_letter(client):
+    from app.agent_job_store import create_job,claim_next_job,fail_job,get_job,recover_expired_jobs,verify_job_event_chain
+    data,prepared=setup_job(client,gated=False)
+    saved=create_job(prepared,workspace_id=data['workspace_id'])
+    wid=data['workspace_id']; jid=saved['id']
+    claimed=claim_next_job(worker_id='recovery-test',lease_seconds=30)
+    assert claimed and claimed['id']==jid and claimed['attempt']==1
+    with connect() as db:
+        db.execute("UPDATE agent_jobs SET lease_expires_at='2000-01-01T00:00:00+00:00' WHERE id=?",(jid,))
+    assert recover_expired_jobs(worker_id='recovery-test')==[jid]
+    recovered=get_job(wid,jid)
+    assert recovered['status']=='queued' and recovered['lease'] is None
+    with connect() as db:
+        db.execute("UPDATE agent_jobs SET available_at='2000-01-01T00:00:00+00:00' WHERE id=?",(jid,))
+    second=claim_next_job(worker_id='recovery-test',lease_seconds=30)
+    assert second['attempt']==2
+    retry=fail_job(wid,jid,worker_id='recovery-test',error_code='temporary_failure',retryable=True)
+    assert retry['status']=='queued' and retry['dead_lettered_at'] is None
+    with connect() as db:
+        db.execute("UPDATE agent_jobs SET available_at='2000-01-01T00:00:00+00:00' WHERE id=?",(jid,))
+    third=claim_next_job(worker_id='recovery-test',lease_seconds=30)
+    assert third['attempt']==3
+    dead=fail_job(wid,jid,worker_id='recovery-test',error_code='still_failing',retryable=True)
+    assert dead['status']=='failed' and dead['dead_lettered_at']
+    assert verify_job_event_chain(wid,jid)['valid'] is True
+    assert any(e['event_type']=='job.dead_lettered' for e in client.get(f"/api/agent-jobs/{jid}/events",params={'workspace_id':wid}).json())
+
+
+def test_job_event_hash_chain_detects_tampering(client):
+    from app.agent_job_store import create_job,verify_job_event_chain
+    data,prepared=setup_job(client,gated=False)
+    saved=create_job(prepared,workspace_id=data['workspace_id'])
+    wid=data['workspace_id']; jid=saved['id']
+    assert verify_job_event_chain(wid,jid)['valid'] is True
+    with connect() as db:
+        db.execute("UPDATE agent_job_events SET details_json='{}' WHERE job_id=?",(jid,))
+    result=verify_job_event_chain(wid,jid)
+    assert result['valid'] is False and result['failed_event_id']
