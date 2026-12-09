@@ -21,35 +21,42 @@ def reserve_request(conn, *, idempotency_key, workspace_id, user_id, venture_id,
     price=conn.execute("SELECT p.*,m.status AS model_status FROM model_price_versions p JOIN model_catalog m ON m.id=p.model_id WHERE p.id=? AND p.model_id=? AND p.effective_from<=? AND (p.effective_to IS NULL OR p.effective_to>?)",
         (price_version_id,model_id,_now(),_now())).fetchone()
     if not price or price["model_status"]!="enabled": raise MeterError("Model or current price version is not enabled")
-    budget=conn.execute("SELECT * FROM ai_cost_budgets WHERE id=? AND status='active'",(budget_id,)).fetchone()
-    if not budget or budget["scope_type"] not in {"workspace","platform"} or (budget["scope_type"]=="workspace" and budget["scope_id"]!=workspace_id):
-        raise MeterError("An active matching workspace/platform budget is required")
+    if not isinstance(budget_ids,list) or len(budget_ids)<2 or len(set(budget_ids))!=len(budget_ids): raise MeterError("Workspace and platform budgets are both required")
+    budgets=[]
+    for budget_id in budget_ids:
+        budget=conn.execute("SELECT * FROM ai_cost_budgets WHERE id=? AND status='active'",(budget_id,)).fetchone()
+        if not budget or budget["scope_type"] not in {"workspace","platform"} or (budget["scope_type"]=="workspace" and budget["scope_id"]!=workspace_id) or (budget["scope_type"]=="platform" and budget["scope_id"]!="global"):
+            raise MeterError("An active matching workspace/platform budget is required")
+        budgets.append(budget)
+    if not any(b["scope_type"]=="workspace" for b in budgets) or not any(b["scope_type"]=="platform" for b in budgets): raise MeterError("Workspace and platform budgets are both required")
     estimate=estimate_micro_usd(input_tokens,output_token_cap,price["input_micro_usd_per_million"],price["output_micro_usd_per_million"])
-    if budget["spent_micro_usd"]+budget["reserved_micro_usd"]+estimate>budget["limit_micro_usd"]: raise MeterError("AI spend budget exceeded")
+    for budget in budgets:
+        if budget["spent_micro_usd"]+budget["reserved_micro_usd"]+estimate>budget["limit_micro_usd"]: raise MeterError("AI spend budget exceeded")
     request_id=_uid(); stamp=_now()
-    conn.execute("UPDATE ai_cost_budgets SET reserved_micro_usd=reserved_micro_usd+?,updated_at=? WHERE id=? AND status='active' AND spent_micro_usd+reserved_micro_usd+?<=limit_micro_usd",
-        (estimate,stamp,budget_id,estimate))
-    updated=conn.execute("SELECT reserved_micro_usd FROM ai_cost_budgets WHERE id=?",(budget_id,)).fetchone()
-    if not updated: raise MeterError("Budget reservation failed")
+    for budget in budgets:
+        changed=conn.execute("UPDATE ai_cost_budgets SET reserved_micro_usd=reserved_micro_usd+?,updated_at=? WHERE id=? AND status='active' AND spent_micro_usd+reserved_micro_usd+?<=limit_micro_usd",
+            (estimate,stamp,budget["id"],estimate))
+        if changed.rowcount!=1: raise MeterError("Budget reservation failed; transaction must be rolled back")
     conn.execute("INSERT INTO ai_model_requests(id,idempotency_key,workspace_id,user_id,venture_id,agent_id,workflow_id,model_id,price_version_id,task_class,status,input_tokens,output_token_cap,estimated_micro_usd,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (request_id,idempotency_key,workspace_id,user_id,venture_id,agent_id,workflow_id,model_id,price_version_id,task_class,"reserved",input_tokens,output_token_cap,estimate,stamp))
-    conn.execute("INSERT INTO ai_cost_reservations(id,request_id,budget_id,amount_micro_usd,state,created_at) VALUES(?,?,?,?,?,?)",
-        (_uid(),request_id,budget_id,estimate,"reserved",stamp))
+    for budget in budgets:
+        conn.execute("INSERT INTO ai_cost_reservations(id,request_id,budget_id,amount_micro_usd,state,created_at) VALUES(?,?,?,?,?,?)",
+            (_uid(),request_id,budget["id"],estimate,"reserved",stamp))
     return request_id
 
 def settle_request(conn, *, request_id, input_tokens, output_tokens, provider_receipt_id=None):
     if any(isinstance(v,bool) or not isinstance(v,int) or v<0 for v in (input_tokens,output_tokens)): raise MeterError("Actual token counts must be non-negative integers")
     row=conn.execute("SELECT r.*,p.input_micro_usd_per_million,p.output_micro_usd_per_million FROM ai_model_requests r JOIN model_price_versions p ON p.id=r.price_version_id WHERE r.id=?",(request_id,)).fetchone()
-    reservation=conn.execute("SELECT * FROM ai_cost_reservations WHERE request_id=?",(request_id,)).fetchone()
-    if not row or not reservation: raise MeterError("Request reservation not found")
-    if row["status"]!="reserved" or reservation["state"]!="reserved": raise MeterError("Request has already been settled")
+    reservations=conn.execute("SELECT * FROM ai_cost_reservations WHERE request_id=? ORDER BY budget_id",(request_id,)).fetchall()
+    if not row or not reservations: raise MeterError("Request reservation not found")
+    if row["status"]!="reserved" or any(r["state"]!="reserved" for r in reservations): raise MeterError("Request has already been settled")
     if output_tokens>row["output_token_cap"]: raise MeterError("Provider usage exceeds reserved output token cap; mark unreconciled for manual review")
     actual=estimate_micro_usd(input_tokens,output_tokens,row["input_micro_usd_per_million"],row["output_micro_usd_per_million"])
-    budget=conn.execute("SELECT * FROM ai_cost_budgets WHERE id=?",(reservation["budget_id"],)).fetchone()
-    if not budget: raise MeterError("Budget ledger missing")
-    conn.execute("UPDATE ai_cost_budgets SET reserved_micro_usd=reserved_micro_usd-?,spent_micro_usd=spent_micro_usd+?,updated_at=? WHERE id=? AND reserved_micro_usd>=?",
-        (reservation["amount_micro_usd"],actual,_now(),budget["id"],reservation["amount_micro_usd"]))
-    conn.execute("UPDATE ai_cost_reservations SET state='captured',settled_at=? WHERE id=? AND state='reserved'",(_now(),reservation["id"]))
+    for reservation in reservations:
+        changed=conn.execute("UPDATE ai_cost_budgets SET reserved_micro_usd=reserved_micro_usd-?,spent_micro_usd=spent_micro_usd+?,updated_at=? WHERE id=? AND reserved_micro_usd>=?",
+            (reservation["amount_micro_usd"],actual,_now(),reservation["budget_id"],reservation["amount_micro_usd"]))
+        if changed.rowcount!=1: raise MeterError("Budget settlement failed; transaction must be rolled back")
+        conn.execute("UPDATE ai_cost_reservations SET state='captured',settled_at=? WHERE id=? AND state='reserved'",(_now(),reservation["id"]))
     conn.execute("UPDATE ai_model_requests SET status='succeeded',actual_input_tokens=?,actual_output_tokens=?,actual_micro_usd=?,provider_request_id=?,settled_at=? WHERE id=? AND status='reserved'",
         (input_tokens,output_tokens,actual,provider_receipt_id,_now(),request_id))
     conn.execute("INSERT INTO ai_usage_settlements(id,request_id,provider_receipt_id,input_tokens,output_tokens,actual_micro_usd,price_version_id,created_at) VALUES(?,?,?,?,?,?,?,?)",
@@ -58,10 +65,12 @@ def settle_request(conn, *, request_id, input_tokens, output_tokens, provider_re
 
 def release_request(conn, *, request_id, error_code="provider_failed"):
     row=conn.execute("SELECT * FROM ai_model_requests WHERE id=?",(request_id,)).fetchone()
-    reservation=conn.execute("SELECT * FROM ai_cost_reservations WHERE request_id=?",(request_id,)).fetchone()
-    if not row or not reservation: raise MeterError("Request reservation not found")
-    if row["status"]!="reserved" or reservation["state"]!="reserved": raise MeterError("Request has already been settled")
-    conn.execute("UPDATE ai_cost_budgets SET reserved_micro_usd=reserved_micro_usd-?,updated_at=? WHERE id=? AND reserved_micro_usd>=?",
-        (reservation["amount_micro_usd"],_now(),reservation["budget_id"],reservation["amount_micro_usd"]))
-    conn.execute("UPDATE ai_cost_reservations SET state='released',settled_at=? WHERE id=? AND state='reserved'",(_now(),reservation["id"]))
+    reservations=conn.execute("SELECT * FROM ai_cost_reservations WHERE request_id=? ORDER BY budget_id",(request_id,)).fetchall()
+    if not row or not reservations: raise MeterError("Request reservation not found")
+    if row["status"]!="reserved" or any(r["state"]!="reserved" for r in reservations): raise MeterError("Request has already been settled")
+    for reservation in reservations:
+        changed=conn.execute("UPDATE ai_cost_budgets SET reserved_micro_usd=reserved_micro_usd-?,updated_at=? WHERE id=? AND reserved_micro_usd>=?",
+            (reservation["amount_micro_usd"],_now(),reservation["budget_id"],reservation["amount_micro_usd"]))
+        if changed.rowcount!=1: raise MeterError("Budget release failed; transaction must be rolled back")
+        conn.execute("UPDATE ai_cost_reservations SET state='released',settled_at=? WHERE id=? AND state='reserved'",(_now(),reservation["id"]))
     conn.execute("UPDATE ai_model_requests SET status='failed',error_code=?,settled_at=? WHERE id=? AND status='reserved'",(error_code[:100],_now(),request_id))
