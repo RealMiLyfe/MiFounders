@@ -51,8 +51,11 @@ def _check_execution_policy(db, job):
         raise ToolExecutionError("capability_policy_denied","The action or data scope is outside the capability catalog.")
     if job["action"] not in capability.get("human_review_required_actions",[]):
         raise ToolExecutionError("approval_policy_missing","Tool actions must be explicitly configured to require human review.")
-    tool=next((item for item in TOOLS if item["action"]==job["action"]),None)
-    if not tool or not tool.get("human_approval_required") or tool["id"]!=job.get("payload",{}).get("tool_name",tool["id"] if job["action"]=="draft_division_workflow" else None):
+    if not job.get("lease_worker_id") or not job.get("lease_expires_at") or job["lease_expires_at"]<=_now():
+        raise ToolExecutionError("worker_lease_expired","A live worker lease is required.")
+    expected_tool_id="division.workflow.draft" if job["action"]=="draft_division_workflow" else job.get("payload",{}).get("tool_name")
+    tool=TOOL_BY_ID.get(expected_tool_id)
+    if not tool or tool["action"]!=job["action"] or not tool.get("human_approval_required"):
         raise ToolExecutionError("tool_not_allowlisted","No matching registered tool is allowed for this action.")
     if tool["data_scope"]!=job["data_scope"]:
         raise ToolExecutionError("tool_scope_mismatch","Tool data scope does not match the approved job.")
@@ -106,15 +109,17 @@ def _create_task(db, job, arguments):
     return {"kind":"task_created","task_id":task_id,"workspace_id":job["workspace_id"],"title":title.strip(),
             "division_id":division_id,"status":"todo","priority":priority,"due_date":due_date,"assigned_to":assigned_to}
 
-def execute_approved_job(workspace_id, job_id):
+def execute_approved_job(workspace_id, job_id, *, worker_id):
     """Execute one approved allowlisted job and atomically persist its idempotency receipt."""
     with connect() as db:
         row=one(db,"SELECT * FROM agent_jobs WHERE workspace_id=? AND id=?",(workspace_id,job_id))
         if not row: raise ToolExecutionError("job_not_found","Job not found.")
+        job=dict(row); job["payload"]=json.loads(job.pop("payload_json"))
+        if job.get("lease_worker_id")!=worker_id:
+            raise ToolExecutionError("worker_identity_mismatch","This worker does not hold the job lease.")
+        tool=_check_execution_policy(db,job)
         existing=_receipt(db,workspace_id,job_id)
         if existing is not None: return existing
-        job=dict(row); job["payload"]=json.loads(job.pop("payload_json"))
-        tool=_check_execution_policy(db,job)
         arguments=_validate_arguments(tool,job["payload"] if job["action"]=="draft_division_workflow" else job["payload"].get("arguments"))
         if tool["id"]=="division.workflow.draft":
             result=_draft_division(job,arguments)
