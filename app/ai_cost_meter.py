@@ -14,7 +14,7 @@ def estimate_micro_usd(input_tokens, output_token_cap, input_rate_per_million, o
     return math.ceil((input_tokens*input_rate_per_million + output_token_cap*output_rate_per_million)/1_000_000)
 
 def reserve_request(conn, *, idempotency_key, workspace_id, user_id, venture_id, agent_id, workflow_id,
-                    model_id, price_version_id, task_class, input_tokens, output_token_cap, budget_id):
+                    model_id, price_version_id, task_class, input_tokens, output_token_cap, budget_ids):
     if not idempotency_key or len(idempotency_key)>200: raise MeterError("A bounded idempotency key is required")
     existing=conn.execute("SELECT id FROM ai_model_requests WHERE idempotency_key=?",(idempotency_key,)).fetchone()
     if existing: return existing["id"]
