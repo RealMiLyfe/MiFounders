@@ -1323,3 +1323,87 @@ def test_expired_lease_reclaim_and_stale_worker_rejected(client):
     with pytest.raises(JobStoreError,match='worker holding'):
         complete_job(data['workspace_id'],saved['id'],worker_id='worker-old',result={'stale':True})
     assert fail_job(data['workspace_id'],saved['id'],worker_id='worker-new',error_code='test_failure')['status']=='failed'
+
+
+def test_authenticated_division_workflows_create_approval_gated_jobs_for_all_12_divisions(client):
+    from app.divisions import DIVISIONS
+    data=register(client,'division-workflows@example.com')
+    wid=data['workspace_id']
+    assert client.get('/api/divisions/workflows').status_code==200
+    catalog=client.get('/api/divisions/workflows').json()
+    assert len(catalog['items'])==12 and catalog['execution_enabled'] is False
+    registry=client.get(f'/api/workspaces/{wid}/workforce/registry')
+    assert registry.status_code==200 and len(registry.json()['agents'])==12
+    for spec in client.get('/api/agents/specs').json():
+        created=client.post('/api/agents',json={'workspace_id':wid,'spec_id':spec['id']})
+        assert created.status_code==200,created.text
+    jobs=[]
+    for division in DIVISIONS:
+        response=client.post(f"/api/divisions/{division['id']}/workflows",
+            json={'workspace_id':wid,'objective':f"Prepare an operating workflow for {division['name']}",
+                  'inputs':{'source':'founder request'}})
+        assert response.status_code==201,response.text
+        result=response.json()
+        assert result['job']['status']=='awaiting_approval'
+        assert result['job']['payload']['division_id']==division['id']
+        assert result['job']['payload']['steps']
+        assert result['execution_enabled'] is False
+        jobs.append(result['job'])
+    assert len(client.get('/api/agent-jobs',params={'workspace_id':wid}).json())==12
+    assert len({job['id'] for job in jobs})==12
+    assert client.get('/api/agent-jobs',params={'workspace_id':'another-workspace'}).status_code==404
+    assert client.post('/api/divisions/not-a-division/workflows',
+        json={'workspace_id':wid,'objective':'This division does not exist'}).status_code==404
+    assert client.get('/api/agent-jobs/'+jobs[0]['id']+'/events',
+        params={'workspace_id':wid}).json()[0]['event_type']=='job.created'
+
+
+def test_authenticated_job_review_and_worker_gateway(client,monkeypatch):
+    from app.agent_job_store import get_job
+    data=register(client,'job-requester@example.com')
+    wid=data['workspace_id']
+    agent=client.post('/api/agents',json={'workspace_id':wid,'spec_id':'chief-strategy'})
+    assert agent.status_code==200
+    created=client.post('/api/divisions/founder-hq/workflows',
+        json={'workspace_id':wid,'objective':'Prepare a weekly founder priorities brief'})
+    assert created.status_code==201,created.text
+    job_id=created.json()['job']['id']
+    with TestClient(app) as reviewer:
+        register(reviewer,'job-reviewer@example.com')
+        reviewer_id=reviewer.get('/api/auth/me').json()['user']['id']
+        from app.db import connect
+        with connect() as db:
+            org=db.execute('SELECT organization_id FROM workspaces WHERE id=?',(wid,)).fetchone()['organization_id']
+            db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,'admin')",(reviewer_id,org))
+        rejected_self=client.post(f'/api/agent-jobs/{job_id}/review',
+            json={'workspace_id':wid,'decision':'approve'})
+        assert rejected_self.status_code==403
+        reviewed=reviewer.post(f'/api/agent-jobs/{job_id}/review',
+            json={'workspace_id':wid,'decision':'approve','notes':'Approved for draft processing'})
+        assert reviewed.status_code==200 and reviewed.json()['job']['status']=='queued'
+    monkeypatch.setenv('MIFOUNDERS_WORKER_TOKEN','w'*48)
+    monkeypatch.setenv('MIFOUNDERS_WORKER_ID','test-worker-01')
+    headers={'X-MiFounders-Worker-Token':'w'*48}
+    claim=client.post(f'/internal/agent-jobs/{job_id}/claim',
+        json={'workspace_id':wid,'lease_seconds':30},headers=headers)
+    assert claim.status_code==200 and claim.json()['status']=='running'
+    assert claim.json()['lease']['worker_id']=='test-worker-01'
+    complete=client.post(f'/internal/agent-jobs/{job_id}/complete',
+        json={'workspace_id':wid,'result':{'draft':'Founder priorities draft','human_review_required':True}},
+        headers=headers)
+    assert complete.status_code==200 and complete.json()['status']=='succeeded'
+    assert get_job(wid,job_id)['result']['human_review_required'] is True
+
+
+def test_worker_gateway_fails_closed_without_configured_secret(client,monkeypatch):
+    data,job=setup_job(client,gated=False)
+    saved=create_job(job,workspace_id=data['workspace_id'])
+    monkeypatch.delenv('MIFOUNDERS_WORKER_TOKEN',raising=False)
+    monkeypatch.delenv('MIFOUNDERS_WORKER_ID',raising=False)
+    response=client.post(f"/internal/agent-jobs/{saved['id']}/claim",
+        json={'workspace_id':data['workspace_id']})
+    assert response.status_code==503
+    assert client.get('/api/divisions/workflows').status_code==200
+    with TestClient(app) as anonymous:
+        assert anonymous.get('/api/divisions/workflows').status_code==401
+        assert anonymous.get(f"/api/workspaces/{data['workspace_id']}/workforce/registry").status_code==401
