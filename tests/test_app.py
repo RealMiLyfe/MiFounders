@@ -376,6 +376,7 @@ def test_ai_gateway_is_opt_in_disabled_by_default_and_quota_is_server_side(clien
 
 
 def test_ai_planning_opt_in_quota_and_server_secret_boundary(client,monkeypatch):
+    monkeypatch.setattr('app.planning_gateway.METERED_ADAPTER_READY',True)
     from app.db import connect, one
     monkeypatch.setenv('MIFOUNDERS_AI_ENABLED','true'); monkeypatch.setenv('MIFOUNDERS_MODEL_BASE_URL','https://models.example.test/v1')
     monkeypatch.setenv('MIFOUNDERS_MODEL_NAME','test-model'); monkeypatch.setenv('MIFOUNDERS_MODEL_API_KEY','never-return-this-secret')
