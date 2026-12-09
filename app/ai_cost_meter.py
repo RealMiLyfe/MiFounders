@@ -1,6 +1,6 @@
 """FIN-2: fail-closed model price metering and budget reservation/settlement."""
 from __future__ import annotations
-import math, uuid
+import math, uuid, hashlib, json
 from datetime import datetime, timezone
 
 class MeterError(ValueError): pass
@@ -16,8 +16,12 @@ def estimate_micro_usd(input_tokens, output_token_cap, input_rate_per_million, o
 def reserve_request(conn, *, idempotency_key, workspace_id, user_id, venture_id, agent_id, workflow_id,
                     model_id, price_version_id, task_class, input_tokens, output_token_cap, budget_ids):
     if not idempotency_key or len(idempotency_key)>200: raise MeterError("A bounded idempotency key is required")
-    existing=conn.execute("SELECT id FROM ai_model_requests WHERE idempotency_key=?",(idempotency_key,)).fetchone()
-    if existing: return existing["id"]
+    request_payload={"workspace_id":workspace_id,"user_id":user_id,"venture_id":venture_id,"agent_id":agent_id,"workflow_id":workflow_id,"model_id":model_id,"price_version_id":price_version_id,"task_class":task_class,"input_tokens":input_tokens,"output_token_cap":output_token_cap,"budget_ids":sorted(budget_ids) if isinstance(budget_ids,list) else budget_ids}
+    request_hash=hashlib.sha256(json.dumps(request_payload,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+    existing=conn.execute("SELECT id,request_sha256 FROM ai_model_requests WHERE idempotency_key=?",(idempotency_key,)).fetchone()
+    if existing:
+        if existing["request_sha256"]!=request_hash: raise MeterError("Idempotency key was already used for a different AI request")
+        return existing["id"]
     price=conn.execute("SELECT p.*,m.status AS model_status FROM model_price_versions p JOIN model_catalog m ON m.id=p.model_id WHERE p.id=? AND p.model_id=? AND p.effective_from<=? AND (p.effective_to IS NULL OR p.effective_to>?)",
         (price_version_id,model_id,_now(),_now())).fetchone()
     if not price or price["model_status"]!="enabled": raise MeterError("Model or current price version is not enabled")
@@ -37,8 +41,8 @@ def reserve_request(conn, *, idempotency_key, workspace_id, user_id, venture_id,
         changed=conn.execute("UPDATE ai_cost_budgets SET reserved_micro_usd=reserved_micro_usd+?,updated_at=? WHERE id=? AND status='active' AND spent_micro_usd+reserved_micro_usd+?<=limit_micro_usd",
             (estimate,stamp,budget["id"],estimate))
         if changed.rowcount!=1: raise MeterError("Budget reservation failed; transaction must be rolled back")
-    conn.execute("INSERT INTO ai_model_requests(id,idempotency_key,workspace_id,user_id,venture_id,agent_id,workflow_id,model_id,price_version_id,task_class,status,input_tokens,output_token_cap,estimated_micro_usd,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        (request_id,idempotency_key,workspace_id,user_id,venture_id,agent_id,workflow_id,model_id,price_version_id,task_class,"reserved",input_tokens,output_token_cap,estimate,stamp))
+    conn.execute("INSERT INTO ai_model_requests(id,idempotency_key,request_sha256,workspace_id,user_id,venture_id,agent_id,workflow_id,model_id,price_version_id,task_class,status,input_tokens,output_token_cap,estimated_micro_usd,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (request_id,idempotency_key,request_hash,workspace_id,user_id,venture_id,agent_id,workflow_id,model_id,price_version_id,task_class,"reserved",input_tokens,output_token_cap,estimate,stamp))
     for budget in budgets:
         conn.execute("INSERT INTO ai_cost_reservations(id,request_id,budget_id,amount_micro_usd,state,created_at) VALUES(?,?,?,?,?,?)",
             (_uid(),request_id,budget["id"],estimate,"reserved",stamp))
