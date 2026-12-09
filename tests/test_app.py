@@ -1459,7 +1459,7 @@ def test_worker_executes_approved_task_tool_once_with_audit_receipt(client):
     assert job['status']=='awaiting_approval'
     assert proposed.json()['approval_required'] is True
     try:
-        execute_approved_job(wid,job['id'])
+        execute_approved_job(wid,job['id'],worker_id='unauthorized-worker')
         assert False,'unapproved job must not execute'
     except Exception as exc:
         assert getattr(exc,'code',None)=='approval_required'
@@ -1468,13 +1468,24 @@ def test_worker_executes_approved_task_tool_once_with_audit_receipt(client):
         json={'workspace_id':wid,'decision':'approve','notes':'Approved internal task creation'})
     assert approved.status_code==200
     reviewer.close()
-    assert run_once(worker_id='worker-test-tools') is True
+    from app.agent_job_store import claim_next_job,complete_job,recover_expired_jobs
+    first=claim_next_job(worker_id='worker-tool-first',lease_seconds=30)
+    assert first['id']==job['id']
+    result=execute_approved_job(wid,job['id'],worker_id='worker-tool-first')
+    assert result['kind']=='task_created' and result['title']=='Review weekly operating checklist'
+    # Simulate process death after the transactional task+receipt write but before job completion.
+    with connect() as db:
+        db.execute("UPDATE agent_jobs SET lease_expires_at='2000-01-01T00:00:00+00:00' WHERE id=?",(job['id'],))
+    assert recover_expired_jobs(worker_id='worker-recovery')==[job['id']]
+    with connect() as db:
+        db.execute("UPDATE agent_jobs SET available_at='2000-01-01T00:00:00+00:00' WHERE id=?",(job['id'],))
+    second=claim_next_job(worker_id='worker-tool-second',lease_seconds=30)
+    assert second['id']==job['id']
+    replay=execute_approved_job(wid,job['id'],worker_id='worker-tool-second')
+    assert replay==result
+    complete_job(wid,job['id'],worker_id='worker-tool-second',result=replay)
     done=get_job(wid,job['id'])
     assert done['status']=='succeeded'
-    result=done['result']
-    assert result['kind']=='task_created' and result['title']=='Review weekly operating checklist'
-    replay=execute_approved_job(wid,job['id'])
-    assert replay==result
     with connect() as db:
         rows=db.execute('SELECT id FROM tasks WHERE workspace_id=? AND title=?',(wid,result['title'])).fetchall()
         receipts=db.execute('SELECT job_id FROM agent_tool_executions WHERE job_id=?',(job['id'],)).fetchall()
