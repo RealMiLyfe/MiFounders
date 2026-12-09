@@ -10,6 +10,7 @@ os.environ["MIFOUNDERS_DB_PATH"] = DB_FILE
 from fastapi.testclient import TestClient
 from app import db as app_db
 from app.main import app
+from app.db import connect
 
 @pytest.fixture
 def client():
@@ -1410,14 +1411,13 @@ def test_worker_gateway_fails_closed_without_configured_secret(client,monkeypatc
 
 
 def _add_workspace_admin(client, workspace_id, email):
-    with TestClient(app) as reviewer:
-        register(reviewer,email)
-        reviewer_id=reviewer.get('/api/auth/me').json()['user']['id']
-        from app.db import connect
-        with connect() as db:
-            org=db.execute('SELECT organization_id FROM workspaces WHERE id=?',(workspace_id,)).fetchone()['organization_id']
-            db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,'admin')",(reviewer_id,org))
-        return reviewer,reviewer_id
+    reviewer=TestClient(app)
+    register(reviewer,email)
+    reviewer_id=reviewer.get('/api/auth/me').json()['user']['id']
+    with connect() as db:
+        org=db.execute('SELECT organization_id FROM workspaces WHERE id=?',(workspace_id,)).fetchone()['organization_id']
+        db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,'admin')",(reviewer_id,org))
+    return reviewer,reviewer_id
 
 
 def test_worker_processes_approved_division_workflow_and_verifies_hash_chain(client):
