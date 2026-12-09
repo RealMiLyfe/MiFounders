@@ -1,0 +1,42 @@
+name: Test MiFounders
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: mifounders_ci
+          POSTGRES_USER: ci_admin
+          POSTGRES_PASSWORD: ci-only-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci_admin -d mifounders_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Run SQLite suite
+        run: python -m pytest -q
+      - name: Create least-privilege test database role
+        env:
+          PGPASSWORD: ci-only-password
+        run: |
+          psql -h localhost -U ci_admin -d mifounders_ci -v ON_ERROR_STOP=1 -c "CREATE ROLE mifounders_app_test LOGIN PASSWORD 'ci-app-password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT"
+          psql -h localhost -U ci_admin -d mifounders_ci -v ON_ERROR_STOP=1 -c "CREATE DATABASE mifounders_app_test OWNER mifounders_app_test"
+      - name: Run PostgreSQL integration suite
+        env:
+          MIFOUNDERS_DATABASE_URL: postgresql://mifounders_app_test:ci-app-password@localhost:5432/mifounders_app_test
+        run: python -m pytest -q
