@@ -16,7 +16,7 @@ from .db import connect, initialize, one, many
 from .divisions import DIVISIONS
 from .planning_gateway import GatewayUnavailable, generate_plan as generate_ai_plan, settings as planning_gateway_settings
 from .division_workflows import DIVISION_WORKFLOWS, WORKFLOW_BY_DIVISION
-from .agent_runtime import prepare_job
+from .agent_runtime import prepare_job, RuntimePolicyError
 from .agent_job_store import (JobStoreError, create_job as persist_agent_job, get_job as read_agent_job,
     list_jobs as read_agent_jobs, list_job_events as read_agent_job_events,
     review_job as review_persisted_job, claim_job as claim_persisted_job,
@@ -676,7 +676,10 @@ def create_division_workflow(division_id: str, body: DivisionWorkflowIn,
                     (body.workspace_id, workflow["agent_spec_id"]))
         if not agent:
             raise HTTPException(409, "Activate the division's assigned founding agent before starting this workflow")
-        prepared, _ = _prepare_division_job(body.workspace_id, division_id, body.objective, body.inputs, user["id"])
+        try:
+            prepared, _ = _prepare_division_job(body.workspace_id, division_id, body.objective, body.inputs, user["id"])
+        except RuntimePolicyError as exc:
+            raise HTTPException(403, str(exc))
         prepared["agent_id"] = agent["id"]
         try:
             job = persist_agent_job(prepared, workspace_id=body.workspace_id, idempotency_key=idempotency_key)
