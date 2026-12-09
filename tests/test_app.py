@@ -48,7 +48,7 @@ def register(c, email="founder@example.com"):
 
 def test_health_and_auth_workspace(client):
     assert client.get('/health').json()['version']=='0.9.0-dev'
-    ready=client.get('/ready'); assert ready.status_code==200 and ready.json()['status']=='ready' and ready.json()['migrations_applied']==12
+    ready=client.get('/ready'); assert ready.status_code==200 and ready.json()['status']=='ready' and ready.json()['migrations_applied']==13
     data=register(client)
     me=client.get('/api/auth/me').json()
     assert me['user']['email']=='founder@example.com'
@@ -1124,17 +1124,21 @@ def test_migrations_are_idempotent_and_add_pending_invitation_index(client):
         else:
             index_row=db.execute("SELECT name FROM sqlite_master WHERE type='index' AND name='uq_org_invitations_pending_email'").fetchone()
         assert index_row is not None
-        assert len(versions)==len(set(versions)) and versions[-1]=='0012_pending_invitation_uniqueness'
+        assert len(versions)==len(set(versions)) and versions[-1]=='0013_agent_workforce_jobs'
         organization_id=db.execute('SELECT organization_id FROM workspaces WHERE id=?',(workspace_id,)).fetchone()['organization_id']
         owner_id=db.execute("SELECT id FROM users WHERE email='founder@example.com'").fetchone()['id']
         stamp='2026-12-09T00:00:00+00:00'
         insert_sql="INSERT INTO organization_invitations(id,organization_id,workspace_id,email,role,invited_by,expires_at,created_at) VALUES(?,?,?,?,?,?,?,?)"
         db.execute(insert_sql,('index-first',organization_id,workspace_id,'index-bound@example.com','member',owner_id,stamp,stamp))
         rejected=False
+        db.execute("SAVEPOINT pending_invitation_duplicate_check")
         try:
             db.execute(insert_sql,('index-second',organization_id,workspace_id,'INDEX-BOUND@example.com','member',owner_id,stamp,stamp))
         except Exception:
             rejected=True
+            db.execute("ROLLBACK TO SAVEPOINT pending_invitation_duplicate_check")
+        finally:
+            db.execute("RELEASE SAVEPOINT pending_invitation_duplicate_check")
         assert rejected
         db.execute("UPDATE organization_invitations SET revoked_at=? WHERE id='index-first'",(stamp,))
         db.execute(insert_sql,('index-third',organization_id,workspace_id,'index-bound@example.com','member',owner_id,stamp,stamp))
