@@ -655,7 +655,7 @@ def _prepare_division_job(workspace_id: str, division_id: str, objective: str, i
         agent_id=spec["id"], capability_id="division.workflow.draft",
         action="draft_division_workflow", data_scope="workspace_summary",
         payload={"division_id": division_id, "workflow_id": workflow["id"],
-                 "workflow_name": workflow["name"], "objective": objective.strip(),
+                 "workflow_name": workflow["name"], "workflow_version": workflow["version"], "objective": objective.strip(),
                  "inputs": inputs, "steps": workflow["steps"], "expected_outputs": workflow["outputs"]},
         requested_by=requested_by, agent_specs=AGENT_SPECS,
         capability_catalog=AGENT_CAPABILITIES,
