@@ -1432,6 +1432,7 @@ def test_worker_processes_approved_division_workflow_and_verifies_hash_chain(cli
     approved=reviewer.post(f"/api/agent-jobs/{job['id']}/review",
         json={'workspace_id':wid,'decision':'approve'})
     assert approved.status_code==200
+    reviewer.close()
     assert run_once(worker_id='worker-test-division') is True
     done=get_job(wid,job['id'])
     assert done['status']=='succeeded'
@@ -1466,6 +1467,7 @@ def test_worker_executes_approved_task_tool_once_with_audit_receipt(client):
     approved=reviewer.post(f"/api/agent-jobs/{job['id']}/review",
         json={'workspace_id':wid,'decision':'approve','notes':'Approved internal task creation'})
     assert approved.status_code==200
+    reviewer.close()
     assert run_once(worker_id='worker-test-tools') is True
     done=get_job(wid,job['id'])
     assert done['status']=='succeeded'
@@ -1483,9 +1485,13 @@ def test_worker_executes_approved_task_tool_once_with_audit_receipt(client):
 
 def test_worker_retry_backoff_lease_recovery_and_dead_letter(client):
     from app.agent_job_store import create_job,claim_next_job,fail_job,get_job,recover_expired_jobs,verify_job_event_chain
-    data,prepared=setup_job(client,gated=False)
+    data,prepared=setup_job(client,gated=True)
     saved=create_job(prepared,workspace_id=data['workspace_id'])
     wid=data['workspace_id']; jid=saved['id']
+    reviewer,reviewer_id=_add_workspace_admin(client,wid,'recovery-reviewer@example.com')
+    from app.agent_job_store import review_job
+    review_job(wid,jid,reviewer_id=reviewer_id,decision='approve')
+    reviewer.close()
     claimed=claim_next_job(worker_id='recovery-test',lease_seconds=30)
     assert claimed and claimed['id']==jid and claimed['attempt']==1
     with connect() as db:
