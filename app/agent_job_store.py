@@ -66,7 +66,7 @@ def list_jobs(workspace_id,*,status=None,limit=100):
 
 def list_job_events(workspace_id,job_id):
     with connect() as db:
-        rows=many(db,"SELECT id,actor_id,event_type,details_json,created_at FROM agent_job_events WHERE workspace_id=? AND job_id=? ORDER BY created_at,id",(workspace_id,job_id))
+        rows=many(db,"SELECT id,actor_id,event_type,details_json,created_at,previous_hash,event_hash FROM agent_job_events WHERE workspace_id=? AND job_id=? ORDER BY created_at,id",(workspace_id,job_id))
         for row in rows: row["details"]=json.loads(row.pop("details_json"))
         return rows
 
@@ -91,7 +91,7 @@ def claim_job(workspace_id,job_id,*,worker_id,lease_seconds=60):
     with connect() as db:
         row=one(db,"SELECT id FROM agent_jobs WHERE workspace_id=? AND id=?",(workspace_id,job_id))
         if not row: raise JobStoreError("Job not found.")
-        cur=db.execute("""UPDATE agent_jobs SET status='running',lease_worker_id=?,lease_expires_at=?,attempt=attempt+1,updated_at=?
+        cur=db.execute("""UPDATE agent_jobs SET status='running',lease_worker_id=?,lease_expires_at=?,attempt=attempt+1,available_at=NULL,updated_at=?
         WHERE workspace_id=? AND id=? AND status='queued' AND (available_at IS NULL OR available_at<=?)""",(worker_id,expires,stamp,workspace_id,job_id,stamp))
         if cur.rowcount!=1: raise JobStoreError("Job is not queued or its lease is still active.")
         _event(db,workspace_id,job_id,worker_id,"job.claimed",{"worker_id":worker_id,"lease_expires_at":expires})
