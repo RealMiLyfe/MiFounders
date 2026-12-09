@@ -68,7 +68,7 @@ CREATE TABLE IF NOT EXISTS ai_cost_budgets (
  UNIQUE(scope_type,scope_id,period_type,period_start)
 );
 CREATE TABLE IF NOT EXISTS ai_model_requests (
- id TEXT PRIMARY KEY, idempotency_key TEXT NOT NULL UNIQUE,
+ id TEXT PRIMARY KEY, idempotency_key TEXT NOT NULL UNIQUE, request_sha256 TEXT NOT NULL,
  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
  user_id TEXT REFERENCES users(id), venture_id TEXT, agent_id TEXT, workflow_id TEXT,
  model_id TEXT NOT NULL REFERENCES model_catalog(id), price_version_id TEXT NOT NULL REFERENCES model_price_versions(id),
@@ -82,7 +82,7 @@ CREATE TABLE IF NOT EXISTS ai_model_requests (
 CREATE INDEX IF NOT EXISTS ix_ai_requests_workspace_created ON ai_model_requests(workspace_id,created_at);
 CREATE INDEX IF NOT EXISTS ix_ai_requests_model_created ON ai_model_requests(model_id,created_at);
 CREATE TABLE IF NOT EXISTS ai_cost_reservations (
- id TEXT PRIMARY KEY, request_id TEXT NOT NULL UNIQUE REFERENCES ai_model_requests(id) ON DELETE CASCADE,
+ id TEXT PRIMARY KEY, request_id TEXT NOT NULL REFERENCES ai_model_requests(id) ON DELETE CASCADE,
  budget_id TEXT NOT NULL REFERENCES ai_cost_budgets(id), amount_micro_usd INTEGER NOT NULL CHECK(amount_micro_usd>=0),
  state TEXT NOT NULL CHECK(state IN ('reserved','captured','released')), created_at TEXT NOT NULL, settled_at TEXT,
  UNIQUE(request_id,budget_id)
