@@ -1,0 +1,30 @@
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: mifounders
+      POSTGRES_USER: mifounders
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in your environment}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mifounders -d mifounders"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  mifounders:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      MIFOUNDERS_DATABASE_URL: postgresql://mifounders:${POSTGRES_PASSWORD}@db:5432/mifounders
+      MIFOUNDERS_SECRET_KEY: ${MIFOUNDERS_SECRET_KEY:?Set MIFOUNDERS_SECRET_KEY in your environment}
+      MIFOUNDERS_COOKIE_SECURE: ${MIFOUNDERS_COOKIE_SECURE:-false}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+volumes:
+  pgdata:
