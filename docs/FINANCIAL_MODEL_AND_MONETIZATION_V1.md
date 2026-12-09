@@ -5,6 +5,7 @@
 **Status:** Approved product direction; implementation specification, not yet implemented  
 **Applies to:** MiFounders only  
 **Baseline:** 2026-12-09  
+**Selected payment processor:** Whop (sandbox-first integration; no live connection yet)  
 **Related:** `AI_MODEL_GATEWAY.md`, `AI_WORKFORCE_RUNTIME_V1.md`, `WORKER_QUEUE_AND_CONTROLLED_BETA.md`
 
 ## 1. Executive decision
@@ -72,7 +73,7 @@ Subscription system requirements:
 - Trial, renewal, cancellation, grace period, delinquency, refund, dispute, and tax states.
 - Entitlements checked server-side on every paid capability.
 - Plan downgrade must not silently erase user data; it may suspend paid capabilities with clear notice.
-- Payment processor is a provider adapter; no card data is stored by MiFounders.
+- **Whop is the selected payment processor** for checkout, subscriptions, and one-time AI credit purchases. The integration must use server-side checkout creation and verified webhooks; no card data is stored by MiFounders.
 
 ### 3.3 Hybrid AI credits
 
@@ -401,3 +402,10 @@ The exact dollar amounts and credits per plan are intentionally TBD until provid
 **Existing baseline:** the optional planning model adapter is disabled by default, makes no real provider calls, accepts objective-only data with explicit per-request consent, and has a basic request-count quota. The worker currently executes two allowlisted internal tools; it does not call external models or process payments.
 
 **Release gate:** keep provider calls disabled and all billing/ads/venture financial actions unavailable until the corresponding FIN milestone, security review, legal/accounting review, staging tests, and explicit operator authorization are complete.
+
+
+## 14. Payment processor decision — Whop
+
+Whop is the selected processor for MiFounders checkout, recurring subscriptions, one-time AI-credit purchases, and service checkout. Use Whop sandbox first. MiFounders must create checkout server-side, attach an internal order/user reference in checkout metadata, and grant access only after verified server-side payment or membership state. Browser redirects are not proof of payment. Webhook signatures must be verified using Whop's current official verification contract; event IDs must be deduplicated and processed idempotently. Payment, refund, dispute, fee, and payout events must be reconciled to the local double-entry ledger. The current repository has not implemented Whop checkout, webhook verification, entitlements, refunds/disputes, or payout reconciliation. No live Whop credentials are configured.
+
+Official references: https://whop.com/blog/integrate-checkout-api/ and https://whop.com/blog/build-subscription-app/.
