@@ -22,7 +22,7 @@ def run_once(*,worker_id,lease_seconds=120):
     workspace_id=job["workspace_id"]; job_id=job["id"]
     LOG.info("claimed job_id=%s action=%s attempt=%s",job_id,job["action"],job["attempt"])
     try:
-        result=execute_approved_job(workspace_id,job_id)
+        result=execute_approved_job(workspace_id,job_id,worker_id=worker_id)
         complete_job(workspace_id,job_id,worker_id=worker_id,result=result)
         LOG.info("completed job_id=%s",job_id)
     except ToolExecutionError as exc:
