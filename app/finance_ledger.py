@@ -35,8 +35,12 @@ def post_journal_entry(conn, *, workspace_id, actor_id, source_type, source_id, 
     currency=currency.upper()
     if not idempotency_key or len(idempotency_key)>200: raise LedgerError("A bounded idempotency key is required")
     if not isinstance(lines,list) or len(lines)<2: raise LedgerError("At least two journal lines are required")
-    existing=conn.execute("SELECT id FROM finance_journal_entries WHERE workspace_id=? AND idempotency_key=?",(workspace_id,idempotency_key)).fetchone()
-    if existing: return existing["id"]
+    payload={"source_type":source_type,"source_id":source_id,"description":description,"currency":currency.upper(),"lines":lines,"effective_at":effective_at}
+    payload_hash=hashlib.sha256(json.dumps(payload,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+    existing=conn.execute("SELECT id,payload_sha256 FROM finance_journal_entries WHERE workspace_id=? AND idempotency_key=?",(workspace_id,idempotency_key)).fetchone()
+    if existing:
+        if existing["payload_sha256"]!=payload_hash: raise LedgerError("Idempotency key was already used for a different journal payload")
+        return existing["id"]
     debit=credit=0
     normalized=[]
     for line in lines:
@@ -48,8 +52,8 @@ def post_journal_entry(conn, *, workspace_id, actor_id, source_type, source_id, 
         debit+=d; credit+=c; normalized.append((account_id,d,c,str(line.get("memo",""))[:500]))
     if debit<=0 or debit!=credit: raise LedgerError("Journal entry must balance to a positive amount")
     entry_id=_uid(); stamp=_now()
-    conn.execute("INSERT INTO finance_journal_entries(id,workspace_id,source_type,source_id,idempotency_key,description,currency,status,effective_at,posted_at,posted_by) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-        (entry_id,workspace_id,source_type[:80],source_id[:200],idempotency_key,description[:500],currency,"posted",effective_at or stamp,stamp,actor_id))
+    conn.execute("INSERT INTO finance_journal_entries(id,workspace_id,source_type,source_id,idempotency_key,description,payload_sha256,currency,status,effective_at,posted_at,posted_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+        (entry_id,workspace_id,source_type[:80],source_id[:200],idempotency_key,description[:500],payload_hash,currency,"posted",effective_at or stamp,stamp,actor_id))
     for account_id,d,c,memo in normalized:
         conn.execute("INSERT INTO finance_journal_lines(id,entry_id,workspace_id,account_id,currency,debit_minor,credit_minor,memo) VALUES(?,?,?,?,?,?,?,?)",
             (_uid(),entry_id,workspace_id,account_id,currency,d,c,memo))
@@ -65,3 +69,17 @@ def verify_audit_chain(conn, workspace_id):
         if row["event_seq"]!=expected or row["previous_hash"]!=previous or row["event_hash"]!=digest: return {"valid":False,"checked":expected-1}
         previous=digest; expected+=1
     return {"valid":True,"checked":len(rows)}
+
+def reverse_journal_entry(conn, *, workspace_id, actor_id, entry_id, idempotency_key, reason):
+    original=conn.execute("SELECT * FROM finance_journal_entries WHERE id=? AND workspace_id=?",(entry_id,workspace_id)).fetchone()
+    if not original: raise LedgerError("Journal entry not found")
+    if original["status"]!="posted": raise LedgerError("Only a posted entry can be reversed")
+    rows=conn.execute("SELECT account_id,debit_minor,credit_minor,memo FROM finance_journal_lines WHERE entry_id=? ORDER BY id",(entry_id,)).fetchall()
+    reversal_lines=[{"account_id":r["account_id"],"debit_minor":r["credit_minor"],"credit_minor":r["debit_minor"],"memo":"Reversal: "+r["memo"]} for r in rows]
+    reversal_id=post_journal_entry(conn,workspace_id=workspace_id,actor_id=actor_id,source_type="reversal",source_id=entry_id,
+        idempotency_key=idempotency_key,description=("Reversal: "+reason)[:500],currency=original["currency"],lines=reversal_lines)
+    changed=conn.execute("UPDATE finance_journal_entries SET status='reversed',reversal_of=? WHERE id=? AND workspace_id=? AND status='posted'",
+        (reversal_id,entry_id,workspace_id))
+    if changed.rowcount!=1: raise LedgerError("Entry was reversed concurrently; transaction must be rolled back")
+    _audit(conn,workspace_id,actor_id,"finance.journal.reversed",{"entry_id":entry_id,"reversal_entry_id":reversal_id,"reason":reason[:500]})
+    return reversal_id
