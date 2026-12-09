@@ -11,10 +11,11 @@ MiFounders is an independent product codebase and does not depend on MiLyfe runt
 - Central allowlisted tool registry. Current executable tools are deterministic division workflow draft preparation and approved task creation inside the same workspace.
 - Idempotent tool execution receipts are committed atomically with task writes; job lifecycle events use a per-job SHA-256 hash chain and have an authenticated verification endpoint.
 - Docker Compose staging stack for PostgreSQL 17, API, and worker; staging preflight rejects missing PostgreSQL, weak secrets, insecure cookies, or a non-HTTPS public origin.
+- FIN-1/FIN-2 foundation: workspace-scoped double-entry ledger, reversals, hash-chained finance audit events, model price versions, integer micro-USD usage metering, workspace/platform budget reservations, and authenticated finance/usage APIs. Whop is the selected payment processor; its checkout/webhook integration remains pending.
 
 ## Execution limitations
 
-The division workflow draft tool is deterministic and does not call an LLM. Task creation is the only current business-data write available to the worker. No email, external APIs, CRM outreach, public publishing, payments, financial transactions, filesystem or shell tools, or permission changes are enabled. The model gateway remains disabled by default. The worker must be explicitly enabled in its own service.
+The division workflow draft tool is deterministic and does not call an LLM. Task creation is the only current business-data write available to the worker. No email, external APIs, CRM outreach, public publishing, payments, live billing, filesystem or shell tools, or permission changes are enabled. The model gateway is hard-disabled until its provider dispatch path is connected to FIN-2 budget reservation and usage settlement. The worker must be explicitly enabled in its own service.
 
 ## Run locally
 
