@@ -78,5 +78,19 @@
     "human_review_required_actions": [
       "draft_division_workflow"
     ]
+  },
+  {
+    "id": "workspace.task.create",
+    "name": "Create workspace task",
+    "description": "Propose a task creation inside the current workspace. Requires independent owner/admin approval before the worker can write the task.",
+    "allowed_data_scopes": [
+      "task_context"
+    ],
+    "allowed_actions": [
+      "create_task"
+    ],
+    "human_review_required_actions": [
+      "create_task"
+    ]
   }
 ]
