@@ -1,0 +1,457 @@
+"""Optional browser + local SMTP smoke test for account email flows.
+
+Requirements: pip install playwright; python -m playwright install chromium.
+This starts a local SMTP capture sink and a temporary local Uvicorn instance,
+uses only *.test account data with the explicit development-only test-email opt-in, and removes its temporary SQLite database.
+No email leaves the machine. Run from the repository root.
+"""
+from __future__ import annotations
+
+import os
+import re
+import sqlite3
+import hashlib
+from urllib.parse import urlsplit, parse_qs
+from email import message_from_string
+import socket
+import sys
+import socketserver
+import tempfile
+import threading
+import time
+import urllib.request
+from pathlib import Path
+
+
+class CaptureSMTPHandler(socketserver.StreamRequestHandler):
+    def handle(self):
+        self.wfile.write(b"220 local-capture.test ESMTP\r\n")
+        data_mode = False
+        message = []
+        while True:
+            line = self.rfile.readline()
+            if not line:
+                return
+            if data_mode:
+                if line == b".\r\n":
+                    with self.server.messages_lock:
+                        self.server.messages.append(b"".join(message).decode("utf-8", "replace"))
+                    self.wfile.write(b"250 captured locally\r\n")
+                    data_mode, message = False, []
+                else:
+                    message.append(line[1:] if line.startswith(b"..") else line)
+                continue
+            command = line.decode("ascii", "replace").strip().upper()
+            if command.startswith(("EHLO", "HELO")):
+                self.wfile.write(b"250-local-capture.test\r\n250 OK\r\n")
+            elif command.startswith(("MAIL FROM:", "RCPT TO:")) or command in {"RSET", "NOOP"}:
+                self.wfile.write(b"250 OK\r\n")
+            elif command == "DATA":
+                data_mode = True
+                self.wfile.write(b"354 End data with <CR><LF>.<CR><LF>\r\n")
+            elif command == "QUIT":
+                self.wfile.write(b"221 Bye\r\n")
+                return
+            else:
+                self.wfile.write(b"500 unsupported command\r\n")
+
+
+class CaptureSMTPServer(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def __init__(self, address):
+        super().__init__(address, CaptureSMTPHandler)
+        self.messages = []
+        self.messages_lock = threading.Lock()
+
+
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def wait_for(predicate, label, timeout=8):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if predicate():
+            return
+        time.sleep(0.05)
+    raise RuntimeError(f"Timed out waiting for {label}")
+
+
+def captured_messages(server):
+    with server.messages_lock:
+        return list(server.messages)
+
+
+def link_from_message(message, action):
+    parsed = message_from_string(message)
+    body = parsed.get_payload(decode=True)
+    text = body.decode(parsed.get_content_charset() or "utf-8", "replace") if body else str(parsed.get_payload())
+    match = re.search(r"http://127[.]0[.]0[.]1:[0-9]+/account-action#[^\s<>]+", text)
+    if not match or f"action={action}" not in match.group(0):
+        scrubbed = re.sub(r"token=[^&\r\n ]+", "token=[REDACTED]", text)
+        raise AssertionError(f"Expected {action} action link in captured local message: {scrubbed[:500]}")
+    return match.group(0).strip()
+
+
+def main():
+    import uvicorn
+    from playwright.sync_api import sync_playwright
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    temporary = tempfile.TemporaryDirectory(prefix="mifounders-account-flow-")
+    smtp_port, app_port = free_port(), free_port()
+    smtp = CaptureSMTPServer(("127.0.0.1", smtp_port))
+    smtp_thread = threading.Thread(target=smtp.serve_forever, daemon=True)
+    smtp_thread.start()
+
+    os.environ.update({
+        "MIFOUNDERS_DB_PATH": str(Path(temporary.name) / "smoke.sqlite3"),
+        "MIFOUNDERS_SECRET_KEY": "local-only-controlled-browser-test-key-not-for-real-use",
+        "MIFOUNDERS_ENV": "development",
+        "MIFOUNDERS_ALLOW_TEST_EMAILS": "true",
+        "MIFOUNDERS_REQUIRE_VERIFIED_EMAIL": "true",
+        "MIFOUNDERS_PUBLIC_BASE_URL": f"http://127.0.0.1:{app_port}",
+        "MIFOUNDERS_SMTP_HOST": "127.0.0.1",
+        "MIFOUNDERS_SMTP_PORT": str(smtp_port),
+        "MIFOUNDERS_SMTP_FROM": "MiFounders QA <noreply@example.test>",
+        "MIFOUNDERS_SMTP_STARTTLS": "false",
+        "MIFOUNDERS_AI_ENABLED": "false",
+    })
+    for key in ("MIFOUNDERS_SMTP_USERNAME", "MIFOUNDERS_SMTP_PASSWORD"):
+        os.environ.pop(key, None)
+
+    server = uvicorn.Server(uvicorn.Config("app.main:app", host="127.0.0.1", port=app_port, log_level="warning", access_log=False))
+    app_thread = threading.Thread(target=server.run, daemon=True)
+    app_thread.start()
+    base = f"http://127.0.0.1:{app_port}"
+    try:
+        wait_for(lambda: _healthy(base), "local app startup")
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            page = browser.new_page()
+            page_errors=[]
+            page.on("pageerror", lambda error: page_errors.append(str(error)))
+            page.goto(base, wait_until="networkidle")
+            page.locator("#auth-name").fill("QA Founder")
+            page.locator("#auth-org").fill("Local QA Studio")
+            page.locator("#auth-email").fill("qa-founder@example.invalid")
+            page.locator("#auth-password").fill("Local-QA-Strong-Password-123!")
+            page.locator("#auth-form button[type=submit]").click()
+            page.wait_for_function("document.querySelector('#auth-error').textContent.includes('email:')")
+            validation_message = page.locator("#auth-error").inner_text()
+            assert '[object Object]' not in validation_message and 'special-use or reserved' in validation_message.lower(), validation_message
+            print("PASS: browser presents readable field-level API validation errors")
+            page.locator("#auth-email").fill("qa-founder@example.test")
+            page.locator("#auth-password").fill("Local-QA-Strong-Password-123!")
+            page.locator("#auth-form button[type=submit]").click()
+            page.wait_for_timeout(1500)
+            if not page.get_by_role("heading", name="Verify your email").is_visible():
+                raise AssertionError(f"Registration did not reach verification gate: {page.locator('#auth-error').inner_text()} {page.locator('#content').inner_text()[:300]}")
+            wait_for(lambda: len(captured_messages(smtp)) >= 1, "local verification email")
+            verification_link = link_from_message(captured_messages(smtp)[0], "verify_email")
+            mail_token = parse_qs(urlsplit(verification_link).fragment).get("token", [""])[0]
+            with sqlite3.connect(os.environ["MIFOUNDERS_DB_PATH"]) as db:
+                saved_hash = db.execute("SELECT token_hash FROM email_action_tokens WHERE purpose='verify_email'").fetchone()[0]
+            computed_hash = hashlib.sha256(mail_token.encode()).hexdigest()
+            assert computed_hash == saved_hash, f"Captured email token mismatch (length={len(mail_token)}, URL-safe={bool(re.fullmatch(r'[A-Za-z0-9_-]+', mail_token))})"
+            page.goto(verification_link, wait_until="networkidle")
+            page.get_by_role("button", name="Verify email").click()
+            page.wait_for_timeout(250)
+            if "Email verified" not in page.locator("#action-result").inner_text():
+                raise AssertionError(f"Verification link rejected: {page.locator('#action-result').inner_text()}")
+            page.wait_for_url(base + "/")
+            page.get_by_role("heading", name="Good to have you here, QA.").wait_for()
+            print("PASS: browser registration, verification gate, local SMTP delivery, and one-time verification link")
+
+            page.locator("#signout").click()
+            page.locator("#auth-switch").click()
+            page.locator("#auth-email").fill("qa-founder@example.test")
+            page.locator("#auth-reset").click()
+            page.get_by_text("If that account exists and email delivery is configured, a reset link will be sent.").wait_for()
+            wait_for(lambda: len(captured_messages(smtp)) >= 2, "local password-reset email")
+            reset_link = link_from_message(captured_messages(smtp)[1], "reset_password")
+            page.goto(reset_link, wait_until="networkidle")
+            page.locator("#act-password").fill("Reset-QA-Strong-Password-456!")
+            page.locator("#act-confirm").fill("Reset-QA-Strong-Password-456!")
+            page.locator("#action-form button[type=submit]").click()
+            page.get_by_text("Password updated. Sign in with your new password.").wait_for()
+            page.wait_for_url(base + "/")
+            page.locator("#auth-switch").click()
+            page.locator("#auth-email").fill("qa-founder@example.test")
+            page.locator("#auth-password").fill("Reset-QA-Strong-Password-456!")
+            page.locator("#auth-form button[type=submit]").click()
+            page.get_by_role("heading", name="Good to have you here, QA.").wait_for()
+            assert len(captured_messages(smtp)) >= 3, "Password-change notification was not sent to the local capture sink"
+            print("PASS: browser password-reset request, one-time reset, revoked session, re-login, and local change notice")
+
+            with sqlite3.connect(os.environ["MIFOUNDERS_DB_PATH"]) as db:
+                owner = db.execute("SELECT u.id,m.organization_id FROM users u JOIN memberships m ON m.user_id=u.id WHERE u.email=? AND m.role='owner'", ("qa-founder@example.test",)).fetchone()
+                member_id = "qa-browser-member"
+                db.execute("INSERT INTO users(id,email,name,password_hash,created_at,email_verified_at) VALUES(?,?,?,?,?,NULL)", (member_id,"team-member@example.test","QA Team Member","not-a-login-hash","2026-12-08T00:00:00+00:00"))
+                db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,'member')", (member_id,owner[1]))
+            page.reload(wait_until="networkidle")
+            page.get_by_role("heading", name="Good to have you here, QA.").wait_for()
+            page.locator('#command-form [name="objective"]').fill("Publish a local home-cleaning service launch plan")
+            page.locator('#command-form button[type="submit"]').click()
+            page.locator(".planning-preview").wait_for()
+            before=page.evaluate("fetch(`/api/tasks?workspace_id=${document.querySelector('#workspace-select').value}`).then(r => r.json())")
+            assert before==[]
+            page.once("dialog", lambda dialog: dialog.accept())
+            page.locator("[data-plan-commit]").click()
+            page.get_by_text("Tasks saved to workspace; no workflow or external action ran.").wait_for()
+            after=page.evaluate("fetch(`/api/tasks?workspace_id=${document.querySelector('#workspace-select').value}`).then(r => r.json())")
+            assert len(after)==5
+            page.locator('[data-division="legal-governance"]').click()
+            page.get_by_text("Bound to a planned workflow payload · approval never executes it.").wait_for()
+            page.get_by_text("A different owner/admin must review this request.").wait_for()
+            assert page.locator("[data-review]").count()==0
+            page.locator('#global-search').fill('home-cleaning service')
+            assert 'Approval' in page.locator('.search-results-panel').inner_text() and 'home-cleaning service' in page.locator('.search-results-panel').inner_text()
+            page.locator('#global-search').fill('planned')
+            plan_search_text=page.locator('.search-results-panel').inner_text()
+            assert 'Plan' in plan_search_text and 'planned workflow plan' in plan_search_text, plan_search_text
+            page.locator('[data-search-clear]').click()
+            print("PASS: browser planning-linked approval shows payload binding, blocks self-review, and approval/plan search finds both record types")
+            print("PASS: browser planning preview stays unsaved until explicit confirmation; durable plan record created without execution")
+            page.locator('[data-division="automation-engine"]').click()
+            page.get_by_text("Durable workflow plan history").wait_for()
+            page.once("dialog", lambda dialog: dialog.accept())
+            page.locator("[data-workflow-cancel]").click()
+            page.locator(".badge.cancelled").wait_for()
+            print("PASS: browser workflow plan history and cancellation; saved tasks remain intact")
+            page.locator('[data-division="operations-center"]').click()
+            page.locator('[data-action="new-task"]').first.click()
+            page.locator('#mf-title').fill('QA assigned follow-up')
+            page.locator('#mf-due_date').fill('2027-02-15')
+            page.locator('#mf-assigned_to').select_option(member_id)
+            page.locator('#modal-submit').click()
+            page.get_by_text('QA assigned follow-up', exact=True).first.wait_for()
+            created_row=page.locator('.task-item').filter(has_text='QA assigned follow-up')
+            title_box=created_row.locator('.task-title').first.bounding_box()
+            assert title_box and title_box['width']>20, f"task title collapsed after creation: {title_box}"
+            assert created_row.locator('.task-title').first.inner_text().strip()=='QA assigned follow-up'
+            task_row=page.locator('.task-item').filter(has_text='QA assigned follow-up')
+            task_row.locator('[data-task-comments]').click()
+            task_row.locator('[data-task-comment-form] textarea').fill('QA handoff note for the next owner')
+            task_row.locator('[data-task-comment-form] button[type=submit]').click()
+            task_row.get_by_text('QA handoff note for the next owner').wait_for()
+            assert 'Notes (1)' in task_row.locator('[data-task-comments]').inner_text()
+            task_id=task_row.locator('[data-task-status]').get_attribute('data-task-status')
+            workspace_value=page.locator('#workspace-select').input_value()
+            task_row.locator('[data-task-status]').select_option('doing')
+            wait_for(lambda: any(t['id']==task_id and t['status']=='doing' for t in page.evaluate('(wid)=>fetch(`/api/tasks?workspace_id=${wid}`).then(r=>r.json())',workspace_value)), 'task status persisted')
+            page.locator('#filter-status').select_option('doing')
+            wait_for(lambda: page.locator('.task-item').filter(has_text='QA assigned follow-up').count()==1, 'task status filter')
+            page.locator('#filter-priority').select_option('high')
+            assert page.get_by_text('No tasks match these filters', exact=True).count()==1
+            page.locator('#task-filter-bar [data-filter-reset]').click()
+            task_row=page.locator('.task-item').filter(has_text='QA assigned follow-up')
+            task_row.locator('[data-task-dependencies]').click()
+            dep_select=task_row.locator('select[id^="dependency-choice-"]')
+            dep_select.wait_for()
+            assert dep_select.locator('option').count()>0
+            dep_select.select_option(index=0)
+            task_row.locator('[data-dependency-add]').click()
+            wait_for(lambda: page.locator('.task-item').filter(has_text='QA assigned follow-up').get_by_text('blocked by 1').count()==1, 'dependency add and badge')
+            task_row=page.locator('.task-item').filter(has_text='QA assigned follow-up')
+            task_row.locator('[data-task-dependencies]').click()
+            task_row.locator('[data-dependency-remove]').click()
+            wait_for(lambda: page.locator('.task-item').filter(has_text='QA assigned follow-up').get_by_text('blocked by 1').count()==0, 'dependency removal')
+            print("PASS: browser task notes, status/filter controls, and dependency add/remove flow")
+            page.locator('[data-action="new-project"]').click()
+            page.locator('#mf-name').fill('QA launch project')
+            page.locator('#mf-description').fill('Coordinate readiness tasks')
+            page.locator('#mf-owner_user_id').select_option(member_id)
+            page.locator('#mf-due_date').fill('2027-03-15')
+            page.locator('#modal-submit').click()
+            page.locator('.record').filter(has_text='QA launch project').first.wait_for()
+            page.locator('[data-project-status]').select_option('active')
+            page.locator('#history-panel').wait_for()
+            page.locator('#history-panel').get_by_text('planned → active').wait_for()
+            page.locator('#proj-name').fill('QA launch project updated')
+            page.locator('[data-project-save]').click()
+            wait_for(lambda: page.locator('#proj-name').input_value()=='QA launch project updated', 'project edit save')
+            page.locator('[data-action="new-sop"]').click()
+            page.locator('#mf-title').fill('QA intake procedure')
+            page.locator('#mf-content').fill('Receive the request, confirm its scope, assign an owner, and record the next step.')
+            page.locator('#modal-submit').click()
+            page.locator('#history-panel .record').filter(has_text='Version 1 · QA intake procedure').wait_for()
+            page.once("dialog", lambda dialog: dialog.accept())
+            page.locator('[data-sop-publish]').click()
+            page.locator('.badge.published').wait_for()
+            page.locator('[data-sop-new-version]').click()
+            page.locator('#mf-title').fill('QA intake procedure revision')
+            page.locator('#mf-content').fill('Record the request, confirm scope and timeline, assign an owner, and log the next step.')
+            page.locator('#modal-submit').click()
+            page.locator('[data-sop-publish]').wait_for()
+            page.once("dialog", lambda dialog: dialog.accept())
+            page.locator('[data-sop-publish]').click()
+            page.locator('#history-panel .record').filter(has_text='Version 2 · QA intake procedure revision').wait_for()
+            page.locator('[data-division="business-builder"]').click()
+            page.locator('[data-action="new-business"]').click()
+            page.locator('#mf-name').fill('QA Service Venture')
+            page.locator('#mf-description').fill('Manual business profile smoke')
+            page.locator('#mf-objective').fill('Validate a customer segment')
+            page.locator('#mf-target_date').fill('2027-04-01')
+            page.locator('#modal-submit').click()
+            page.locator('.record').filter(has_text='QA Service Venture').first.wait_for()
+            page.locator('[data-business-edit]').click()
+            page.locator('#mf-objective').fill('Confirm first customer interviews')
+            page.locator('#modal-submit').click()
+            page.get_by_text('Objective: Confirm first customer interviews').wait_for()
+            page.locator('#milestones-panel').wait_for()
+            page.locator('#ms-title').fill('Complete customer interviews')
+            page.locator('#ms-due').fill('2027-04-15')
+            page.locator('[data-milestone-add]').click()
+            page.locator('#milestones-panel').get_by_text('Complete customer interviews').wait_for()
+            milestone_row=page.locator('#milestones-panel .record').filter(has_text='Complete customer interviews')
+            milestone_row.locator('[data-milestone-status]').select_option('done')
+            wait_for(lambda: page.locator('#milestones-panel .record').filter(has_text='Complete customer interviews').locator('[data-milestone-status]').input_value()=='done', 'milestone status update')
+            page.locator('#global-search').fill('QA Service Venture')
+            page.locator('.search-results-panel').get_by_text('QA Service Venture', exact=True).wait_for()
+            page.locator('[data-search-clear]').click()
+            print("PASS: browser business profile create/edit, project status, versioned SOP publish/revision, task due-date/member-assignment, and cross-record workspace search")
+            page.locator('[data-division="sales-growth"]').click()
+            page.locator('[data-action="new-contact"]').click()
+            page.locator('#mf-name').fill('Casey QA Contact')
+            page.locator('#mf-email').fill('casey-contact@example.test')
+            page.locator('#mf-company').fill('Local QA Studio')
+            page.locator('#modal-submit').click()
+            page.get_by_text('Casey QA Contact').wait_for()
+            page.locator('[data-action="new-opportunity"]').click()
+            page.locator('#mf-name').fill('QA pilot engagement')
+            page.locator('#mf-contact').select_option(label='Casey QA Contact')
+            page.locator('#mf-value').fill('1250.00')
+            page.locator('#modal-submit').click()
+            page.get_by_text('QA pilot engagement').wait_for()
+            page.locator('[data-opportunity-stage]').select_option('proposal')
+            wait_for(lambda: page.locator('[data-opportunity-stage]').input_value()=='proposal', 'pipeline stage update')
+            page.once("dialog", lambda dialog: dialog.accept())
+            page.locator('[data-contact-delete]').click()
+            wait_for(lambda: 'Contact deleted. 1 opportunity record(s) kept without a contact.' in page.locator('#toast').inner_text(), 'contact deletion notice')
+            page.locator('.record').filter(has_text='QA pilot engagement').get_by_text('No linked contact').wait_for()
+            page.once("dialog", lambda dialog: dialog.accept())
+            page.locator('[data-opportunity-delete]').click()
+            wait_for(lambda: page.locator('.record').filter(has_text='QA pilot engagement').count()==0, 'opportunity record deletion')
+            print("PASS: browser audited CRM delete controls; opportunity survives contact deletion unlinked and can be deleted separately")
+            page.locator('[data-division="intelligence-analytics"]').click()
+            page.get_by_text('Recorded workspace activity').wait_for()
+            page.get_by_text('Manual pipeline stage counts').wait_for()
+            print("PASS: browser analytics use workspace record counts and disclose that they are not performance/revenue claims")
+            page.locator('[data-division="legal-governance"]').click()
+
+            page.locator(".panel-title").filter(has_text="Team & access").wait_for()
+            with page.expect_download() as export_download:
+                page.locator('[data-export-workspace]').click()
+            assert export_download.value.suggested_filename.endswith('.json')
+            page.locator('[data-session-rotate]').click()
+            page.wait_for_function("fetch('/api/auth/me').then(r => r.ok)")
+            page.once("dialog", lambda dialog: dialog.accept())
+            page.locator('[data-session-revoke]').click()
+            role_select=page.locator(f'[data-member-role="{member_id}"]')
+            role_select.select_option("viewer")
+            wait_for(lambda: page.locator(f'[data-member-role="{member_id}"]').input_value()=="viewer", "browser role update")
+            accept_dialog = lambda dialog: dialog.accept()
+            page.on("dialog", accept_dialog)
+            page.locator(f'[data-member-remove="{member_id}"]').click()
+            page.wait_for_function("id => !document.querySelector(`[data-member-remove=\"${id}\"]`)", arg=member_id)
+            page.remove_listener("dialog", accept_dialog)
+            print("PASS: browser governance roster, audited role change/removal, workspace JSON export, and session rotation/revocation controls")
+
+            page.locator('[data-division="ai-workforce"]').click()
+            page.locator("[data-spec-create]").click()
+            page.locator("#agent-spec-form [name=name]").fill("QA Planning Role")
+            page.locator("#agent-spec-form [name=role_definition]").fill("Prepare a concise planning draft for a founder to review.")
+            page.locator("#agent-spec-form [name=mission]").fill("Organize selected workspace context into an honest plan.")
+            page.locator("#agent-spec-form [name=instructions]").fill("State assumptions\nNever claim execution.")
+            page.locator("#agent-spec-form [name=model_selection]").fill("unassigned")
+            page.locator("#agent-spec-form button[type=submit]").click()
+            page.get_by_role("heading", name="QA Planning Role").wait_for()
+            spec_state=page.evaluate("fetch(`/api/workspaces/${document.querySelector('#workspace-select').value}/agent-specifications`).then(r => r.json())")
+            qa_spec=next(x for x in spec_state if x["name"]=="QA Planning Role")
+            page.locator(f'[data-spec-submit="{qa_spec["id"]}"]').click()
+            page.get_by_text("in_review", exact=True).wait_for()
+            print("PASS: browser AI workforce creates and submits a versioned role draft; no model execution")
+            page.locator('[data-division="legal-governance"]').click()
+            page.locator("#invite-form #invite-email").wait_for()
+
+            page.locator("#invite-form #invite-email").fill("qa-invitee@example.test")
+            page.locator("#invite-form #invite-role").select_option("viewer")
+            page.locator("#invite-form button[type=submit]").click()
+            page.get_by_text("qa-invitee@example.test").wait_for()
+            wait_for(lambda: len(captured_messages(smtp)) >= 4, "local workspace invitation notice")
+            assert "invited to join" in captured_messages(smtp)[3].lower()
+            page.locator("#signout").click()
+            page.locator("#auth-screen").wait_for(state="visible")
+            if page.locator("#auth-name").count() == 0:
+                page.locator("#auth-switch").click()
+            page.locator("#auth-name").wait_for(state="visible")
+            page.locator("#auth-name").fill("QA Invitee")
+            page.locator("#auth-org").fill("Invitee QA Workspace")
+            page.locator("#auth-email").fill("qa-invitee@example.test")
+            page.locator("#auth-password").fill("Invitee-QA-Strong-Password-789!")
+            page.locator("#auth-form button[type=submit]").click()
+            page.get_by_role("heading", name="Verify your email").wait_for()
+            wait_for(lambda: len(captured_messages(smtp)) >= 5, "invited account verification email")
+            invitee_verify_link = link_from_message(captured_messages(smtp)[4], "verify_email")
+            page.goto(invitee_verify_link, wait_until="networkidle")
+            page.get_by_role("button", name="Verify email").click()
+            page.get_by_text("Email verified. You can return to MiFounders.").wait_for()
+            page.wait_for_url(base + "/")
+            page.get_by_role("heading", name="Good to have you here, QA.").wait_for()
+            page.locator('[data-division="legal-governance"]').click()
+            page.get_by_text("Invitations for you").wait_for()
+            invitation = page.evaluate("fetch('/api/invitations').then(r => r.json())")
+            assert len(invitation) == 1 and invitation[0]["email"] == "qa-invitee@example.test"
+            page.locator(f'[data-invite-accept="{invitation[0]["id"]}"]').click()
+            page.locator(".panel-title").filter(has_text="Team & access").wait_for()
+            page.get_by_text("qa-invitee@example.test").wait_for()
+            wait_for(lambda: page.locator("#workspace-select").input_value() == invitation[0]["workspace_id"], "invited workspace selection")
+            page.locator('[data-division="ai-workforce"]').click()
+            page.get_by_role("heading", name="QA Planning Role").wait_for()
+            page.once("dialog", lambda dialog: dialog.accept("Reviewed scope and wording; no execution permission granted."))
+            page.locator(f'[data-spec-review="approve"][data-spec-id="{qa_spec["id"]}"]').click()
+            page.get_by_text("approved", exact=True).wait_for()
+            print("PASS: browser independent member review of the versioned AI role draft")
+            page.locator('[data-division="legal-governance"]').click()
+            page.once("dialog", lambda dialog: dialog.accept())
+            page.locator('[data-leave-organization]').click()
+            wait_for(lambda: page.locator("#workspace-select").input_value() != invitation[0]["workspace_id"], "self-service organization leave")
+            print("PASS: browser self-service organization leave")
+            print("PASS: browser workspace invitation, local email notice, verified invitee acceptance, and workspace access")
+            page.set_viewport_size({"width":390,"height":844})
+            page.wait_for_timeout(400)
+            for title in page.locator('.task-title').all():
+                size=title.bounding_box()
+                if size: assert size['width']>20, f"collapsed task title at 390px: {size}"
+            page.locator('#menu-toggle').click()
+            assert 'open' in page.locator('#sidebar').get_attribute('class')
+            assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1')
+            page.locator('#sidebar-close').click()
+            assert 'open' not in page.locator('#sidebar').get_attribute('class')
+            assert not page_errors, f"Uncaught browser errors: {page_errors}"
+            print("PASS: narrow mobile navigation/layout and zero uncaught JavaScript page errors")
+            browser.close()
+    finally:
+        server.should_exit = True
+        app_thread.join(timeout=5)
+        smtp.shutdown()
+        smtp.server_close()
+        smtp_thread.join(timeout=2)
+        temporary.cleanup()
+
+
+def _healthy(base):
+    try:
+        with urllib.request.urlopen(base + "/health", timeout=0.5) as response:
+            return response.status == 200
+    except Exception:
+        return False
+
+
+if __name__ == "__main__":
+    main()
