@@ -27,8 +27,16 @@ def _decode(row):
     return item
 
 def _event(db, workspace_id, job_id, actor_id, event_type, details=None):
-    db.execute("INSERT INTO agent_job_events(id,workspace_id,job_id,actor_id,event_type,details_json,created_at) VALUES(?,?,?,?,?,?,?)",
-        (str(uuid.uuid4()),workspace_id,job_id,actor_id,event_type,_json(details or {}),_now()))
+    details_json=_json(details or {})
+    previous=one(db,"SELECT event_hash FROM agent_job_events WHERE job_id=? AND event_hash<>'' ORDER BY created_at DESC,id DESC LIMIT 1",(job_id,))
+    previous_hash=previous["event_hash"] if previous else ""
+    created_at=_now()
+    canonical={"workspace_id":workspace_id,"job_id":job_id,"actor_id":actor_id or "",
+               "event_type":event_type,"details":json.loads(details_json),
+               "created_at":created_at,"previous_hash":previous_hash}
+    event_hash=hashlib.sha256(_json(canonical).encode()).hexdigest()
+    db.execute("INSERT INTO agent_job_events(id,workspace_id,job_id,actor_id,event_type,details_json,created_at,previous_hash,event_hash) VALUES(?,?,?,?,?,?,?,?,?)",
+        (str(uuid.uuid4()),workspace_id,job_id,actor_id,event_type,details_json,created_at,previous_hash,event_hash))
 
 def _role(db, workspace_id, user_id):
     row=one(db,"SELECT m.role FROM workspaces w JOIN memberships m ON m.organization_id=w.organization_id WHERE w.id=? AND m.user_id=?",(workspace_id,user_id))
@@ -42,8 +50,8 @@ def create_job(job: dict[str,Any], *, workspace_id: str, idempotency_key: str|No
         if idempotency_key:
             existing=one(db,"SELECT * FROM agent_jobs WHERE workspace_id=? AND idempotency_key=?",(workspace_id,idempotency_key))
             if existing: return _decode(existing)
-        db.execute("""INSERT INTO agent_jobs(id,workspace_id,agent_id,agent_version,capability_id,action,data_scope,requested_by,payload_json,payload_sha256,status,approval_required,attempt,idempotency_key,created_at,updated_at)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",(job["id"],workspace_id,job["agent_id"],job["agent_version"],job["capability_id"],job["action"],job["data_scope"],job["requested_by"],_json(job["payload"]),job["payload_sha256"],job["state"],1 if job["state"]=="awaiting_approval" else 0,int(job.get("attempt",0)),idempotency_key,job["created_at"],job["updated_at"]))
+        db.execute("""INSERT INTO agent_jobs(id,workspace_id,agent_id,agent_version,capability_id,action,data_scope,requested_by,payload_json,payload_sha256,status,approval_required,attempt,idempotency_key,created_at,updated_at,available_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",(job["id"],workspace_id,job["agent_id"],job["agent_version"],job["capability_id"],job["action"],job["data_scope"],job["requested_by"],_json(job["payload"]),job["payload_sha256"],job["state"],1 if job["state"]=="awaiting_approval" else 0,int(job.get("attempt",0)),idempotency_key,job["created_at"],job["updated_at"],job["created_at"]))
         _event(db,workspace_id,job["id"],job["requested_by"],"job.created",{"agent_id":job["agent_id"],"capability_id":job["capability_id"],"action":job["action"],"payload_sha256":job["payload_sha256"],"status":job["state"]})
         return _decode(one(db,"SELECT * FROM agent_jobs WHERE id=?",(job["id"],)))
 
@@ -84,7 +92,7 @@ def claim_job(workspace_id,job_id,*,worker_id,lease_seconds=60):
         row=one(db,"SELECT id FROM agent_jobs WHERE workspace_id=? AND id=?",(workspace_id,job_id))
         if not row: raise JobStoreError("Job not found.")
         cur=db.execute("""UPDATE agent_jobs SET status='running',lease_worker_id=?,lease_expires_at=?,attempt=attempt+1,updated_at=?
-        WHERE workspace_id=? AND id=? AND (status='queued' OR (status='running' AND lease_expires_at<=?))""",(worker_id,expires,stamp,workspace_id,job_id,stamp))
+        WHERE workspace_id=? AND id=? AND status='queued' AND (available_at IS NULL OR available_at<=?)""",(worker_id,expires,stamp,workspace_id,job_id,stamp))
         if cur.rowcount!=1: raise JobStoreError("Job is not queued or its lease is still active.")
         _event(db,workspace_id,job_id,worker_id,"job.claimed",{"worker_id":worker_id,"lease_expires_at":expires})
         return _decode(one(db,"SELECT * FROM agent_jobs WHERE workspace_id=? AND id=?",(workspace_id,job_id)))
@@ -93,17 +101,88 @@ def complete_job(workspace_id,job_id,*,worker_id,result):
     if not isinstance(result,dict) or len(_json(result))>32000: raise JobStoreError("Result must be an object no larger than 32 KB.")
     now=_now()
     with connect() as db:
-        cur=db.execute("""UPDATE agent_jobs SET status='succeeded',result_json=?,lease_worker_id=NULL,lease_expires_at=NULL,updated_at=?
+        cur=db.execute("""UPDATE agent_jobs SET status='succeeded',result_json=?,lease_worker_id=NULL,lease_expires_at=NULL,available_at=NULL,updated_at=?
         WHERE workspace_id=? AND id=? AND status='running' AND lease_worker_id=? AND lease_expires_at>?""",(_json(result),now,workspace_id,job_id,worker_id,now))
         if cur.rowcount!=1: raise JobStoreError("Only the worker holding an unexpired lease can complete this job.")
         _event(db,workspace_id,job_id,worker_id,"job.succeeded",{"result_sha256":hashlib.sha256(_json(result).encode()).hexdigest()})
         return _decode(one(db,"SELECT * FROM agent_jobs WHERE workspace_id=? AND id=?",(workspace_id,job_id)))
 
-def fail_job(workspace_id,job_id,*,worker_id,error_code):
-    now=_now(); code=(error_code or "worker_error")[:80]
+def _backoff_seconds(attempt):
+    return min(300, 5 * (2 ** max(0, min(int(attempt)-1, 6))))
+
+def claim_next_job(*,worker_id,lease_seconds=60):
+    """Claim the oldest ready job. Concurrent workers race safely on the conditional update."""
+    recover_expired_jobs(worker_id=worker_id)
+    for _ in range(5):
+        with connect() as db:
+            stamp=_now()
+            candidate=one(db,"SELECT workspace_id,id FROM agent_jobs WHERE status='queued' AND (available_at IS NULL OR available_at<=?) ORDER BY COALESCE(available_at,created_at),created_at,id LIMIT 1",(stamp,))
+        if not candidate: return None
+        try:
+            return claim_job(candidate["workspace_id"],candidate["id"],worker_id=worker_id,lease_seconds=lease_seconds)
+        except JobStoreError:
+            continue
+    return None
+
+def recover_expired_jobs(*,worker_id="recovery",limit=100):
+    """Requeue expired leases with bounded backoff or dead-letter exhausted jobs."""
+    recovered=[]
     with connect() as db:
-        cur=db.execute("""UPDATE agent_jobs SET status='failed',error_code=?,lease_worker_id=NULL,lease_expires_at=NULL,updated_at=?
-        WHERE workspace_id=? AND id=? AND status='running' AND lease_worker_id=? AND lease_expires_at>?""",(code,now,workspace_id,job_id,worker_id,now))
-        if cur.rowcount!=1: raise JobStoreError("Only the worker holding an unexpired lease can fail this job.")
-        _event(db,workspace_id,job_id,worker_id,"job.failed",{"error_code":code})
+        stamp=datetime.now(timezone.utc)
+        rows=many(db,"SELECT * FROM agent_jobs WHERE status='running' AND lease_expires_at<=? ORDER BY lease_expires_at LIMIT ?",(stamp.isoformat(),max(1,min(limit,500))))
+        for row in rows:
+            attempt=int(row["attempt"]); exhausted=attempt>=int(row.get("max_attempts",3))
+            available=(stamp+timedelta(seconds=_backoff_seconds(attempt))).isoformat()
+            status="failed" if exhausted else "queued"
+            dead=stamp.isoformat() if exhausted else None
+            cur=db.execute("UPDATE agent_jobs SET status=?,lease_worker_id=NULL,lease_expires_at=NULL,available_at=?,dead_lettered_at=?,last_error_code='lease_expired',updated_at=? WHERE id=? AND workspace_id=? AND status='running' AND lease_expires_at<=?",(status,None if exhausted else available,dead,stamp.isoformat(),row["id"],row["workspace_id"],stamp.isoformat()))
+            if cur.rowcount==1:
+                event="job.dead_lettered" if exhausted else "job.lease_expired_retry_scheduled"
+                _event(db,row["workspace_id"],row["id"],worker_id,event,{"attempt":attempt,"available_at":available if not exhausted else None,"error_code":"lease_expired"})
+                recovered.append(row["id"])
+    return recovered
+
+def renew_job_lease(workspace_id,job_id,*,worker_id,lease_seconds=60):
+    if not 5<=lease_seconds<=900: raise JobStoreError("Invalid lease duration.")
+    now=datetime.now(timezone.utc); stamp=now.isoformat(); expires=(now+timedelta(seconds=lease_seconds)).isoformat()
+    with connect() as db:
+        cur=db.execute("UPDATE agent_jobs SET lease_expires_at=?,updated_at=? WHERE workspace_id=? AND id=? AND status='running' AND lease_worker_id=? AND lease_expires_at>?",(expires,stamp,workspace_id,job_id,worker_id,stamp))
+        if cur.rowcount!=1: raise JobStoreError("Only the worker holding an unexpired lease can renew it.")
+        _event(db,workspace_id,job_id,worker_id,"job.lease_renewed",{"lease_expires_at":expires})
+        return _decode(one(db,"SELECT * FROM agent_jobs WHERE workspace_id=? AND id=?",(workspace_id,job_id)))
+
+def hmac_compare(left,right):
+    import hmac
+    return hmac.compare_digest(left,right)
+
+def verify_job_event_chain(workspace_id,job_id):
+    events=list_job_events(workspace_id,job_id)
+    previous_hash=""; checked=0
+    for event in events:
+        event_hash=event.get("event_hash","")
+        if not event_hash: continue
+        canonical={"workspace_id":workspace_id,"job_id":job_id,"actor_id":event.get("actor_id") or "",
+                   "event_type":event["event_type"],"details":event["details"],
+                   "created_at":event["created_at"],"previous_hash":event.get("previous_hash","")}
+        expected=hashlib.sha256(_json(canonical).encode()).hexdigest()
+        if event.get("previous_hash","")!=previous_hash or not hmac_compare(event_hash,expected):
+            return {"valid":False,"checked_events":checked,"failed_event_id":event["id"]}
+        previous_hash=event_hash; checked+=1
+    return {"valid":True,"checked_events":checked,"failed_event_id":None}
+
+def fail_job(workspace_id,job_id,*,worker_id,error_code,retryable=False):
+    now=datetime.now(timezone.utc)
+    code=(error_code or "worker_error")[:80]
+    with connect() as db:
+        row=one(db,"SELECT attempt,max_attempts FROM agent_jobs WHERE workspace_id=? AND id=? AND status='running' AND lease_worker_id=? AND lease_expires_at>?",(workspace_id,job_id,worker_id,now.isoformat()))
+        if not row: raise JobStoreError("Only the worker holding an unexpired lease can fail this job.")
+        attempt=int(row["attempt"]); exhausted=attempt>=int(row["max_attempts"])
+        schedule_retry=bool(retryable and not exhausted)
+        available=(now+timedelta(seconds=_backoff_seconds(attempt))).isoformat() if schedule_retry else None
+        status="queued" if schedule_retry else "failed"
+        dead=now.isoformat() if (retryable and exhausted) else None
+        cur=db.execute("UPDATE agent_jobs SET status=?,error_code=?,last_error_code=?,lease_worker_id=NULL,lease_expires_at=NULL,available_at=?,dead_lettered_at=?,updated_at=? WHERE workspace_id=? AND id=? AND status='running' AND lease_worker_id=? AND lease_expires_at>?",(status,code,code,available,dead,now.isoformat(),workspace_id,job_id,worker_id,now.isoformat()))
+        if cur.rowcount!=1: raise JobStoreError("Job lease changed before failure could be recorded.")
+        event="job.retry_scheduled" if schedule_retry else ("job.dead_lettered" if dead else "job.failed")
+        _event(db,workspace_id,job_id,worker_id,event,{"error_code":code,"attempt":attempt,"available_at":available,"max_attempts":row["max_attempts"]})
         return _decode(one(db,"SELECT * FROM agent_jobs WHERE workspace_id=? AND id=?",(workspace_id,job_id)))
