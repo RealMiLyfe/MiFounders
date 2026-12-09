@@ -115,9 +115,9 @@ def execute_approved_job(workspace_id, job_id, *, worker_id):
         row=one(db,"SELECT * FROM agent_jobs WHERE workspace_id=? AND id=?",(workspace_id,job_id))
         if not row: raise ToolExecutionError("job_not_found","Job not found.")
         job=dict(row); job["payload"]=json.loads(job.pop("payload_json"))
+        tool=_check_execution_policy(db,job)
         if job.get("lease_worker_id")!=worker_id:
             raise ToolExecutionError("worker_identity_mismatch","This worker does not hold the job lease.")
-        tool=_check_execution_policy(db,job)
         existing=_receipt(db,workspace_id,job_id)
         if existing is not None: return existing
         arguments=_validate_arguments(tool,job["payload"] if job["action"]=="draft_division_workflow" else job["payload"].get("arguments"))
