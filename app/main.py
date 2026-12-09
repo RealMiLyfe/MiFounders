@@ -15,6 +15,12 @@ from pydantic import AfterValidator, BaseModel, Field
 from .db import connect, initialize, one, many
 from .divisions import DIVISIONS
 from .planning_gateway import GatewayUnavailable, generate_plan as generate_ai_plan, settings as planning_gateway_settings
+from .division_workflows import DIVISION_WORKFLOWS, WORKFLOW_BY_DIVISION
+from .agent_runtime import prepare_job
+from .agent_job_store import (JobStoreError, create_job as persist_agent_job, get_job as read_agent_job,
+    list_jobs as read_agent_jobs, list_job_events as read_agent_job_events,
+    review_job as review_persisted_job, claim_job as claim_persisted_job,
+    complete_job as complete_persisted_job, fail_job as fail_persisted_job)
 
 ROOT = Path(__file__).resolve().parent.parent
 AGENT_SPECS = json.loads((Path(__file__).parent / "agents" / "founding_agents.json").read_text(encoding="utf-8"))
@@ -422,6 +428,24 @@ class PlanningCommitIn(BaseModel): confirm: Literal[True]
 
 class AgentIn(BaseModel): workspace_id: str; spec_id: Optional[str] = None; spec_version_id: Optional[str] = None; name: Optional[str] = Field(default=None, max_length=120)
 class AgentUpdate(BaseModel): status: Literal["active", "paused", "retired"]
+class DivisionWorkflowIn(BaseModel):
+    workspace_id: str
+    objective: str = Field(min_length=5, max_length=2000)
+    inputs: dict = Field(default_factory=dict)
+class AgentJobReviewIn(BaseModel):
+    workspace_id: str
+    decision: Literal["approve", "reject"]
+    notes: str = Field(default="", max_length=2000)
+class WorkerClaimIn(BaseModel):
+    workspace_id: str
+    lease_seconds: int = Field(default=120, ge=5, le=900)
+class WorkerCompleteIn(BaseModel):
+    workspace_id: str
+    result: dict
+class WorkerFailIn(BaseModel):
+    workspace_id: str
+    error_code: str = Field(min_length=1, max_length=80)
+
 class AgentSpecDraftIn(BaseModel):
     name: str = Field(min_length=2, max_length=120)
     role_definition: str = Field(min_length=5, max_length=5000)
@@ -594,6 +618,127 @@ def revoke_other_sessions(request:Request,user=Depends(get_user)):
 
 @app.get("/api/divisions")
 def divisions(user=Depends(get_user)): return DIVISIONS
+
+@app.get("/api/divisions/workflows")
+def division_workflow_catalog(user=Depends(get_user)):
+    return {"items": DIVISION_WORKFLOWS, "execution_enabled": False,
+            "note": "Each workflow creates a persistent approval-gated job; no external side effects are enabled."}
+
+def _prepare_division_job(workspace_id: str, division_id: str, objective: str, inputs: dict, requested_by: str):
+    workflow = WORKFLOW_BY_DIVISION.get(division_id)
+    if not workflow:
+        raise HTTPException(404, "Division workflow not found")
+    if len(json.dumps(inputs, default=str)) > 12000:
+        raise HTTPException(422, "Workflow inputs must be no larger than 12 KB")
+    spec = next((item for item in AGENT_SPECS if item["id"] == workflow["agent_spec_id"]), None)
+    if not spec:
+        raise HTTPException(500, "Workflow agent specification is unavailable")
+    prepared = prepare_job(
+        agent_id=spec["id"], capability_id="division.workflow.draft",
+        action="draft_division_workflow", data_scope="workspace_summary",
+        payload={"division_id": division_id, "workflow_id": workflow["id"],
+                 "workflow_name": workflow["name"], "objective": objective.strip(),
+                 "inputs": inputs, "steps": workflow["steps"], "expected_outputs": workflow["outputs"]},
+        requested_by=requested_by, agent_specs=AGENT_SPECS,
+        capability_catalog=AGENT_CAPABILITIES,
+        grants={spec["id"]: ["division.workflow.draft"]})
+    return prepared, workflow
+
+@app.post("/api/divisions/{division_id}/workflows", status_code=201)
+def create_division_workflow(division_id: str, body: DivisionWorkflowIn,
+                             idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
+                             user=Depends(get_user)):
+    workflow = WORKFLOW_BY_DIVISION.get(division_id)
+    if not workflow:
+        raise HTTPException(404, "Division workflow not found")
+    with connect() as conn:
+        ws = member_workspace(conn, user["id"], body.workspace_id)
+        editor_required(ws)
+        agent = one(conn, "SELECT * FROM agents WHERE workspace_id=? AND spec_id=? AND status='active' ORDER BY created_at LIMIT 1",
+                    (body.workspace_id, workflow["agent_spec_id"]))
+        if not agent:
+            raise HTTPException(409, "Activate the division's assigned founding agent before starting this workflow")
+        prepared, _ = _prepare_division_job(body.workspace_id, division_id, body.objective, body.inputs, user["id"])
+        prepared["agent_id"] = agent["id"]
+        try:
+            job = persist_agent_job(prepared, workspace_id=body.workspace_id, idempotency_key=idempotency_key)
+        except JobStoreError as exc:
+            raise HTTPException(409, str(exc))
+        audit(conn, user["id"], ws["organization_id"], body.workspace_id, "division.workflow_job_created",
+              {"job_id": job["id"], "division_id": division_id, "workflow_id": workflow["id"],
+               "agent_id": agent["id"], "payload_sha256": job["payload_sha256"]})
+        return {"job": job, "workflow": workflow, "execution_enabled": False}
+
+@app.get("/api/agent-jobs")
+def list_agent_jobs(workspace_id: str, status: Optional[str] = None, limit: int = 100, user=Depends(get_user)):
+    with connect() as conn:
+        member_workspace(conn, user["id"], workspace_id)
+    try:
+        return read_agent_jobs(workspace_id, status=status, limit=limit)
+    except JobStoreError as exc:
+        raise HTTPException(422, str(exc))
+
+@app.get("/api/agent-jobs/{job_id}")
+def get_agent_job(job_id: str, workspace_id: str, user=Depends(get_user)):
+    with connect() as conn:
+        member_workspace(conn, user["id"], workspace_id)
+    job = read_agent_job(workspace_id, job_id)
+    if not job:
+        raise HTTPException(404, "Agent job not found")
+    return job
+
+@app.get("/api/agent-jobs/{job_id}/events")
+def get_agent_job_events(job_id: str, workspace_id: str, user=Depends(get_user)):
+    with connect() as conn:
+        member_workspace(conn, user["id"], workspace_id)
+    if not read_agent_job(workspace_id, job_id):
+        raise HTTPException(404, "Agent job not found")
+    return read_agent_job_events(workspace_id, job_id)
+
+@app.post("/api/agent-jobs/{job_id}/review")
+def review_agent_job(job_id: str, body: AgentJobReviewIn, user=Depends(get_user)):
+    with connect() as conn:
+        ws = member_workspace(conn, user["id"], body.workspace_id)
+        owner_required(ws)
+        try:
+            job = review_persisted_job(body.workspace_id, job_id, reviewer_id=user["id"],
+                                       decision=body.decision, notes=body.notes)
+        except JobStoreError as exc:
+            raise HTTPException(409, str(exc))
+        audit(conn, user["id"], ws["organization_id"], body.workspace_id, "agent_job.reviewed",
+              {"job_id": job_id, "decision": body.decision, "payload_sha256": job["payload_sha256"]})
+        return {"job": job, "execution_enabled": False}
+
+def require_worker(x_worker_token: Optional[str] = Header(default=None, alias="X-MiFounders-Worker-Token")):
+    configured = os.getenv("MIFOUNDERS_WORKER_TOKEN", "")
+    worker_id = os.getenv("MIFOUNDERS_WORKER_ID", "")
+    if len(configured) < 32 or not worker_id:
+        raise HTTPException(503, "Worker gateway is not configured")
+    if not x_worker_token or not hmac.compare_digest(x_worker_token, configured):
+        raise HTTPException(401, "Worker authentication required")
+    return worker_id
+
+@app.post("/internal/agent-jobs/{job_id}/claim")
+def worker_claim_agent_job(job_id: str, body: WorkerClaimIn, worker_id=Depends(require_worker)):
+    try:
+        return claim_persisted_job(body.workspace_id, job_id, worker_id=worker_id, lease_seconds=body.lease_seconds)
+    except JobStoreError as exc:
+        raise HTTPException(409, str(exc))
+
+@app.post("/internal/agent-jobs/{job_id}/complete")
+def worker_complete_agent_job(job_id: str, body: WorkerCompleteIn, worker_id=Depends(require_worker)):
+    try:
+        return complete_persisted_job(body.workspace_id, job_id, worker_id=worker_id, result=body.result)
+    except JobStoreError as exc:
+        raise HTTPException(409, str(exc))
+
+@app.post("/internal/agent-jobs/{job_id}/fail")
+def worker_fail_agent_job(job_id: str, body: WorkerFailIn, worker_id=Depends(require_worker)):
+    try:
+        return fail_persisted_job(body.workspace_id, job_id, worker_id=worker_id, error_code=body.error_code)
+    except JobStoreError as exc:
+        raise HTTPException(409, str(exc))
+
 
 @app.get("/api/workspaces")
 def list_workspaces(user=Depends(get_user)):
