@@ -49,7 +49,11 @@ def create_job(job: dict[str,Any], *, workspace_id: str, idempotency_key: str|No
         if not _role(db,workspace_id,job.get("requested_by","")): raise JobStoreError("Workspace not found or requester is not a member.")
         if idempotency_key:
             existing=one(db,"SELECT * FROM agent_jobs WHERE workspace_id=? AND idempotency_key=?",(workspace_id,idempotency_key))
-            if existing: return _decode(existing)
+            if existing:
+                if (existing["payload_sha256"]!=job["payload_sha256"] or existing["agent_id"]!=job["agent_id"]
+                    or existing["capability_id"]!=job["capability_id"] or existing["action"]!=job["action"]):
+                    raise JobStoreError("Idempotency key was already used for a different job payload.")
+                return _decode(existing)
         db.execute("""INSERT INTO agent_jobs(id,workspace_id,agent_id,agent_version,capability_id,action,data_scope,requested_by,payload_json,payload_sha256,status,approval_required,attempt,idempotency_key,created_at,updated_at,available_at)
         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",(job["id"],workspace_id,job["agent_id"],job["agent_version"],job["capability_id"],job["action"],job["data_scope"],job["requested_by"],_json(job["payload"]),job["payload_sha256"],job["state"],1 if job["state"]=="awaiting_approval" else 0,int(job.get("attempt",0)),idempotency_key,job["created_at"],job["updated_at"],job["created_at"]))
         _event(db,workspace_id,job["id"],job["requested_by"],"job.created",{"agent_id":job["agent_id"],"capability_id":job["capability_id"],"action":job["action"],"payload_sha256":job["payload_sha256"],"status":job["state"]})
