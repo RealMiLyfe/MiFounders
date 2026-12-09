@@ -659,7 +659,7 @@ def _prepare_division_job(workspace_id: str, division_id: str, objective: str, i
                  "inputs": inputs, "steps": workflow["steps"], "expected_outputs": workflow["outputs"]},
         requested_by=requested_by, agent_specs=AGENT_SPECS,
         capability_catalog=AGENT_CAPABILITIES,
-        grants={spec["id"]: ["division.workflow.draft"]})
+        grants={spec["id"]: spec.get("capability_grants", [])})
     return prepared, workflow
 
 @app.post("/api/divisions/{division_id}/workflows", status_code=201)
