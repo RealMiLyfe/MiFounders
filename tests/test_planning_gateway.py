@@ -40,6 +40,7 @@ class FakeClient:
 
 
 def configured(monkeypatch):
+    monkeypatch.setattr(gateway, 'METERED_ADAPTER_READY', True)
     monkeypatch.setenv("MIFOUNDERS_AI_ENABLED", "true")
     monkeypatch.setenv("MIFOUNDERS_MODEL_BASE_URL", "https://models.example.test/v1")
     monkeypatch.setenv("MIFOUNDERS_MODEL_NAME", "planning-model")
