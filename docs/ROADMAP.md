@@ -209,3 +209,15 @@ Beta participants can understand limitations and manage their data; support/inci
 - Data is genuine and traceable; no illustrative/mock content is presented as operational fact.
 - Accessibility, privacy, security, observability, and recovery implications are reviewed.
 - Documentation, completion ledger, known limitations, and release status match what was actually tested.
+
+---
+
+## December 9 implementation update — worker queue and bounded tools
+
+The latest feature branch supersedes earlier roadmap statements that no queue worker or tool execution exists. MiFounders now has a separate opt-in worker, PostgreSQL retry/recovery metadata, bounded leases, dead-letter marking, idempotent execution receipts, and a per-job hash-linked event trail.
+
+Only two internal actions can execute after independent owner/admin approval: deterministic division workflow draft preparation and creation of a task in the same workspace. This is not an LLM runtime or a general external-tool gateway. No outbound communication, payments, publishing, third-party APIs, or permission changes are enabled.
+
+The checked-in Compose stack and staging preflight prepare a PostgreSQL/API/worker deployment, but they are not proof that staging is deployed. Staging still requires a dedicated MiFounders database and container host, HTTPS/proxy and secret configuration, migration/backup/restore verification, account email tests, browser/load tests, independent security review, and an approved support/incident plan. Beta remains NO-GO until those gates pass.
+
+See [WORKER_QUEUE_AND_CONTROLLED_BETA.md](WORKER_QUEUE_AND_CONTROLLED_BETA.md) and [DEPLOYMENT.md](DEPLOYMENT.md).
