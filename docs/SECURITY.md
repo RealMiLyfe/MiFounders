@@ -30,3 +30,27 @@
 - No encrypted-at-rest database or credential vault. Do not store sensitive regulated information in this preview.
 
 Production gate: validate SMTP and public-link configuration with a controlled mail environment; review reset/verification abuse controls and user recovery support; add MFA, finalize rate limits and secret rotation, verify secure cookie/proxy config, run backup+restore drills, review logs and threat model, scan dependencies, run browser and concurrency tests, and obtain an independent security assessment.
+
+# Worker execution and audit security addendum
+
+## Execution boundary
+- Worker execution is opt-in via MIFOUNDERS_WORKER_ENABLED=true on the worker process only.
+- Queue selection requires an approved job. Tool execution independently verifies the job is running, has an independent owner/admin approval, matches the agent instance's active specification version, and is within both the agent capability grant and central capability/tool allowlists.
+- The initial tool surface is limited to deterministic division workflow draft preparation and creating one task inside the same workspace. There is no arbitrary shell, filesystem, HTTP, email, publishing, payment, CRM outreach, or permission-management tool.
+- Tool arguments are strict allowlists and validated again at execution time. The worker never accepts a user-supplied worker identity.
+
+## Idempotency and recovery
+- Job idempotency keys are workspace scoped and cannot be reused with a different payload, agent, capability, or action.
+- Task creation and its execution receipt are committed in one database transaction. A retry after a worker crash returns the receipt rather than creating a duplicate task.
+- Worker leases expire; stale workers cannot complete/fail jobs. Recovery reschedules expired work with bounded exponential backoff and dead-letters after the configured three attempts.
+- Operationally inspect failed jobs and audit events; do not automatically replay dead-lettered jobs without reviewing the failure and current approval.
+
+## Audit integrity
+- Lifecycle events include a per-job SHA-256 hash chain. The authenticated verification endpoint reports whether the event chain is internally consistent.
+- The chain is tamper-evident, not immutable against a database owner who can rewrite every row. Before public beta, export audit events to a separately administered append-only/WORM store and test restore and retention.
+
+## Deployment boundary
+- Use PostgreSQL for multi-process API/worker staging. SQLite is development/test only.
+- Run the API and worker as separate containers; never run the poller in a request handler/serverless function.
+- Staging preflight requires HTTPS public origin, secure cookies, PostgreSQL, and a unique 48+ character application secret.
+- Do not enable model provider credentials or external integrations in staging by default.
