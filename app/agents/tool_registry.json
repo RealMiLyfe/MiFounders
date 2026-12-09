@@ -1,0 +1,30 @@
+[
+  {
+    "id": "workspace.task.create",
+    "version": "1.0.0",
+    "name": "Create workspace task",
+    "action": "create_task",
+    "description": "Create one task in the job's own workspace after independent owner/admin approval. No external communication or third-party side effect.",
+    "data_scope": "task_context",
+    "human_approval_required": true,
+    "idempotency": "job_id",
+    "arguments": {
+      "required": ["title", "division_id"],
+      "allowed": ["title", "description", "division_id", "priority", "due_date", "assigned_to"]
+    }
+  },
+  {
+    "id": "division.workflow.draft",
+    "version": "1.0.0",
+    "name": "Prepare division workflow draft",
+    "action": "draft_division_workflow",
+    "description": "Produce a deterministic, non-AI workflow draft from the approved workflow definition. No external side effect.",
+    "data_scope": "workspace_summary",
+    "human_approval_required": true,
+    "idempotency": "job_id",
+    "arguments": {
+      "required": ["division_id", "workflow_id", "objective", "steps", "expected_outputs"],
+      "allowed": ["division_id", "workflow_id", "workflow_name", "workflow_version", "objective", "inputs", "steps", "expected_outputs"]
+    }
+  }
+]
