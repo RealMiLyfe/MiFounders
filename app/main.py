@@ -1914,7 +1914,7 @@ def finance_reverse_journal_entry(entry_id: str, body: dict, user=Depends(get_us
 @app.get("/api/finance/journal-entries")
 def finance_list_journal_entries(workspace_id: str, user=Depends(get_user)):
     with connect() as conn:
-        member_workspace(conn,user["id"],workspace_id)
+        ws=member_workspace(conn,user["id"],workspace_id); owner_required(ws)
         return many(conn,"SELECT id,source_type,source_id,description,currency,status,effective_at,posted_at,posted_by,reversal_of FROM finance_journal_entries WHERE workspace_id=? ORDER BY effective_at DESC LIMIT 200",(workspace_id,))
 
 @app.get("/api/finance/audit/verify")
@@ -1944,11 +1944,68 @@ def ai_create_workspace_budget(body: dict, user=Depends(get_user)):
 @app.get("/api/ai/budgets")
 def ai_list_workspace_budgets(workspace_id: str, user=Depends(get_user)):
     with connect() as conn:
-        member_workspace(conn,user["id"],workspace_id)
+        ws=member_workspace(conn,user["id"],workspace_id); owner_required(ws)
         return many(conn,"SELECT id,scope_type,period_type,period_start,currency,limit_micro_usd,reserved_micro_usd,spent_micro_usd,status FROM ai_cost_budgets WHERE scope_type='workspace' AND scope_id=? ORDER BY period_start DESC",(workspace_id,))
 
 @app.get("/api/ai/usage")
 def ai_workspace_usage(workspace_id: str, user=Depends(get_user)):
     with connect() as conn:
-        member_workspace(conn,user["id"],workspace_id)
-        return many(conn,"SELECT r.id,r.user_id,r.venture_id,r.agent_id,r.workflow_id,r.task_class,r.status,r.input_tokens,r.actual_input_tokens,r.actual_output_tokens,r.estimated_micro_usd,r.actual_micro_usd,r.created_at,r.settled_at,m.provider,m.model_name FROM ai_model_requests r JOIN model_catalog m ON m.id=r.model_id WHERE r.workspace_id=? ORDER BY r.created_at DESC LIMIT 200",(workspace_id,))
+        ws=member_workspace(conn,user["id"],workspace_id)
+        if ws["role"] in ("owner","admin"):
+            return many(conn,"SELECT r.id,r.user_id,r.venture_id,r.agent_id,r.workflow_id,r.task_class,r.status,r.input_tokens,r.actual_input_tokens,r.actual_output_tokens,r.estimated_micro_usd,r.actual_micro_usd,r.created_at,r.settled_at,m.provider,m.model_name FROM ai_model_requests r JOIN model_catalog m ON m.id=r.model_id WHERE r.workspace_id=? ORDER BY r.created_at DESC LIMIT 200",(workspace_id,))
+        return many(conn,"SELECT r.id,r.user_id,r.venture_id,r.agent_id,r.workflow_id,r.task_class,r.status,r.input_tokens,r.actual_input_tokens,r.actual_output_tokens,r.estimated_micro_usd,r.actual_micro_usd,r.created_at,r.settled_at,m.provider,m.model_name FROM ai_model_requests r JOIN model_catalog m ON m.id=r.model_id WHERE r.workspace_id=? AND r.user_id=? ORDER BY r.created_at DESC LIMIT 200",(workspace_id,user["id"]))
+
+
+def require_finance_operator(x_mifounders_finance_admin: Optional[str] = Header(default=None)):
+    expected=os.getenv("MIFOUNDERS_FINANCE_ADMIN_KEY","")
+    if len(expected)<32 or not x_mifounders_finance_admin or not hmac.compare_digest(expected,x_mifounders_finance_admin):
+        raise HTTPException(403,"Finance operator access is not configured or authorized")
+
+@app.post("/api/admin/ai/models")
+def admin_register_ai_model(body: dict, _operator=Depends(require_finance_operator)):
+    provider=str(body.get("provider","")).strip(); model_name=str(body.get("model_name","")).strip()
+    tier=str(body.get("model_tier","economy")).strip()
+    if not provider or not model_name or tier not in {"economy","standard","advanced","self_hosted"}:
+        raise HTTPException(422,"Invalid model catalog entry")
+    model_id=uid()
+    with connect() as conn:
+        conn.execute("INSERT INTO model_catalog(id,provider,model_name,model_tier,status,data_policy,created_at) VALUES(?,?,?,?, 'disabled',?,?)",
+            (model_id,provider,model_name,tier,str(body.get("data_policy","standard"))[:80],now()))
+    return {"id":model_id,"provider":provider,"model_name":model_name,"status":"disabled","note":"Model is disabled until an approved price version is configured and separately enabled."}
+
+@app.post("/api/admin/ai/models/{model_id}/prices")
+def admin_add_ai_model_price(model_id: str, body: dict, _operator=Depends(require_finance_operator)):
+    try:
+        input_rate=int(body.get("input_micro_usd_per_million")); output_rate=int(body.get("output_micro_usd_per_million"))
+    except (TypeError,ValueError): raise HTTPException(422,"Model prices must be non-negative integer micro-USD per million tokens")
+    if min(input_rate,output_rate)<0: raise HTTPException(422,"Model prices cannot be negative")
+    stamp=now(); price_id=uid()
+    with connect() as conn:
+        model=one(conn,"SELECT id FROM model_catalog WHERE id=?",(model_id,))
+        if not model: raise HTTPException(404,"Model not found")
+        conn.execute("UPDATE model_price_versions SET effective_to=? WHERE model_id=? AND effective_to IS NULL",(stamp,model_id))
+        conn.execute("INSERT INTO model_price_versions(id,model_id,input_micro_usd_per_million,output_micro_usd_per_million,effective_from,source_url,created_at) VALUES(?,?,?,?,?,?,?)",
+            (price_id,model_id,input_rate,output_rate,stamp,str(body.get("source_url",""))[:500],stamp))
+    return {"id":price_id,"model_id":model_id,"effective_from":stamp,"status":"configured_disabled"}
+
+@app.post("/api/admin/ai/models/{model_id}/enable")
+def admin_enable_ai_model(model_id: str, _operator=Depends(require_finance_operator)):
+    with connect() as conn:
+        current=one(conn,"SELECT id FROM model_price_versions WHERE model_id=? AND effective_from<=? AND (effective_to IS NULL OR effective_to>?) ORDER BY effective_from DESC LIMIT 1",(model_id,now(),now()))
+        if not current: raise HTTPException(409,"A current approved price version is required")
+        changed=conn.execute("UPDATE model_catalog SET status='enabled' WHERE id=? AND status='disabled'",(model_id,))
+        if changed.rowcount!=1: raise HTTPException(404,"Disabled model not found")
+    return {"id":model_id,"status":"enabled","price_version_id":current["id"]}
+
+@app.post("/api/admin/ai/platform-budgets")
+def admin_create_platform_ai_budget(body: dict, _operator=Depends(require_finance_operator)):
+    try:
+        limit=int(body.get("limit_micro_usd")); period_type=str(body.get("period_type","monthly")); period_start=str(body.get("period_start",""))
+    except (TypeError,ValueError): raise HTTPException(422,"Invalid platform budget")
+    if limit<0 or period_type not in {"daily","monthly"} or len(period_start)!=10: raise HTTPException(422,"Invalid platform budget")
+    budget_id=uid()
+    with connect() as conn:
+        conn.execute("INSERT INTO ai_cost_budgets(id,scope_type,scope_id,period_type,period_start,limit_micro_usd,updated_at) VALUES(?,'platform','global',?,?,?,?) ON CONFLICT(scope_type,scope_id,period_type,period_start) DO UPDATE SET limit_micro_usd=excluded.limit_micro_usd,updated_at=excluded.updated_at,status='active'",
+            (budget_id,period_type,period_start,limit,now()))
+        row=one(conn,"SELECT * FROM ai_cost_budgets WHERE scope_type='platform' AND scope_id='global' AND period_type=? AND period_start=?",(period_type,period_start))
+        return row
