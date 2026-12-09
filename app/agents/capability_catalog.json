@@ -3,40 +3,80 @@
     "id": "workspace.summary.read",
     "name": "Read workspace summary",
     "description": "Read explicitly selected high-level workspace context.",
-    "allowed_data_scopes": ["workspace_summary"],
-    "allowed_actions": ["read_workspace_summary"],
+    "allowed_data_scopes": [
+      "workspace_summary"
+    ],
+    "allowed_actions": [
+      "read_workspace_summary"
+    ],
     "human_review_required_actions": []
   },
   {
     "id": "business.context.read",
     "name": "Read business context",
     "description": "Read business records selected for an assignment.",
-    "allowed_data_scopes": ["business_records"],
-    "allowed_actions": ["read_business_context"],
+    "allowed_data_scopes": [
+      "business_records"
+    ],
+    "allowed_actions": [
+      "read_business_context"
+    ],
     "human_review_required_actions": []
   },
   {
     "id": "task.suggestions.draft",
     "name": "Draft task suggestions",
     "description": "Propose task drafts for a human to inspect; this capability does not write tasks or run workflows.",
-    "allowed_data_scopes": ["task_context"],
-    "allowed_actions": ["draft_task_suggestions"],
-    "human_review_required_actions": ["draft_task_suggestions"]
+    "allowed_data_scopes": [
+      "task_context"
+    ],
+    "allowed_actions": [
+      "draft_task_suggestions"
+    ],
+    "human_review_required_actions": [
+      "draft_task_suggestions"
+    ]
   },
   {
     "id": "financial.analysis.draft",
     "name": "Draft financial analysis",
     "description": "Prepare an analysis draft using explicitly selected financial records; it cannot move money or file taxes.",
-    "allowed_data_scopes": ["financial_records"],
-    "allowed_actions": ["draft_financial_analysis"],
-    "human_review_required_actions": ["draft_financial_analysis"]
+    "allowed_data_scopes": [
+      "financial_records"
+    ],
+    "allowed_actions": [
+      "draft_financial_analysis"
+    ],
+    "human_review_required_actions": [
+      "draft_financial_analysis"
+    ]
   },
   {
     "id": "governance.risk.draft",
     "name": "Draft governance risk notes",
     "description": "Prepare risk or policy notes for human review; it cannot change permissions or approve itself.",
-    "allowed_data_scopes": ["governance_records"],
-    "allowed_actions": ["draft_governance_notes"],
-    "human_review_required_actions": ["draft_governance_notes"]
+    "allowed_data_scopes": [
+      "governance_records"
+    ],
+    "allowed_actions": [
+      "draft_governance_notes"
+    ],
+    "human_review_required_actions": [
+      "draft_governance_notes"
+    ]
+  },
+  {
+    "id": "division.workflow.draft",
+    "name": "Draft division workflow",
+    "description": "Create a structured, auditable workflow job for a selected division. This is a draft-only capability and cannot execute external actions.",
+    "allowed_data_scopes": [
+      "workspace_summary"
+    ],
+    "allowed_actions": [
+      "draft_division_workflow"
+    ],
+    "human_review_required_actions": [
+      "draft_division_workflow"
+    ]
   }
 ]
