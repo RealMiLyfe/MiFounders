@@ -1,0 +1,98 @@
+# FIN-1 / FIN-2 Implementation Notes and Whop Payment Integration
+
+**Version:** 1.0.0  
+**Date:** 2026-12-09  
+**Repository:** RealMiLyfe/MiFounders  
+**Branch:** mifounders/ai-workforce-runtime-v1
+
+## Decisions
+
+- FIN-1: double-entry accounting foundation, immutable posted journal lines, reversals rather than edits, and a per-workspace hash-chained financial audit trail.
+- FIN-2: versioned model catalog/prices, integer micro-USD estimates, workspace and platform budget reservations, usage settlements, and cost attribution.
+- Payments: **Whop is the selected payment and subscription processor**. It is not yet connected to a live account. Use Whop sandbox first; never accept browser redirects as proof of payment.
+
+## What has been added
+
+### Database migration 0016
+
+- Workspace-scoped chart of accounts, journal entries, journal lines, and finance audit chain.
+- Model catalog and effective-dated model price versions.
+- Workspace/platform AI budgets with reserved and spent micro-USD.
+- AI model request records with user, workspace, venture, agent, workflow, model, price version, token caps, estimated and actual costs.
+- Multi-scope reservation rows and provider usage settlement records.
+- Idempotent Whop webhook inbox (billing_provider_events) for verified events only.
+
+All financial amounts in the cost meter use integer micro-USD. General-ledger journal amounts use integer currency minor units. Do not mix these denominations; aggregate sub-cent AI expenses before posting to a conventional cent-denominated GL.
+
+### FIN-1 service and authenticated API
+
+- app/finance_ledger.py: create accounts, post balanced journal entries, reject changed-payload idempotency-key reuse, reverse entries with a new opposite entry, and verify the audit hash chain.
+- POST /api/finance/accounts: workspace owner/admin only.
+- POST /api/finance/journal-entries: workspace owner/admin only.
+- POST /api/finance/journal-entries/{entry_id}/reverse: workspace owner/admin only.
+- GET /api/finance/journal-entries: workspace owner/admin only.
+- GET /api/finance/audit/verify: workspace owner/admin only.
+
+Posted journal lines are not edited or deleted through the service. Corrections use a separately posted reversal. Hash chaining is tamper-evident, not an independently immutable archive against a database administrator who can rewrite the database.
+
+### FIN-2 cost meter and controls
+
+- app/ai_cost_meter.py: deterministic integer micro-USD cost estimation, price-version validation, reservation, settlement, and confirmed-failure release.
+- A request must reserve both a matching workspace budget and the global platform budget before dispatch.
+- Reservations are recorded against both budgets atomically within the caller's database transaction.
+- Provider usage cannot exceed the reserved input/output token caps or reserved amount; out-of-cap usage is rejected for manual reconciliation rather than silently increasing spend.
+- Budget updates use conditional SQL updates to protect against concurrent overspend.
+- Workspace owner/admin APIs: POST /api/ai/budgets, GET /api/ai/budgets, GET /api/ai/usage. Members see only their own request records.
+- Operator-only APIs, disabled unless MIFOUNDERS_FINANCE_ADMIN_KEY is configured with a high-entropy secret: POST /api/admin/ai/models (new models start disabled); POST /api/admin/ai/models/{model_id}/prices; POST /api/admin/ai/models/{model_id}/enable (requires a current price version); POST /api/admin/ai/platform-budgets.
+
+The existing planning gateway is not yet wired through reserve_request and settle_request. Keep real model-provider calls disabled until a metered adapter reserves both budgets before dispatch and settles provider-reported usage afterward. Adding a ledger alone must not create a route around cost controls.
+
+## Whop integration contract
+
+Whop is the sole selected payment processor for MiFounders subscriptions, checkout, one-time credit purchases, and service checkout unless a later version explicitly changes this decision.
+
+Expected flow:
+1. Create checkout server-side using a configured Whop product/plan or checkout configuration.
+2. Include a MiFounders-generated order/reference ID and authenticated application user ID in checkout metadata. Do not place secrets or private business data in metadata.
+3. Send the customer to Whop checkout. Do not grant entitlements from a client redirect or success page.
+4. Receive Whop's signed server-to-server webhook over HTTPS.
+5. Verify the webhook signature using Whop's current official verification method and configured webhook secret before persisting or processing it. Reject invalid signatures and replayed event IDs.
+6. Persist the verified event ID in billing_provider_events with unique provider/event ID. Process each event idempotently.
+7. Retrieve/validate authoritative payment or membership state with Whop when needed. A successful payment event is not the same as cash settlement; maintain a Whop clearing/receivable account until payout/settlement reconciliation.
+8. Map payment, refund, dispute, and membership lifecycle events to local order, subscription, entitlement, and double-entry postings. Use reversals/adjustments for refunds and disputes; never delete the original posting.
+9. Reconcile Whop payment reports and payouts against invoices, processor fees, refunds, disputes, and bank deposits.
+
+Important guardrails:
+- The webhook route must use the exact current Whop signature verification contract; do not invent header names or implement an assumed HMAC scheme.
+- Use sandbox credentials and sandbox events first. Live API key and webhook secret belong only in the deployment secret manager.
+- The Whop company/account ID and product/plan IDs are configuration, not source-code constants.
+- Grant subscription entitlements only after verified server-side payment/membership state.
+- Confirm event names and payload fields against the account's configured webhook catalog before mapping.
+- Never store card data in MiFounders.
+- Do not use Whop transfers/payout APIs for user balances, equity, or venture distributions without separate legal/finance authorization.
+
+Whop developer references:
+- Checkout API guide: https://whop.com/blog/integrate-checkout-api/
+- REST API overview and payment lifecycle: https://whop.com/blog/how-to-use-the-whop-api/
+- Subscription app and membership lifecycle: https://whop.com/blog/build-subscription-app/
+- Official API docs: https://docs.whop.com/
+
+## Current status — do not overstate
+
+Implemented in the feature branch:
+- Migration 0016 schema.
+- Double-entry ledger service and audit chain.
+- Journal post/idempotency/reversal functions.
+- Cost estimation and hierarchical reservation/settlement service.
+- Authenticated workspace ledger and budget/usage routes.
+- Operator-controlled model catalog, price version, and platform budget routes.
+- Whop verified-event inbox table.
+
+Not yet implemented or validated:
+- Real provider adapter integration with reservation-before-call and settlement-after-call.
+- End-to-end provider invoice reconciliation and GL postings.
+- Whop checkout creation, signed webhook verification, event mapping, sandbox tests, membership entitlement sync, refunds/disputes, and payout reconciliation.
+- Chart-of-accounts seed/close process, formal accountant review, legal/tax review, and independent audit archive.
+- Automated CI result for the new migration and test suite at this commit.
+
+No live model provider, Whop account, checkout, payment, or money movement was activated. No secrets were requested or committed. Keep AI provider execution and live billing disabled until the missing gates pass.
