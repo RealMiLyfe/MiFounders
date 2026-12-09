@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS finance_accounts (
 CREATE TABLE IF NOT EXISTS finance_journal_entries (
  id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
  source_type TEXT NOT NULL, source_id TEXT NOT NULL, idempotency_key TEXT NOT NULL,
- description TEXT NOT NULL, currency TEXT NOT NULL CHECK(length(currency)=3),
+ description TEXT NOT NULL, payload_sha256 TEXT NOT NULL, currency TEXT NOT NULL CHECK(length(currency)=3),
  status TEXT NOT NULL DEFAULT 'posted' CHECK(status IN ('posted','reversed')),
  effective_at TEXT NOT NULL, posted_at TEXT NOT NULL, posted_by TEXT NOT NULL REFERENCES users(id),
  reversal_of TEXT REFERENCES finance_journal_entries(id), UNIQUE(workspace_id,idempotency_key)
@@ -84,7 +84,8 @@ CREATE INDEX IF NOT EXISTS ix_ai_requests_model_created ON ai_model_requests(mod
 CREATE TABLE IF NOT EXISTS ai_cost_reservations (
  id TEXT PRIMARY KEY, request_id TEXT NOT NULL UNIQUE REFERENCES ai_model_requests(id) ON DELETE CASCADE,
  budget_id TEXT NOT NULL REFERENCES ai_cost_budgets(id), amount_micro_usd INTEGER NOT NULL CHECK(amount_micro_usd>=0),
- state TEXT NOT NULL CHECK(state IN ('reserved','captured','released')), created_at TEXT NOT NULL, settled_at TEXT
+ state TEXT NOT NULL CHECK(state IN ('reserved','captured','released')), created_at TEXT NOT NULL, settled_at TEXT,
+ UNIQUE(request_id,budget_id)
 );
 CREATE TABLE IF NOT EXISTS ai_usage_settlements (
  id TEXT PRIMARY KEY, request_id TEXT NOT NULL UNIQUE REFERENCES ai_model_requests(id) ON DELETE CASCADE,
@@ -93,3 +94,14 @@ CREATE TABLE IF NOT EXISTS ai_usage_settlements (
  price_version_id TEXT NOT NULL REFERENCES model_price_versions(id), reconciled INTEGER NOT NULL DEFAULT 0 CHECK(reconciled IN (0,1)),
  created_at TEXT NOT NULL
 );
+
+-- Whop is the selected payment processor. Only verified webhook events are inserted here.
+-- Raw event payloads are minimized/redacted by the webhook adapter before persistence.
+CREATE TABLE IF NOT EXISTS billing_provider_events (
+ id TEXT PRIMARY KEY, provider TEXT NOT NULL CHECK(provider IN ('whop')),
+ provider_event_id TEXT NOT NULL, event_type TEXT NOT NULL, payload_json TEXT NOT NULL,
+ processing_status TEXT NOT NULL DEFAULT 'received' CHECK(processing_status IN ('received','processed','failed','ignored')),
+ received_at TEXT NOT NULL, processed_at TEXT, error_code TEXT,
+ UNIQUE(provider,provider_event_id)
+);
+CREATE INDEX IF NOT EXISTS ix_billing_provider_events_status ON billing_provider_events(provider,processing_status,received_at);
