@@ -28,15 +28,16 @@ def _decode(row):
 
 def _event(db, workspace_id, job_id, actor_id, event_type, details=None):
     details_json=_json(details or {})
-    previous=one(db,"SELECT event_hash FROM agent_job_events WHERE job_id=? AND event_hash<>'' ORDER BY created_at DESC,id DESC LIMIT 1",(job_id,))
+    previous=one(db,"SELECT event_seq,event_hash FROM agent_job_events WHERE job_id=? AND event_seq>0 ORDER BY event_seq DESC LIMIT 1",(job_id,))
     previous_hash=previous["event_hash"] if previous else ""
+    event_seq=int(previous["event_seq"])+1 if previous else 1
     created_at=_now()
     canonical={"workspace_id":workspace_id,"job_id":job_id,"actor_id":actor_id or "",
                "event_type":event_type,"details":json.loads(details_json),
-               "created_at":created_at,"previous_hash":previous_hash}
+               "created_at":created_at,"previous_hash":previous_hash,"event_seq":event_seq}
     event_hash=hashlib.sha256(_json(canonical).encode()).hexdigest()
-    db.execute("INSERT INTO agent_job_events(id,workspace_id,job_id,actor_id,event_type,details_json,created_at,previous_hash,event_hash) VALUES(?,?,?,?,?,?,?,?,?)",
-        (str(uuid.uuid4()),workspace_id,job_id,actor_id,event_type,details_json,created_at,previous_hash,event_hash))
+    db.execute("INSERT INTO agent_job_events(id,workspace_id,job_id,actor_id,event_type,details_json,created_at,previous_hash,event_hash,event_seq) VALUES(?,?,?,?,?,?,?,?,?,?)",
+        (str(uuid.uuid4()),workspace_id,job_id,actor_id,event_type,details_json,created_at,previous_hash,event_hash,event_seq))
 
 def _role(db, workspace_id, user_id):
     row=one(db,"SELECT m.role FROM workspaces w JOIN memberships m ON m.organization_id=w.organization_id WHERE w.id=? AND m.user_id=?",(workspace_id,user_id))
@@ -70,7 +71,7 @@ def list_jobs(workspace_id,*,status=None,limit=100):
 
 def list_job_events(workspace_id,job_id):
     with connect() as db:
-        rows=many(db,"SELECT id,actor_id,event_type,details_json,created_at,previous_hash,event_hash FROM agent_job_events WHERE workspace_id=? AND job_id=? ORDER BY created_at,id",(workspace_id,job_id))
+        rows=many(db,"SELECT id,actor_id,event_type,details_json,created_at,previous_hash,event_hash,event_seq FROM agent_job_events WHERE workspace_id=? AND job_id=? ORDER BY CASE WHEN event_seq=0 THEN 0 ELSE 1 END,event_seq,created_at,id",(workspace_id,job_id))
         for row in rows: row["details"]=json.loads(row.pop("details_json"))
         return rows
 
@@ -168,7 +169,7 @@ def verify_job_event_chain(workspace_id,job_id):
         if not event_hash: continue
         canonical={"workspace_id":workspace_id,"job_id":job_id,"actor_id":event.get("actor_id") or "",
                    "event_type":event["event_type"],"details":event["details"],
-                   "created_at":event["created_at"],"previous_hash":event.get("previous_hash","")}
+                   "created_at":event["created_at"],"previous_hash":event.get("previous_hash",""),"event_seq":event.get("event_seq",0)}
         expected=hashlib.sha256(_json(canonical).encode()).hexdigest()
         if event.get("previous_hash","")!=previous_hash or not hmac_compare(event_hash,expected):
             return {"valid":False,"checked_events":checked,"failed_event_id":event["id"]}
