@@ -69,6 +69,7 @@ def db(monkeypatch):
     today = datetime.now(timezone.utc).date()
     conn.execute("INSERT INTO ai_cost_budgets(id,scope_type,scope_id,period_type,period_start,limit_micro_usd,updated_at) VALUES('w','workspace','ws','monthly',?,10000000,?)",(today.replace(day=1).isoformat(),today.isoformat()))
     conn.execute("INSERT INTO ai_cost_budgets(id,scope_type,scope_id,period_type,period_start,limit_micro_usd,updated_at) VALUES('g','platform','global','monthly',?,20000000,?)",(today.replace(day=1).isoformat(),today.isoformat()))
+    conn.commit()
     monkeypatch.setattr(gateway, "connect", lambda: conn)
     yield conn
     conn.close()
@@ -128,6 +129,7 @@ def test_metered_litellm_success_reserves_then_settles_and_attributes(monkeypatc
 def test_insufficient_prepaid_credits_prevents_provider_dispatch(monkeypatch,db):
     configured(monkeypatch)
     db.execute("UPDATE ai_credit_accounts SET balance_units=0 WHERE id='credit'")
+    db.commit()
     with pytest.raises(gateway.GatewayUnavailable,match="Prepaid AI credit reservation failed"):
         gateway.generate_plan("Plan a local service",workspace_id="ws",user_id="u",idempotency_key="no-credit")
     assert FakeClient.calls==[]
@@ -136,11 +138,13 @@ def test_insufficient_prepaid_credits_prevents_provider_dispatch(monkeypatch,db)
 def test_budget_or_catalog_failure_prevents_provider_dispatch(monkeypatch, db):
     configured(monkeypatch)
     db.execute("UPDATE ai_cost_budgets SET limit_micro_usd=0 WHERE id='w'")
+    db.commit()
     with pytest.raises(gateway.GatewayUnavailable):
         gateway.generate_plan("Plan a local service", workspace_id="ws", user_id="u", idempotency_key="denied")
     assert FakeClient.calls == []
     db.execute("UPDATE ai_cost_budgets SET limit_micro_usd=10000000 WHERE id='w'")
     db.execute("UPDATE model_catalog SET status='disabled' WHERE id='m'")
+    db.commit()
     with pytest.raises(gateway.GatewayUnavailable):
         gateway.generate_plan("Plan a local service", workspace_id="ws", user_id="u", idempotency_key="disabled")
     assert FakeClient.calls == []
