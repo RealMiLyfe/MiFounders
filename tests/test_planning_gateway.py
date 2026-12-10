@@ -57,6 +57,7 @@ def db(monkeypatch):
     conn.executescript((ROOT / "migrations/0017_ai_dispatch_claim.sql").read_text())
     conn.executescript((ROOT / "migrations/0018_seed_initial_model_catalog.sql").read_text())
     conn.executescript((ROOT / "migrations/0019_cached_input_usage_settlement.sql").read_text())
+    conn.executescript((ROOT / "migrations/0020_model_price_input_tier_caps.sql").read_text())
     conn.execute("INSERT INTO organizations(id,name,created_at) VALUES('org','Org','2026-01-01')")
     conn.execute("INSERT INTO users(id,email,name,password_hash,created_at) VALUES('u','u@example.com','U','x','2026-01-01')")
     conn.execute("INSERT INTO workspaces(id,organization_id,name,created_at) VALUES('ws','org','Workspace','2026-01-01')")
@@ -221,3 +222,13 @@ def test_unpriced_cache_creation_usage_is_held_for_reconciliation(monkeypatch, d
     row = db.execute("SELECT status FROM ai_model_requests WHERE idempotency_key='cache-write'").fetchone()
     assert row["status"] == "unreconciled"
     assert db.execute("SELECT reserved_micro_usd FROM ai_cost_budgets WHERE id='w'").fetchone()[0] > 0
+
+
+
+def test_model_price_tier_input_cap_blocks_dispatch(monkeypatch, db):
+    configured(monkeypatch)
+    db.execute("UPDATE model_catalog SET max_input_tokens=1 WHERE id='m'")
+    with pytest.raises(gateway.GatewayUnavailable, match="budget reservation or model price validation failed"):
+        gateway.generate_plan("Plan a local cleaning service", workspace_id="ws", user_id="u", idempotency_key="input-tier-cap")
+    assert FakeClient.calls == []
+    assert db.execute("SELECT COUNT(*) FROM ai_model_requests WHERE idempotency_key='input-tier-cap'").fetchone()[0] == 0
