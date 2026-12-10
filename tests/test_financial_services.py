@@ -91,3 +91,24 @@ def test_metered_ai_expense_posts_idempotent_gl_entry_and_preserves_subcent_prec
     assert sorted((r["debit_minor"],r["credit_minor"]) for r in lines)==[(0,2),(2,0)]
     assert db.execute("SELECT COUNT(*) FROM finance_journal_entries WHERE source_type='ai_provider_usage'").fetchone()[0]==1
     assert post_ai_provider_expense(db,workspace_id="ws",actor_id="u",request_id="ai-req-subcent",actual_micro_usd=4000) is None
+
+def test_ai_provider_expense_posts_rounded_gl_entry_idempotently(db):
+    # Exact sub-cent usage stays in FIN-2; the cent-denominated GL does not
+    # invent a minimum one-cent expense.
+    assert post_ai_provider_expense(
+        db, workspace_id="ws", actor_id="u", request_id="sub-cent", actual_micro_usd=4999
+    ) is None
+    assert db.execute("SELECT COUNT(*) FROM finance_journal_entries").fetchone()[0] == 0
+
+    first = post_ai_provider_expense(
+        db, workspace_id="ws", actor_id="u", request_id="rounded", actual_micro_usd=155000
+    )
+    second = post_ai_provider_expense(
+        db, workspace_id="ws", actor_id="u", request_id="rounded", actual_micro_usd=155000
+    )
+    assert first == second
+    assert db.execute("SELECT COUNT(*) FROM finance_journal_entries").fetchone()[0] == 1
+    lines = db.execute("SELECT debit_minor,credit_minor FROM finance_journal_lines WHERE entry_id=?", (first,)).fetchall()
+    assert sum(row["debit_minor"] for row in lines) == 16
+    assert sum(row["credit_minor"] for row in lines) == 16
+
