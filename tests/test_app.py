@@ -1605,3 +1605,13 @@ def test_subscription_ai_allowance_is_period_expiring_and_idempotent(client,monk
         count=conn.execute("SELECT COUNT(*) AS n FROM ai_credit_lots WHERE source_type='subscription_allowance' AND source_id='mem_allowance'").fetchone()["n"]
         balance=conn.execute("SELECT balance_units FROM ai_credit_accounts WHERE workspace_id=? AND user_id=?",(workspace_id,user_id)).fetchone()["balance_units"]
     assert count==1 and balance==7500
+
+
+def test_beta_invite_only_blocks_unlisted_registration_and_allows_approved_email(client,monkeypatch):
+    monkeypatch.setenv("MIFOUNDERS_BETA_INVITE_ONLY","true")
+    monkeypatch.setenv("MIFOUNDERS_BETA_ALLOWED_EMAILS","approved-beta@example.com,second-beta@example.com")
+    denied=client.post("/api/auth/register",json={"email":"not-approved@example.com","password":"Long-unique-password-123!","name":"Unlisted","organization_name":"Test"})
+    assert denied.status_code==403 and denied.json()["detail"]=="MiFounders beta access is invite-only"
+    accepted=client.post("/api/auth/register",json={"email":"APPROVED-BETA@example.com","password":"Long-unique-password-123!","name":"Approved","organization_name":"Test"})
+    assert accepted.status_code==200
+    assert accepted.json()["user"]["email"]=="approved-beta@example.com"
