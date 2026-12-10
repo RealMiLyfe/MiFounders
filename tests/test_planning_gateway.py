@@ -138,7 +138,7 @@ def test_provider_aliases_map_to_verified_model_ids_and_versioned_prices(db):
         "mifounders-anthropic-premium":"claude-opus-5",
         "mifounders-gemini-economy":"gemini-3.5-flash-lite",
         "mifounders-gemini-standard":"gemini-3.8-flash",
-        "mifounders-gemini-premium":"gemini-4-argon",
+        "mifounders-gemini-premium":"gemini-4-carbon",
     }
     rows=db.execute("SELECT model_name,provider_model_name,status FROM model_catalog WHERE provider_model_name IS NOT NULL").fetchall()
     assert {row["model_name"]:row["provider_model_name"] for row in rows}==expected
