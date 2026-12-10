@@ -61,6 +61,7 @@ def db(monkeypatch):
     conn.executescript((ROOT / "migrations/0021_whop_billing_entitlements_and_credits.sql").read_text())
     conn.executescript((ROOT / "migrations/0026_ai_credit_usage_reservations.sql").read_text())
     conn.executescript((ROOT / "migrations/0027_verified_provider_model_ids_and_prices.sql").read_text())
+    conn.executescript((ROOT / "migrations/0028_current_anthropic_model_aliases.sql").read_text())
     conn.execute("INSERT INTO organizations(id,name,created_at) VALUES('org','Org','2026-01-01')")
     conn.execute("INSERT INTO users(id,email,name,password_hash,created_at) VALUES('u','u@example.com','U','x','2026-01-01')")
     conn.execute("INSERT INTO workspaces(id,organization_id,name,created_at) VALUES('ws','org','Workspace','2026-01-01')")
@@ -134,8 +135,8 @@ def test_provider_aliases_map_to_verified_model_ids_and_versioned_prices(db):
         "mifounders-openai-standard":"gpt-6.1-sol",
         "mifounders-openai-premium":"gpt-6-astra",
         "mifounders-anthropic-economy":"claude-haiku-4-5-20251001",
-        "mifounders-anthropic-standard":"claude-sonnet-5",
-        "mifounders-anthropic-premium":"claude-opus-5",
+        "mifounders-anthropic-standard":"claude-sonnet-5-5",
+        "mifounders-anthropic-premium":"claude-opus-5-5",
         "mifounders-gemini-economy":"gemini-3.5-flash-lite",
         "mifounders-gemini-standard":"gemini-3.8-flash",
         "mifounders-gemini-premium":"gemini-4-carbon",
@@ -147,6 +148,10 @@ def test_provider_aliases_map_to_verified_model_ids_and_versioned_prices(db):
     future=db.execute("SELECT input_micro_usd_per_million,output_micro_usd_per_million FROM model_price_versions WHERE id='price-gemini-standard-20270101-v3'").fetchone()
     assert (current["input_micro_usd_per_million"],current["output_micro_usd_per_million"])==(750000,3750000)
     assert (future["input_micro_usd_per_million"],future["output_micro_usd_per_million"])==(1500000,7500000)
+    sonnet=db.execute("SELECT input_micro_usd_per_million,output_micro_usd_per_million,cached_input_micro_usd_per_million FROM model_price_versions WHERE id='price-anthropic-standard-20261210-v3'").fetchone()
+    opus=db.execute("SELECT input_micro_usd_per_million,output_micro_usd_per_million,cached_input_micro_usd_per_million FROM model_price_versions WHERE id='price-anthropic-premium-20261210-v3'").fetchone()
+    assert tuple(sonnet)==(2000000,10000000,100000)
+    assert tuple(opus)==(4000000,20000000,200000)
 
 
 def test_insufficient_prepaid_credits_prevents_provider_dispatch(monkeypatch,db):
