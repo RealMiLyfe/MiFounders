@@ -168,11 +168,16 @@ def test_reserved_request_claimed_for_dispatch_cannot_be_dispatched_twice(monkey
     configured(monkeypatch)
     from app.ai_cost_meter import reserve_request
     from datetime import datetime, timezone
-    today = datetime.now(timezone.utc).date()
+    objective = "Plan a local service"
+    messages = [
+        {"role": "system", "content": gateway._SYSTEM_PROMPT + " Allowed division_id values: " + ", ".join(sorted(gateway._ALLOWED_DIVISIONS)[:12]) + "."},
+        {"role": "user", "content": objective},
+    ]
+    input_token_cap = sum(len(item["content"].encode("utf-8")) for item in messages) + 64
     request_id = reserve_request(
         db, idempotency_key="claimed-before-crash", workspace_id="ws", user_id="u",
         venture_id=None, agent_id=None, workflow_id=None, model_id="m", price_version_id="p",
-        task_class="planning_preview", input_tokens=2000, output_token_cap=900, budget_ids=["w", "g"],
+        task_class="planning_preview", input_tokens=input_token_cap, output_token_cap=900, budget_ids=["w", "g"],
     )
     db.execute("UPDATE ai_model_requests SET dispatch_started_at=? WHERE id=?",
                (datetime.now(timezone.utc).isoformat(), request_id))
