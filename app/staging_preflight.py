@@ -36,6 +36,8 @@ def validate(*,worker=False):
             errors.append("SMTP username and password must be configured together.")
         if os.getenv("MIFOUNDERS_SMTP_STARTTLS","true").lower()!="true":
             errors.append("Staging SMTP must use STARTTLS.")
+    if environment=="staging" and os.getenv("MIFOUNDERS_AI_ENABLED","false").lower()=="true" and os.getenv("MIFOUNDERS_AI_STAGING_APPROVED","").lower()!="true":
+        errors.append("Staging AI dispatch requires explicit MIFOUNDERS_AI_STAGING_APPROVED=true after model, key, price and budget verification.")
     whop_values=[os.getenv(k,"").strip() for k in ("WHOP_API_KEY","WHOP_WEBHOOK_SECRET","WHOP_ACCOUNT_ID")]
     if any(whop_values) and not all(whop_values):
         errors.append("Whop requires WHOP_API_KEY, WHOP_WEBHOOK_SECRET, and WHOP_ACCOUNT_ID together.")
