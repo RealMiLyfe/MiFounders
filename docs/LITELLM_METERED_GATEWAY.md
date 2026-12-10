@@ -1,6 +1,6 @@
 # MiFounders LiteLLM Metered Gateway
 
-**Status:** metered adapter, seeded provider catalog, cached-input settlement, and per-model price-tier caps passed CI run #208 (74 SQLite tests, 74 PostgreSQL 17 tests, Docker build). Live provider validation remains outstanding.  
+**Status:** the gateway, provider catalog, cache-aware settlement, and original price-tier guard passed CI run #208 (74 SQLite tests, 74 PostgreSQL 17 tests, Docker build). Provider expense GL posting, Whop billing, venture attribution, and migrations 0021–0022 have been added since that run and are awaiting a fresh full CI result. Live provider validation remains outstanding.  
 **Scope:** MiFounders only.
 
 ## Selected architecture
@@ -11,7 +11,7 @@ MiFounders calls a separately operated LiteLLM Proxy over HTTPS. LiteLLM normali
 - Before dispatch, it reserves the estimated maximum cost against every active current-period workspace and global platform budget through app/ai_cost_meter.py.
 - It commits the reservation and atomically claims a one-time dispatch marker before making the network request. A retry cannot redispatch a request after that marker exists, even if the process crashed before it could record the outcome.
 - It sends the request to the configured LiteLLM Proxy alias using a scoped proxy key, never a provider key or LiteLLM master key.
-- It requires provider-reported prompt and completion token usage and settles the FIN-2 request from the stored MiFounders price version.
+- It requires provider-reported prompt and completion token usage, settles the FIN-2 request from the stored MiFounders price version, and posts the settled expense to the double-entry GL in USD cents. Exact micro-USD remains in the FIN-2 subsidiary meter; sub-half-cent expenses are not inflated into a minimum cent.
 - If the call outcome or usage is uncertain, it marks the request unreconciled and leaves the reservation held. It never releases a reservation after dispatch may have reached the provider.
 - The user, workspace, model, price version, task class, and token usage are stored in FIN-2 records. The API requires an Idempotency-Key for AI planning; the browser generates and reuses it for a pending request, resets it after success or objective/workspace change, and disables the submit control during dispatch. Planning-preview agent/workflow attribution remains null until the workforce runtime supplies that context; billing orders can now be attributed to a selected workspace venture.
 
