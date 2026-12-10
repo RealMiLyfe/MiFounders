@@ -1202,7 +1202,7 @@ def test_project_edit_validation_and_history_is_not_duplicated(client):
 
 def test_initial_provider_catalog_is_seeded_disabled_and_unapproved(client):
     with connect() as conn:
-        models = conn.execute("SELECT provider,model_name,model_tier,status FROM model_catalog ORDER BY provider,model_tier").fetchall()
+        models = conn.execute("SELECT provider,model_name,model_tier,status,max_input_tokens FROM model_catalog ORDER BY provider,model_tier").fetchall()
         prices = conn.execute("SELECT p.approved_by,p.source_url,p.input_micro_usd_per_million,p.output_micro_usd_per_million FROM model_price_versions p").fetchall()
     assert len(models) == 9
     assert len(prices) == 9
