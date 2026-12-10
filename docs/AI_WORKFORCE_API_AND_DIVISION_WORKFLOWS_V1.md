@@ -53,3 +53,19 @@ The routes connect registry -> division workflow -> durable job -> human review 
 - Requesters cannot approve their own jobs; owner/admin review is required.
 - Worker gateway must reject missing configuration and invalid tokens.
 - A claimed job can only be completed by the configured worker identity while its lease remains valid.
+
+
+## Current approved tool registry
+
+The initial two internal tools have been expanded to six registered actions. Every action is approval-bound, rechecks the agent's current capability grant and live worker lease, validates an allowlisted argument schema, and writes a job-keyed execution receipt.
+
+| Tool | Access | Behavior |
+|---|---|---|
+| `workspace.task.create` | Write, approval required | Create one task in the current workspace. |
+| `division.workflow.draft` | Draft, approval required | Produce a deterministic draft from the versioned division workflow. |
+| `agent.model.generate` | Metered model call, approval required | Generate bounded JSON analysis through LiteLLM; reserve budget and credits, settle actual usage, post the expense to the authoritative finance ledger, and persist a job-keyed result. |
+| `workspace.task.list` | Read, approval required | Read at most 50 task summaries in the current workspace. |
+| `workspace.project.list` | Read, approval required | Read at most 50 project summaries in the current workspace. |
+| `workspace.sop.list` | Read, approval required | Read at most 50 SOP titles/status/version summaries in the current workspace; SOP body content is not returned. |
+
+No shell, arbitrary Python, unrestricted HTTP, external email, CRM outreach, publishing, payment, or access-control mutation tool is registered. Adding an integration requires a dedicated capability, schema, permission review, tenant-scope check, idempotency receipt, and tests before it can be enabled.
