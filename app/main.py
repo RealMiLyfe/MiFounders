@@ -2365,18 +2365,21 @@ def finance_dashboard(workspace_id: str, user=Depends(get_user)):
         venture_refunds=many(conn,"SELECT COALESCE(o.venture_id,'unassigned') AS venture_id,COALESCE(SUM(r.amount_minor),0) AS refunds_minor FROM billing_refunds r JOIN billing_orders o ON o.id=r.order_id WHERE o.workspace_id=? AND r.status='succeeded' GROUP BY o.venture_id",(workspace_id,))
         subs=many(conn,"SELECT product_key,status,COUNT(*) AS count FROM billing_subscriptions WHERE workspace_id=? GROUP BY product_key,status",(workspace_id,))
         credits=one(conn,"SELECT COALESCE(SUM(balance_units),0) AS outstanding_credit_units FROM ai_credit_accounts WHERE workspace_id=?",(workspace_id,))
+        payout_fees=one(conn,"SELECT COALESCE(SUM(fee_minor+markup_fee_minor),0) AS total FROM billing_payout_allocations WHERE workspace_id=?",(workspace_id,))
+        payout_fees_by_venture=many(conn,"SELECT COALESCE(o.venture_id,'unassigned') AS venture_id,COALESCE(SUM(a.fee_minor+a.markup_fee_minor),0) AS fees_minor FROM billing_payout_allocations a JOIN billing_orders o ON o.id=a.order_id WHERE a.workspace_id=? GROUP BY o.venture_id",(workspace_id,))
         order_rows=many(conn,"SELECT order_type,status,COUNT(*) AS count,COALESCE(SUM(amount_minor),0) AS amount_minor FROM billing_orders WHERE workspace_id=? GROUP BY order_type,status",(workspace_id,))
         venture_cost_map={row["venture_id"]:row["cost_micro_usd"] for row in by_venture}
         venture_revenue_map={row["venture_id"]:row["gross_minor"] for row in venture_revenue}
         venture_refund_map={row["venture_id"]:row["refunds_minor"] for row in venture_refunds}
-        venture_keys=sorted(set(venture_cost_map)|set(venture_revenue_map)|set(venture_refund_map))
+        venture_payout_fee_map={row["venture_id"]:row["fees_minor"] for row in payout_fees_by_venture}
+        venture_keys=sorted(set(venture_cost_map)|set(venture_revenue_map)|set(venture_refund_map)|set(venture_payout_fee_map))
         venture_profitability=[{"venture_id":key,"gross_cash_receipts_minor":venture_revenue_map.get(key,0),"refunds_minor":venture_refund_map.get(key,0),
-            "net_cash_receipts_minor":venture_revenue_map.get(key,0)-venture_refund_map.get(key,0),"ai_cost_micro_usd":venture_cost_map.get(key,0),
-            "cash_contribution_before_processor_fees_tax_and_recognition_usd":round((venture_revenue_map.get(key,0)-venture_refund_map.get(key,0))/100-venture_cost_map.get(key,0)/1000000,6)} for key in venture_keys]
+            "net_cash_receipts_minor":venture_revenue_map.get(key,0)-venture_refund_map.get(key,0),"payout_fees_minor":venture_payout_fee_map.get(key,0),"ai_cost_micro_usd":venture_cost_map.get(key,0),
+            "cash_contribution_before_tax_and_revenue_recognition_usd":round((venture_revenue_map.get(key,0)-venture_refund_map.get(key,0)-venture_payout_fee_map.get(key,0))/100-venture_cost_map.get(key,0)/1000000,6)} for key in venture_keys]
         return {"workspace_id":workspace_id,"currency":"USD","gross_cash_receipts_minor":revenue["gross_minor"],"refunds_minor":refunds["refunded_minor"],
             "net_cash_receipts_minor":revenue["gross_minor"]-refunds["refunded_minor"],"paid_orders":revenue["paid_orders"],
-            "ai_provider_cost_micro_usd":ai["ai_cost_micro_usd"],"ai_provider_cost_usd":round(ai["ai_cost_micro_usd"]/1000000,6),
-            "cash_contribution_before_processor_fees_tax_and_revenue_recognition_usd":round((revenue["gross_minor"]-refunds["refunded_minor"])/100-ai["ai_cost_micro_usd"]/1000000,6),
+            "processor_payout_fees_minor":payout_fees["total"],"ai_provider_cost_micro_usd":ai["ai_cost_micro_usd"],"ai_provider_cost_usd":round(ai["ai_cost_micro_usd"]/1000000,6),
+            "cash_contribution_before_tax_and_revenue_recognition_usd":round((revenue["gross_minor"]-refunds["refunded_minor"]-payout_fees["total"])/100-ai["ai_cost_micro_usd"]/1000000,6),
             "settled_ai_requests":ai["settled_requests"],"ai_cost_by_agent":by_agent,"ai_cost_by_venture":by_venture,"venture_profitability":venture_profitability,
             "budgets":budgets,"subscriptions":subs,"outstanding_ai_credit_units":credits["outstanding_credit_units"],"orders_by_type_and_status":order_rows,
             "accounting_note":"Cash contribution is not GAAP profit. It excludes processor fees, tax, infrastructure, deferred revenue recognition, and other operating costs."}
@@ -2409,9 +2412,10 @@ def admin_billing_reconciliation(_operator=Depends(require_finance_operator)):
     with connect() as conn:
         orders=many(conn,"SELECT id,workspace_id,user_id,order_type,product_key,amount_minor,currency,status,whop_payment_id,whop_membership_id,updated_at FROM billing_orders WHERE status IN ('reconciliation_required','disputed') ORDER BY updated_at DESC LIMIT 250")
         events=many(conn,"SELECT provider_event_id,event_type,processing_status,received_at,processed_at,error_code FROM billing_provider_events WHERE processing_status IN ('failed','received') ORDER BY received_at DESC LIMIT 250")
-        payouts=many(conn,"SELECT whop_payout_id,amount_minor,fee_minor,markup_fee_minor,net_amount_minor,fee_paid_by,fee_type,currency,status,status_detail,payout_request_id,trace_code,reconciliation_status,bank_reference,bank_amount_minor,bank_currency,updated_at FROM billing_payouts WHERE reconciliation_status<>'matched' ORDER BY updated_at DESC LIMIT 250")
+        payouts=many(conn,"SELECT whop_payout_id,amount_minor,fee_minor,markup_fee_minor,net_amount_minor,fee_paid_by,fee_type,currency,status,status_detail,payout_request_id,trace_code,reconciliation_status,bank_reference,bank_amount_minor,bank_currency,allocated_gross_minor,allocated_at,updated_at FROM billing_payouts WHERE reconciliation_status<>'matched' OR allocated_at IS NULL ORDER BY updated_at DESC LIMIT 250")
+        payout_allocations=many(conn,"SELECT a.whop_payout_id,a.order_id,a.workspace_id,a.gross_amount_minor,a.fee_minor,a.markup_fee_minor,a.net_amount_minor,a.journal_entry_id,a.created_at FROM billing_payout_allocations a ORDER BY a.created_at DESC LIMIT 250")
         refunds=many(conn,"SELECT r.provider_refund_id,r.order_id,r.amount_minor,r.currency,r.status,r.created_at,o.workspace_id,o.user_id,o.product_key FROM billing_refunds r JOIN billing_orders o ON o.id=r.order_id WHERE r.status<>'succeeded' ORDER BY r.created_at DESC LIMIT 250")
-        return {"orders":orders,"events":events,"payouts":payouts,"refunds":refunds,"note":"Payouts are account-level and may aggregate many workspaces; match to bank evidence before allocating them to workspace ledgers."}
+        return {"orders":orders,"events":events,"payouts":payouts,"payout_allocations":payout_allocations,"refunds":refunds,"note":"Payout allocations are immutable workspace ledger transfers created only after bank matching and source-payment validation."}
 
 
 @app.post("/api/admin/billing/payouts/{payout_id}/reconcile")
