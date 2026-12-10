@@ -13,14 +13,14 @@
 
 ## What has been added
 
-### Database migration 0016
+### Database migrations 0016–0017
 
 - Workspace-scoped chart of accounts, journal entries, journal lines, and finance audit chain.
 - Model catalog and effective-dated model price versions.
 - Workspace/platform AI budgets with reserved and spent micro-USD.
 - AI model request records with user, workspace, venture, agent, workflow, model, price version, token caps, estimated and actual costs.
 - Multi-scope reservation rows and provider usage settlement records.
-- Idempotent Whop webhook inbox (billing_provider_events) for verified events only.
+- Idempotent Whop webhook inbox (billing_provider_events) for verified events only.\n- Migration 0017 adds an atomic dispatch_started_at marker to prevent a crash/retry from dispatching the same reserved request twice.
 
 All financial amounts in the cost meter use integer micro-USD. General-ledger journal amounts use integer currency minor units. Do not mix these denominations; aggregate sub-cent AI expenses before posting to a conventional cent-denominated GL.
 
@@ -80,7 +80,7 @@ Whop developer references:
 ## Current status — do not overstate
 
 Implemented in the feature branch:
-- Migration 0016 schema.
+- Migrations 0016–0017 schema.
 - Double-entry ledger service and audit chain.
 - Journal post/idempotency/reversal functions.
 - Cost estimation and hierarchical reservation/settlement service.
