@@ -55,11 +55,13 @@ def db(monkeypatch):
     conn.executescript((ROOT / "migrations/0001_initial.sql").read_text())
     conn.executescript((ROOT / "migrations/0016_financial_ledger_and_ai_cost_metering.sql").read_text())
     conn.executescript((ROOT / "migrations/0017_ai_dispatch_claim.sql").read_text())
+    conn.executescript((ROOT / "migrations/0018_seed_initial_model_catalog.sql").read_text())
+    conn.executescript((ROOT / "migrations/0019_cached_input_usage_settlement.sql").read_text())
     conn.execute("INSERT INTO organizations(id,name,created_at) VALUES('org','Org','2026-01-01')")
     conn.execute("INSERT INTO users(id,email,name,password_hash,created_at) VALUES('u','u@example.com','U','x','2026-01-01')")
     conn.execute("INSERT INTO workspaces(id,organization_id,name,created_at) VALUES('ws','org','Workspace','2026-01-01')")
     conn.execute("INSERT INTO model_catalog(id,provider,model_name,model_tier,status,created_at) VALUES('m','litellm','planning-model','economy','enabled','2026-01-01')")
-    conn.execute("INSERT INTO model_price_versions(id,model_id,input_micro_usd_per_million,output_micro_usd_per_million,effective_from,created_at) VALUES('p','m',1000000,1000000,'2020-01-01','2020-01-01')")
+    conn.execute("INSERT INTO model_price_versions(id,model_id,input_micro_usd_per_million,output_micro_usd_per_million,cached_input_micro_usd_per_million,effective_from,created_at) VALUES('p','m',1000000,1000000,100000,'2020-01-01','2020-01-01')")
     today = datetime.now(timezone.utc).date()
     conn.execute("INSERT INTO ai_cost_budgets(id,scope_type,scope_id,period_type,period_start,limit_micro_usd,updated_at) VALUES('w','workspace','ws','monthly',?,10000000,?)",(today.replace(day=1).isoformat(),today.isoformat()))
     conn.execute("INSERT INTO ai_cost_budgets(id,scope_type,scope_id,period_type,period_start,limit_micro_usd,updated_at) VALUES('g','platform','global','monthly',?,20000000,?)",(today.replace(day=1).isoformat(),today.isoformat()))
@@ -82,7 +84,7 @@ def configured(monkeypatch):
     FakeClient.error = None
     FakeClient.response = FakeResponse({
         "id": "litellm-request-1",
-        "usage": {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150},
+        "usage": {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150, "prompt_tokens_details": {"cached_tokens": 40}},
         "choices": [{"message": {"content": json.dumps({"tasks": [
             {"title": "Confirm the customer segment", "division_id": "venture-studio"}
         ]})}}],
@@ -107,8 +109,10 @@ def test_metered_litellm_success_reserves_then_settles_and_attributes(monkeypatc
     assert saved["status"] == "succeeded"
     assert saved["workspace_id"] == "ws" and saved["user_id"] == "u"
     assert saved["actual_input_tokens"] == 100 and saved["actual_output_tokens"] == 50
-    assert db.execute("SELECT spent_micro_usd FROM ai_cost_budgets WHERE id='w'").fetchone()[0] == 150
+    assert db.execute("SELECT spent_micro_usd FROM ai_cost_budgets WHERE id='w'").fetchone()[0] == 114
     assert db.execute("SELECT reserved_micro_usd FROM ai_cost_budgets WHERE id='w'").fetchone()[0] == 0
+    settlement = db.execute("SELECT cached_input_tokens,actual_micro_usd FROM ai_usage_settlements").fetchone()
+    assert settlement["cached_input_tokens"] == 40 and settlement["actual_micro_usd"] == 114
 
 
 def test_budget_or_catalog_failure_prevents_provider_dispatch(monkeypatch, db):
