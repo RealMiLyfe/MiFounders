@@ -82,7 +82,7 @@ def _response_usage(envelope: dict) -> tuple[int, int, str | None]:
     details = usage.get("prompt_tokens_details")
     cached = details.get("cached_tokens", 0) if isinstance(details, dict) else 0
     anthropic_cache_read = usage.get("cache_read_input_tokens")
-    cache_write = usage.get("cache_creation_input_tokens", 0)
+    cache_write = usage.get("cache_creation_input_tokens", 0)\n    if not cache_write and isinstance(details, dict):\n        cache_write = details.get("cache_write_tokens", details.get("cache_creation_tokens", 0))
     if isinstance(cache_write, bool) or not isinstance(cache_write, int) or cache_write < 0:
         raise ValueError("provider cache-write usage is invalid")
     if cache_write:
