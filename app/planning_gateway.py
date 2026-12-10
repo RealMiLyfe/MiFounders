@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from .ai_cost_meter import MeterError, reserve_request, settle_request
+from .ai_credit_meter import CreditError, reserve_credits, capture_credits, hold_credits
 from .finance_ledger import post_ai_provider_expense
 from .db import connect, many, one
 from .divisions import DIVISIONS
@@ -56,6 +57,7 @@ def _mark_unreconciled(request_id: str, code: str) -> None:
             "UPDATE ai_model_requests SET status='unreconciled',error_code=?,settled_at=? WHERE id=? AND status='reserved'",
             (code[:100], datetime.now(timezone.utc).isoformat(), request_id),
         )
+        hold_credits(conn, request_id=request_id, reason=code)
 
 
 def _budget_ids(conn, workspace_id: str) -> list[str]:
@@ -128,17 +130,21 @@ def generate_plan(objective: str, *, workspace_id: str, user_id: str, idempotenc
                 price_version_id=config["price_version_id"], task_class="planning_preview",
                 input_tokens=input_token_cap, output_token_cap=output_token_cap, budget_ids=budget_ids,
             )
-            request_row = one(conn, "SELECT status,dispatch_started_at FROM ai_model_requests WHERE id=?", (request_id,))
+            request_row = one(conn, "SELECT status,dispatch_started_at,estimated_micro_usd FROM ai_model_requests WHERE id=?", (request_id,))
             if not request_row or request_row["status"] != "reserved" or request_row["dispatch_started_at"] is not None:
                 raise GatewayUnavailable("This idempotent AI request was already attempted; it will not be dispatched again")
+            reserve_credits(conn,request_id=request_id,workspace_id=workspace_id,user_id=user_id,
+                            amount_micro_usd=int(request_row["estimated_micro_usd"]))
             dispatch_started = datetime.now(timezone.utc).isoformat()
             claimed = conn.execute("UPDATE ai_model_requests SET dispatch_started_at=? WHERE id=? AND status='reserved' AND dispatch_started_at IS NULL",
                                    (dispatch_started, request_id))
             if claimed.rowcount != 1:
                 raise GatewayUnavailable("This idempotent AI request was already claimed for dispatch")
-    except (MeterError, GatewayUnavailable) as exc:
+    except (MeterError, CreditError, GatewayUnavailable) as exc:
         if isinstance(exc, GatewayUnavailable):
             raise
+        if isinstance(exc, CreditError):
+            raise GatewayUnavailable("Prepaid AI credit reservation failed; purchase or receive credits before dispatch") from exc
         raise GatewayUnavailable("AI budget reservation or model price validation failed") from exc
 
     try:
@@ -157,6 +163,7 @@ def generate_plan(objective: str, *, workspace_id: str, user_id: str, idempotenc
                            output_tokens=output_tokens, cached_input_tokens=cached_input_tokens, provider_receipt_id=receipt_id)
             post_ai_provider_expense(conn,workspace_id=workspace_id,actor_id=user_id,request_id=request_id,
                                      actual_micro_usd=settlement["actual_micro_usd"])
+            capture_credits(conn,request_id=request_id,actual_micro_usd=settlement["actual_micro_usd"])
     except Exception as exc:
         _mark_unreconciled(request_id, "provider_outcome_uncertain")
         raise GatewayUnavailable("The provider outcome or usage could not be reconciled; the reserved budget remains held for review") from exc
