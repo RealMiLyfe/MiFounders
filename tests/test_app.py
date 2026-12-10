@@ -49,7 +49,7 @@ def register(c, email="founder@example.com"):
 
 def test_health_and_auth_workspace(client):
     assert client.get('/health').json()['version']=='0.9.0-dev'
-    ready=client.get('/ready'); assert ready.status_code==200 and ready.json()['status']=='ready' and ready.json()['migrations_applied']==21
+    ready=client.get('/ready'); assert ready.status_code==200 and ready.json()['status']=='ready' and ready.json()['migrations_applied']==22
     data=register(client)
     me=client.get('/api/auth/me').json()
     assert me['user']['email']=='founder@example.com'
@@ -418,7 +418,7 @@ def test_migrations_are_versioned(client):
     from app.db import connect, many, DATABASE_URL
     with connect() as db:
         versions=many(db,'SELECT version FROM schema_migrations ORDER BY version')
-        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits']
+        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps']
         if DATABASE_URL.startswith(("postgresql://", "postgres://")):
             table= db.execute("SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='auth_rate_limits'").fetchone()
         else:
@@ -1126,7 +1126,7 @@ def test_migrations_are_idempotent_and_add_pending_invitation_index(client):
         else:
             index_row=db.execute("SELECT name FROM sqlite_master WHERE type='index' AND name='uq_org_invitations_pending_email'").fetchone()
         assert index_row is not None
-        assert len(versions)==len(set(versions)) and versions[-1]=='0021_whop_billing_entitlements_and_credits'
+        assert len(versions)==len(set(versions)) and versions[-1]=='0022_correct_provider_prices_and_context_caps'
         organization_id=db.execute('SELECT organization_id FROM workspaces WHERE id=?',(workspace_id,)).fetchone()['organization_id']
         owner_id=db.execute("SELECT id FROM users WHERE email='founder@example.com'").fetchone()['id']
         stamp='2026-12-09T00:00:00+00:00'
@@ -1211,7 +1211,7 @@ def test_initial_provider_catalog_is_seeded_disabled_and_unapproved(client):
     assert all(row["status"] == "disabled" for row in models)
     caps = {row["model_name"]: row["max_input_tokens"] for row in models}
     assert caps["mifounders-anthropic-economy"] == 100000
-    assert caps["mifounders-gemini-standard"] == 200000
+    assert caps["mifounders-gemini-standard"] == 1000000
     assert caps["mifounders-openai-premium"] == 1000000
     assert all(row["approved_by"] is None and row["source_url"].startswith("https://") for row in prices)
     assert all(row["input_micro_usd_per_million"] > 0 and row["output_micro_usd_per_million"] > 0 for row in prices)
@@ -1395,3 +1395,12 @@ def test_whop_ai_credit_purchase_grants_balance_and_full_refund_reverses_it(clie
         grants=conn.execute("SELECT COUNT(*) AS n FROM ai_credit_events WHERE workspace_id=? AND event_type='purchase_grant'",(wid,)).fetchone()["n"]
         reversals=conn.execute("SELECT COUNT(*) AS n FROM ai_credit_events WHERE workspace_id=? AND event_type='refund_reversal'",(wid,)).fetchone()["n"]
     assert balance==0 and grants==1 and reversals==1
+
+
+def test_corrected_provider_price_versions_are_seeded_and_models_stay_disabled(client):
+    with connect() as conn:
+        price=conn.execute("SELECT p.input_micro_usd_per_million,p.output_micro_usd_per_million,p.cached_input_micro_usd_per_million,p.effective_to,m.status FROM model_price_versions p JOIN model_catalog m ON m.id=p.model_id WHERE p.id='price-openai-economy-20261210-v2'").fetchone()
+        old=conn.execute("SELECT effective_to FROM model_price_versions WHERE id='price-openai-economy'").fetchone()
+    assert (price["input_micro_usd_per_million"],price["output_micro_usd_per_million"],price["cached_input_micro_usd_per_million"])==(50000,250000,5000)
+    assert price["effective_to"] is None and price["status"]=="disabled"
+    assert old["effective_to"] is not None
