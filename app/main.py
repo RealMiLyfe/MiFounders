@@ -14,6 +14,7 @@ from email_validator import validate_email, EmailNotValidError
 from pydantic import AfterValidator, BaseModel, Field
 from .db import connect, initialize, one, many
 from .finance_ledger import LedgerError, create_account as create_finance_account, post_journal_entry, reverse_journal_entry, verify_audit_chain
+from .revenue_ledger import record_revenue_event
 from .ai_credit_meter import CreditError, grant_credit_lot, revoke_purchase_credits, expire_credit_lots
 from .divisions import DIVISIONS
 from .planning_gateway import GatewayUnavailable, generate_plan as generate_ai_plan, settings as planning_gateway_settings
@@ -2394,6 +2395,41 @@ def billing_entitlements(workspace_id: str, user=Depends(get_user)):
         member_workspace(conn,user["id"],workspace_id)
         return many(conn,"SELECT product_key,status,starts_at,ends_at,updated_at FROM billing_entitlements WHERE workspace_id=? AND user_id=? ORDER BY updated_at DESC",(workspace_id,user["id"]))
 
+@app.post("/api/finance/revenue-events", status_code=201)
+def finance_create_revenue_event(body: dict, user=Depends(get_user)):
+    workspace_id=str(body.get("workspace_id","")).strip()
+    if not workspace_id:
+        raise HTTPException(422,"workspace_id is required.")
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id)
+        owner_required(ws)
+        try:
+            result=record_revenue_event(
+                conn,workspace_id=workspace_id,actor_id=user["id"],
+                source_type=body.get("source_type"),source_id=body.get("source_id"),
+                idempotency_key=body.get("idempotency_key"),
+                gross_amount_minor=body.get("gross_amount_minor"),
+                platform_revenue_minor=body.get("platform_revenue_minor"),
+                partner_payable_minor=body.get("partner_payable_minor",0),
+                tax_liability_minor=body.get("tax_liability_minor",0),
+                settlement_state=body.get("settlement_state","collected"),
+                venture_id=body.get("venture_id"),approval_reference=body.get("approval_reference"),
+                currency=body.get("currency","USD"))
+        except LedgerError as exc:
+            raise HTTPException(422,str(exc)) from exc
+        return result
+
+
+@app.get("/api/finance/revenue-events")
+def finance_list_revenue_events(workspace_id: str, user=Depends(get_user)):
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id)
+        owner_required(ws)
+        return many(conn,"SELECT m.id,m.venture_id,m.source_type,m.source_id,m.currency,m.gross_amount_minor,m.platform_revenue_minor,"
+                    "m.partner_payable_minor,m.tax_liability_minor,m.settlement_state,m.approval_reference,m.journal_entry_id,e.status AS journal_status,m.created_at "
+                    "FROM monetization_revenue_events m JOIN finance_journal_entries e ON e.id=m.journal_entry_id WHERE m.workspace_id=? ORDER BY m.created_at DESC LIMIT 250",(workspace_id,))
+
+
 @app.get("/api/finance/dashboard")
 def finance_dashboard(workspace_id: str, user=Depends(get_user)):
     with connect() as conn:
@@ -2409,6 +2445,16 @@ def finance_dashboard(workspace_id: str, user=Depends(get_user)):
         subs=many(conn,"SELECT product_key,status,COUNT(*) AS count FROM billing_subscriptions WHERE workspace_id=? GROUP BY product_key,status",(workspace_id,))
         credits=one(conn,"SELECT COALESCE(SUM(balance_units),0) AS outstanding_credit_units FROM ai_credit_accounts WHERE workspace_id=?",(workspace_id,))
         payout_fees=one(conn,"SELECT COALESCE(SUM(fee_minor+markup_fee_minor),0) AS total FROM billing_payout_allocations WHERE workspace_id=?",(workspace_id,))
+        monetization=one(conn,"SELECT COALESCE(SUM(gross_amount_minor),0) AS gross_minor,"
+            "COALESCE(SUM(m.platform_revenue_minor),0) AS platform_revenue_minor,"
+            "COALESCE(SUM(m.partner_payable_minor),0) AS partner_payable_minor,"
+            "COALESCE(SUM(tax_liability_minor),0) AS tax_liability_minor,COUNT(*) AS events "
+            "FROM monetization_revenue_events m JOIN finance_journal_entries e ON e.id=m.journal_entry_id WHERE m.workspace_id=? AND e.status='posted'",(workspace_id,))
+        monetization_by_source=many(conn,"SELECT m.source_type,COUNT(*) AS events,COALESCE(SUM(m.gross_amount_minor),0) AS gross_minor,"
+            "COALESCE(SUM(m.platform_revenue_minor),0) AS platform_revenue_minor,"
+            "COALESCE(SUM(m.partner_payable_minor),0) AS partner_payable_minor,"
+            "COALESCE(SUM(m.tax_liability_minor),0) AS tax_liability_minor "
+            "FROM monetization_revenue_events m JOIN finance_journal_entries e ON e.id=m.journal_entry_id WHERE m.workspace_id=? AND e.status='posted' GROUP BY m.source_type ORDER BY m.source_type",(workspace_id,))
         payout_fees_by_venture=many(conn,"SELECT COALESCE(o.venture_id,'unassigned') AS venture_id,COALESCE(SUM(a.fee_minor+a.markup_fee_minor),0) AS fees_minor FROM billing_payout_allocations a JOIN billing_orders o ON o.id=a.order_id WHERE a.workspace_id=? GROUP BY o.venture_id",(workspace_id,))
         order_rows=many(conn,"SELECT order_type,status,COUNT(*) AS count,COALESCE(SUM(amount_minor),0) AS amount_minor FROM billing_orders WHERE workspace_id=? GROUP BY order_type,status",(workspace_id,))
         venture_cost_map={row["venture_id"]:row["cost_micro_usd"] for row in by_venture}
@@ -2421,7 +2467,10 @@ def finance_dashboard(workspace_id: str, user=Depends(get_user)):
             "cash_contribution_before_tax_and_revenue_recognition_usd":round((venture_revenue_map.get(key,0)-venture_refund_map.get(key,0)-venture_payout_fee_map.get(key,0))/100-venture_cost_map.get(key,0)/1000000,6)} for key in venture_keys]
         return {"workspace_id":workspace_id,"currency":"USD","gross_cash_receipts_minor":revenue["gross_minor"],"refunds_minor":refunds["refunded_minor"],
             "net_cash_receipts_minor":revenue["gross_minor"]-refunds["refunded_minor"],"paid_orders":revenue["paid_orders"],
-            "processor_payout_fees_minor":payout_fees["total"],"ai_provider_cost_micro_usd":ai["ai_cost_micro_usd"],"ai_provider_cost_usd":round(ai["ai_cost_micro_usd"]/1000000,6),
+            "processor_payout_fees_minor":payout_fees["total"],"recognized_monetization_gross_minor":monetization["gross_minor"],
+            "recognized_platform_revenue_minor":monetization["platform_revenue_minor"],"monetization_partner_payables_minor":monetization["partner_payable_minor"],
+            "monetization_tax_liability_minor":monetization["tax_liability_minor"],"monetization_events":monetization["events"],"monetization_by_source":monetization_by_source,
+            "ai_provider_cost_micro_usd":ai["ai_cost_micro_usd"],"ai_provider_cost_usd":round(ai["ai_cost_micro_usd"]/1000000,6),
             "cash_contribution_before_tax_and_revenue_recognition_usd":round((revenue["gross_minor"]-refunds["refunded_minor"]-payout_fees["total"])/100-ai["ai_cost_micro_usd"]/1000000,6),
             "settled_ai_requests":ai["settled_requests"],"ai_cost_by_agent":by_agent,"ai_cost_by_venture":by_venture,"venture_profitability":venture_profitability,
             "budgets":budgets,"subscriptions":subs,"outstanding_ai_credit_units":credits["outstanding_credit_units"],"orders_by_type_and_status":order_rows,
