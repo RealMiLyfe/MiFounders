@@ -61,6 +61,7 @@ def db(monkeypatch):
     conn.executescript((ROOT / "migrations/0021_whop_billing_entitlements_and_credits.sql").read_text())
     conn.executescript((ROOT / "migrations/0026_ai_credit_usage_reservations.sql").read_text())
     conn.executescript((ROOT / "migrations/0027_verified_provider_model_ids_and_prices.sql").read_text())
+    conn.executescript((ROOT / "migrations/0028_ai_credit_lots_and_allowances.sql").read_text())
     conn.execute("INSERT INTO organizations(id,name,created_at) VALUES('org','Org','2026-01-01')")
     conn.execute("INSERT INTO users(id,email,name,password_hash,created_at) VALUES('u','u@example.com','U','x','2026-01-01')")
     conn.execute("INSERT INTO workspaces(id,organization_id,name,created_at) VALUES('ws','org','Workspace','2026-01-01')")
