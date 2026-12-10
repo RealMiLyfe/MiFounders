@@ -134,14 +134,24 @@ def main():
             browser = playwright.chromium.launch(headless=True)
             page = browser.new_page()
             page_errors=[]
+            console_messages=[]
+            failed_requests=[]
             page.on("pageerror", lambda error: page_errors.append(str(error)))
+            page.on("console", lambda message: console_messages.append(f"{message.type}: {message.text}") if message.type == "error" else None)
+            page.on("requestfailed", lambda request: failed_requests.append(f"{request.method} {request.url}"))
             page.goto(base, wait_until="networkidle")
+            try:
+                page.locator("#auth-form input").first.wait_for(state="attached", timeout=10000)
+            except Exception as exc:
+                diagnostic={"url":page.url,"html":page.content()[:5000],"body":page.locator("body").inner_text()[:1200]}
+                raise RuntimeError(f"Authentication UI did not render: {diagnostic}; page_errors={page_errors}; console={console_messages}; failed_requests={failed_requests}") from exc
             page.locator("#auth-name").fill("QA Founder")
             page.locator("#auth-org").fill("Local QA Studio")
             page.locator("#auth-email").fill("qa-founder@example.invalid")
             page.locator("#auth-password").fill("Local-QA-Strong-Password-123!")
             page.locator("#auth-form button[type=submit]").click()
-            page.wait_for_function("document.querySelector('#auth-error').textContent.includes('email:')")
+            page.locator("#auth-error").wait_for(state="visible")
+            wait_for(lambda: "email:" in page.locator("#auth-error").inner_text(), "readable validation feedback")
             validation_message = page.locator("#auth-error").inner_text()
             assert '[object Object]' not in validation_message and 'special-use or reserved' in validation_message.lower(), validation_message
             print("PASS: browser presents readable field-level API validation errors")
@@ -321,13 +331,13 @@ def main():
             page.locator('#mf-email').fill('casey-contact@example.test')
             page.locator('#mf-company').fill('Local QA Studio')
             page.locator('#modal-submit').click()
-            page.get_by_text('Casey QA Contact').wait_for()
+            page.get_by_text('Casey QA Contact', exact=True).wait_for()
             page.locator('[data-action="new-opportunity"]').click()
             page.locator('#mf-name').fill('QA pilot engagement')
             page.locator('#mf-contact').select_option(label='Casey QA Contact')
             page.locator('#mf-value').fill('1250.00')
             page.locator('#modal-submit').click()
-            page.get_by_text('QA pilot engagement').wait_for()
+            page.get_by_text('QA pilot engagement', exact=True).wait_for()
             page.locator('[data-opportunity-stage]').select_option('proposal')
             wait_for(lambda: page.locator('[data-opportunity-stage]').input_value()=='proposal', 'pipeline stage update')
             page.once("dialog", lambda dialog: dialog.accept())
@@ -349,7 +359,7 @@ def main():
                 page.locator('[data-export-workspace]').click()
             assert export_download.value.suggested_filename.endswith('.json')
             page.locator('[data-session-rotate]').click()
-            page.wait_for_function("fetch('/api/auth/me').then(r => r.ok)")
+            page.locator("#avatar").wait_for(state="visible")
             page.once("dialog", lambda dialog: dialog.accept())
             page.locator('[data-session-revoke]').click()
             role_select=page.locator(f'[data-member-role="{member_id}"]')
@@ -358,7 +368,10 @@ def main():
             accept_dialog = lambda dialog: dialog.accept()
             page.on("dialog", accept_dialog)
             page.locator(f'[data-member-remove="{member_id}"]').click()
-            page.wait_for_function("id => !document.querySelector(`[data-member-remove=\"${id}\"]`)", arg=member_id)
+            def member_absent_from_api():
+                remaining_members=page.evaluate("fetch('/api/workspaces/' + document.querySelector('#workspace-select').value + '/members').then(r => r.json())")
+                return all(member["id"] != member_id for member in remaining_members)
+            wait_for(member_absent_from_api,"removed member disappears from authoritative membership API")
             page.remove_listener("dialog", accept_dialog)
             print("PASS: browser governance roster, audited role change/removal, workspace JSON export, and session rotation/revocation controls")
 

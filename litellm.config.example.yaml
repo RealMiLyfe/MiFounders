@@ -1,0 +1,52 @@
+# MiFounders LiteLLM Proxy model-list template.
+# Concrete API model IDs verified against official provider catalogs on 2026-12-10. Stable MiFounders aliases remain unchanged.
+# Configure provider API keys only in the LiteLLM Proxy secret manager.
+# The MiFounders app uses a restricted virtual key, never the proxy master key.
+model_list:
+  # OpenAI — economy, standard, premium
+  - model_name: mifounders-openai-economy
+    litellm_params:
+      model: openai/gpt-6-luna
+      api_key: os.environ/OPENAI_API_KEY
+  - model_name: mifounders-openai-standard
+    litellm_params:
+      model: openai/gpt-6.1-sol
+      api_key: os.environ/OPENAI_API_KEY
+  - model_name: mifounders-openai-premium
+    litellm_params:
+      model: openai/gpt-6-astra
+      api_key: os.environ/OPENAI_API_KEY
+
+  # Anthropic — economy, standard, premium
+  - model_name: mifounders-anthropic-economy
+    litellm_params:
+      model: anthropic/claude-haiku-4-5-20251001
+      api_key: os.environ/ANTHROPIC_API_KEY
+  - model_name: mifounders-anthropic-standard
+    litellm_params:
+      model: anthropic/claude-sonnet-5-5
+      api_key: os.environ/ANTHROPIC_API_KEY
+  - model_name: mifounders-anthropic-premium
+    litellm_params:
+      model: anthropic/claude-opus-5-5
+      api_key: os.environ/ANTHROPIC_API_KEY
+
+  # Google Gemini — economy, standard, premium
+  - model_name: mifounders-gemini-economy
+    litellm_params:
+      model: gemini/gemini-3.5-flash-lite
+      api_key: os.environ/GEMINI_API_KEY
+  - model_name: mifounders-gemini-standard
+    litellm_params:
+      model: gemini/gemini-3.8-flash
+      api_key: os.environ/GEMINI_API_KEY
+  - model_name: mifounders-gemini-premium
+    litellm_params:
+      model: gemini/gemini-4-carbon
+      api_key: os.environ/GEMINI_API_KEY
+
+litellm_settings:
+  drop_params: true
+  request_timeout: 45
+  num_retries: 0
+  set_verbose: false

@@ -1,0 +1,127 @@
+[
+  {
+    "id": "workspace.task.create",
+    "version": "1.0.0",
+    "name": "Create workspace task",
+    "action": "create_task",
+    "description": "Create one task in the job's own workspace after independent owner/admin approval. No external communication or third-party side effect.",
+    "data_scope": "task_context",
+    "human_approval_required": true,
+    "idempotency": "job_id",
+    "arguments": {
+      "required": [
+        "title",
+        "division_id"
+      ],
+      "allowed": [
+        "title",
+        "description",
+        "division_id",
+        "priority",
+        "due_date",
+        "assigned_to"
+      ]
+    }
+  },
+  {
+    "id": "division.workflow.draft",
+    "version": "1.0.0",
+    "name": "Prepare division workflow draft",
+    "action": "draft_division_workflow",
+    "description": "Produce a deterministic, non-AI workflow draft from the approved workflow definition. No external side effect.",
+    "data_scope": "workspace_summary",
+    "human_approval_required": true,
+    "idempotency": "job_id",
+    "arguments": {
+      "required": [
+        "division_id",
+        "workflow_id",
+        "objective",
+        "steps",
+        "expected_outputs"
+      ],
+      "allowed": [
+        "division_id",
+        "workflow_id",
+        "workflow_name",
+        "workflow_version",
+        "objective",
+        "inputs",
+        "steps",
+        "expected_outputs"
+      ]
+    }
+  },
+  {
+    "id": "agent.model.generate",
+    "version": "1.0.0",
+    "name": "Generate metered agent analysis",
+    "action": "generate_model_output",
+    "description": "Generate a bounded JSON analysis through the configured LiteLLM gateway. Provider usage is reserved, settled and posted to the authoritative MiFounders meter and ledger. No tools or external actions are available to the model.",
+    "data_scope": "workspace_summary",
+    "human_approval_required": true,
+    "idempotency": "job_id",
+    "arguments": {
+      "required": [
+        "objective"
+      ],
+      "allowed": [
+        "objective",
+        "context",
+        "workflow_id"
+      ]
+    }
+  },
+  {
+    "id": "workspace.task.list",
+    "version": "1.0.0",
+    "name": "List workspace tasks",
+    "action": "list_tasks",
+    "description": "Read a bounded list of tasks from the current workspace only.",
+    "data_scope": "task_context",
+    "human_approval_required": true,
+    "idempotency": "job_id",
+    "arguments": {
+      "required": [],
+      "allowed": [
+        "status",
+        "division_id",
+        "limit"
+      ]
+    }
+  },
+  {
+    "id": "workspace.project.list",
+    "version": "1.0.0",
+    "name": "List workspace projects",
+    "action": "list_projects",
+    "description": "Read a bounded list of project summaries from the current workspace only.",
+    "data_scope": "workspace_summary",
+    "human_approval_required": true,
+    "idempotency": "job_id",
+    "arguments": {
+      "required": [],
+      "allowed": [
+        "status",
+        "limit"
+      ]
+    }
+  },
+  {
+    "id": "workspace.sop.list",
+    "version": "1.0.0",
+    "name": "List workspace SOPs",
+    "action": "list_sops",
+    "description": "Read a bounded list of SOP titles and versions from the current workspace only; SOP content is not returned.",
+    "data_scope": "workspace_summary",
+    "human_approval_required": true,
+    "idempotency": "job_id",
+    "arguments": {
+      "required": [],
+      "allowed": [
+        "status",
+        "limit"
+      ]
+    }
+  }
+]

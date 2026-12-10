@@ -1,0 +1,71 @@
+# Authenticated AI Workforce API and Division Workflows
+
+## What is connected
+
+The workspace session system now protects the workforce registry, division workflow catalog, job queue, job details, event history, and human-review endpoints. These endpoints use the existing opaque MiFounders session cookie or supported bearer session token. Cookie-authenticated state changes retain the existing CSRF and same-origin checks.
+
+- `GET /api/workspaces/{workspace_id}/workforce/registry` returns the 12 founding agent specifications, their workspace instances/status, the division mapping, and the capability catalog.
+- `GET /api/divisions/workflows` returns all 12 versioned division workflow definitions.
+- `POST /api/divisions/{division_id}/workflows` creates a persistent job for the division's assigned active founding agent. Supports the `Idempotency-Key` header.
+- `GET /api/agent-jobs?workspace_id=...` lists workspace-scoped jobs.
+- `GET /api/agent-jobs/{job_id}?workspace_id=...` and `/events` read a job and its append-only lifecycle history.
+- `POST /api/agent-jobs/{job_id}/review` requires a workspace owner/admin distinct from the requester. Approval is bound to the job payload hash.
+
+## Division-to-agent workflow mapping
+
+| Division | Founding agent | Workflow |
+| --- | --- | --- |
+| Founder HQ | Chief Strategy Agent | Founder Weekly Priorities |
+| Venture Studio | Venture Research Agent | Opportunity Validation |
+| Business Builder | Business Architect Agent | Business Launch Blueprint |
+| Financial Command | Finance Agent | Cashflow Review |
+| Marketing Studio | Marketing Agent | Campaign Draft |
+| Sales & Growth | Sales Agent | Sales Pipeline Review |
+| Operations Center | Operations Agent | Process Improvement |
+| People & Teams | People Agent | Team Onboarding |
+| AI Workforce | AI Workforce Manager | Registry Review |
+| Automation Engine | Automation Engineer Agent | Workflow Design |
+| Legal & Governance | Governance Agent | Control Review |
+| Intelligence & Analytics | Business Intelligence Agent | Performance Intelligence Brief |
+
+Each workflow has a trigger, required inputs, ordered steps, expected outputs, and an assigned founding agent. The first release uses manual triggers. A workflow request creates an `awaiting_approval` job and records the payload hash and lifecycle event. The division workflow drafting capability is explicitly allowlisted and review-gated.
+
+## Worker gateway
+
+The internal worker routes are not user-session routes:
+
+- `POST /internal/agent-jobs/{job_id}/claim`
+- `POST /internal/agent-jobs/{job_id}/complete`
+- `POST /internal/agent-jobs/{job_id}/fail`
+
+They require `X-MiFounders-Worker-Token`, a configured `MIFOUNDERS_WORKER_TOKEN` of at least 32 characters, and a configured `MIFOUNDERS_WORKER_ID`. The worker identity comes from server configuration, not a caller-supplied ID. The gateway fails closed with 503 when not configured and 401 for invalid credentials. Claims use bounded leases; completion/failure is accepted only from the worker holding the unexpired lease.
+
+## Safety and implementation boundary
+
+The routes connect registry -> division workflow -> durable job -> human review -> authenticated worker lifecycle. This does not yet invoke an LLM, call an external tool, send email, publish content, make purchases, transfer funds, or modify third-party systems. Worker completion currently accepts a structured result from the authenticated worker; a separately reviewed model/tool gateway and production worker process must be added before autonomous execution is enabled.
+
+## Verification checklist
+
+- Both SQLite and PostgreSQL CI suites must pass on the final PR head.
+- All 12 divisions must create distinct approval-gated jobs when their assigned founding agent is active.
+- Anonymous requests to the workspace registry and division catalog must fail with 401.
+- Cross-workspace reads must remain isolated.
+- Requesters cannot approve their own jobs; owner/admin review is required.
+- Worker gateway must reject missing configuration and invalid tokens.
+- A claimed job can only be completed by the configured worker identity while its lease remains valid.
+
+
+## Current approved tool registry
+
+The initial two internal tools have been expanded to six registered actions. Every action is approval-bound, rechecks the agent's current capability grant and live worker lease, validates an allowlisted argument schema, and writes a job-keyed execution receipt.
+
+| Tool | Access | Behavior |
+|---|---|---|
+| `workspace.task.create` | Write, approval required | Create one task in the current workspace. |
+| `division.workflow.draft` | Draft, approval required | Produce a deterministic draft from the versioned division workflow. |
+| `agent.model.generate` | Metered model call, approval required | Generate bounded JSON analysis through LiteLLM; reserve budget and credits, settle actual usage, post the expense to the authoritative finance ledger, and persist a job-keyed result. |
+| `workspace.task.list` | Read, approval required | Read at most 50 task summaries in the current workspace. |
+| `workspace.project.list` | Read, approval required | Read at most 50 project summaries in the current workspace. |
+| `workspace.sop.list` | Read, approval required | Read at most 50 SOP titles/status/version summaries in the current workspace; SOP body content is not returned. |
+
+No shell, arbitrary Python, unrestricted HTTP, external email, CRM outreach, publishing, payment, or access-control mutation tool is registered. Adding an integration requires a dedicated capability, schema, permission review, tenant-scope check, idempotency receipt, and tests before it can be enabled.

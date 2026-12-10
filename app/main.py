@@ -13,8 +13,17 @@ from fastapi.staticfiles import StaticFiles
 from email_validator import validate_email, EmailNotValidError
 from pydantic import AfterValidator, BaseModel, Field
 from .db import connect, initialize, one, many
+from .finance_ledger import LedgerError, create_account as create_finance_account, post_journal_entry, reverse_journal_entry, verify_audit_chain
 from .divisions import DIVISIONS
 from .planning_gateway import GatewayUnavailable, generate_plan as generate_ai_plan, settings as planning_gateway_settings
+from .division_workflows import DIVISION_WORKFLOWS, WORKFLOW_BY_DIVISION
+from .agent_runtime import prepare_job, RuntimePolicyError
+from .ai_credit_meter import grant_credit_lot, expire_credit_lots, reverse_purchased_credit_lots, revoke_subscription_allowances
+from .tool_executor import TOOLS as REGISTERED_TOOLS
+from .agent_job_store import (JobStoreError, create_job as persist_agent_job, get_job as read_agent_job,
+    list_jobs as read_agent_jobs, list_job_events as read_agent_job_events,
+    review_job as review_persisted_job, claim_job as claim_persisted_job,
+    complete_job as complete_persisted_job, fail_job as fail_persisted_job)
 
 ROOT = Path(__file__).resolve().parent.parent
 AGENT_SPECS = json.loads((Path(__file__).parent / "agents" / "founding_agents.json").read_text(encoding="utf-8"))
@@ -422,6 +431,30 @@ class PlanningCommitIn(BaseModel): confirm: Literal[True]
 
 class AgentIn(BaseModel): workspace_id: str; spec_id: Optional[str] = None; spec_version_id: Optional[str] = None; name: Optional[str] = Field(default=None, max_length=120)
 class AgentUpdate(BaseModel): status: Literal["active", "paused", "retired"]
+class DivisionWorkflowIn(BaseModel):
+    workspace_id: str
+    objective: str = Field(min_length=5, max_length=2000)
+    inputs: dict = Field(default_factory=dict)
+class AgentJobReviewIn(BaseModel):
+    workspace_id: str
+    decision: Literal["approve", "reject"]
+    notes: str = Field(default="", max_length=2000)
+class WorkerClaimIn(BaseModel):
+    workspace_id: str
+    lease_seconds: int = Field(default=120, ge=5, le=900)
+class WorkerCompleteIn(BaseModel):
+    workspace_id: str
+    result: dict
+class WorkerFailIn(BaseModel):
+    workspace_id: str
+    error_code: str = Field(min_length=1, max_length=80)
+class AgentToolJobIn(BaseModel):
+    workspace_id: str
+    agent_id: str
+    tool_name: Literal["workspace.task.create"]
+    arguments: dict
+
+
 class AgentSpecDraftIn(BaseModel):
     name: str = Field(min_length=2, max_length=120)
     role_definition: str = Field(min_length=5, max_length=5000)
@@ -463,6 +496,10 @@ def readiness():
 
 @app.post("/api/auth/register")
 def register(body: RegisterIn, request: Request, response: Response, background_tasks: BackgroundTasks):
+    if os.getenv("MIFOUNDERS_BETA_INVITE_ONLY", "false").lower() == "true":
+        allowed_emails={value.strip().lower() for value in os.getenv("MIFOUNDERS_BETA_ALLOWED_EMAILS","").split(",") if value.strip()}
+        if body.email.strip().lower() not in allowed_emails:
+            raise HTTPException(403, "MiFounders beta access is invite-only")
     if os.getenv("MIFOUNDERS_REQUIRE_VERIFIED_EMAIL", "false").lower() == "true" and not email_delivery_configured():
         raise HTTPException(503, "Email verification is required but transactional email is not configured")
     user_id, org_id, workspace_id = uid(), uid(), uid()
@@ -594,6 +631,194 @@ def revoke_other_sessions(request:Request,user=Depends(get_user)):
 
 @app.get("/api/divisions")
 def divisions(user=Depends(get_user)): return DIVISIONS
+
+@app.get("/api/divisions/workflows")
+def division_workflow_catalog(user=Depends(get_user)):
+    return {"items": DIVISION_WORKFLOWS, "execution_enabled": False,
+            "note": "Each workflow creates a persistent approval-gated job; no external side effects are enabled."}
+
+@app.get("/api/workspaces/{workspace_id}/workforce/registry")
+def workspace_workforce_registry(workspace_id: str, user=Depends(get_user)):
+    with connect() as conn:
+        member_workspace(conn, user["id"], workspace_id)
+        instances = many(conn, "SELECT id,spec_id,name,status,spec_version,custom_specification_id FROM agents WHERE workspace_id=? ORDER BY created_at", (workspace_id,))
+    by_spec = {}
+    for item in instances:
+        by_spec.setdefault(item["spec_id"], []).append(item)
+    registry = []
+    for spec in AGENT_SPECS:
+        registry.append({**spec, "instances": by_spec.get(spec["id"], []),
+                         "workflow": WORKFLOW_BY_DIVISION.get(spec["division"]),
+                         "registered": bool(by_spec.get(spec["id"]))})
+    return {"agents": registry, "capabilities": AGENT_CAPABILITIES,
+            "divisions": DIVISION_WORKFLOWS, "execution_enabled": False,
+            "runtime": "persistent-jobs-with-human-approval"}
+
+
+def _prepare_division_job(workspace_id: str, division_id: str, objective: str, inputs: dict, requested_by: str):
+    workflow = WORKFLOW_BY_DIVISION.get(division_id)
+    if not workflow:
+        raise HTTPException(404, "Division workflow not found")
+    if len(json.dumps(inputs, default=str)) > 12000:
+        raise HTTPException(422, "Workflow inputs must be no larger than 12 KB")
+    spec = next((item for item in AGENT_SPECS if item["id"] == workflow["agent_spec_id"]), None)
+    if not spec:
+        raise HTTPException(500, "Workflow agent specification is unavailable")
+    prepared = prepare_job(
+        agent_id=spec["id"], capability_id="division.workflow.draft",
+        action="draft_division_workflow", data_scope="workspace_summary",
+        payload={"division_id": division_id, "workflow_id": workflow["id"],
+                 "workflow_name": workflow["name"], "workflow_version": workflow["version"], "objective": objective.strip(),
+                 "inputs": inputs, "steps": workflow["steps"], "expected_outputs": workflow["outputs"]},
+        requested_by=requested_by, agent_specs=AGENT_SPECS,
+        capability_catalog=AGENT_CAPABILITIES,
+        grants={spec["id"]: spec.get("capability_grants", [])})
+    return prepared, workflow
+
+@app.post("/api/divisions/{division_id}/workflows", status_code=201)
+def create_division_workflow(division_id: str, body: DivisionWorkflowIn,
+                             idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
+                             user=Depends(get_user)):
+    workflow = WORKFLOW_BY_DIVISION.get(division_id)
+    if not workflow:
+        raise HTTPException(404, "Division workflow not found")
+    with connect() as conn:
+        ws = member_workspace(conn, user["id"], body.workspace_id)
+        editor_required(ws)
+        agent = one(conn, "SELECT * FROM agents WHERE workspace_id=? AND spec_id=? AND status='active' ORDER BY created_at LIMIT 1",
+                    (body.workspace_id, workflow["agent_spec_id"]))
+        if not agent:
+            raise HTTPException(409, "Activate the division's assigned founding agent before starting this workflow")
+        try:
+            prepared, _ = _prepare_division_job(body.workspace_id, division_id, body.objective, body.inputs, user["id"])
+        except RuntimePolicyError as exc:
+            raise HTTPException(403, str(exc))
+        prepared["agent_id"] = agent["id"]
+        try:
+            job = persist_agent_job(prepared, workspace_id=body.workspace_id, idempotency_key=idempotency_key)
+        except JobStoreError as exc:
+            raise HTTPException(409, str(exc))
+        audit(conn, user["id"], ws["organization_id"], body.workspace_id, "division.workflow_job_created",
+              {"job_id": job["id"], "division_id": division_id, "workflow_id": workflow["id"],
+               "agent_id": agent["id"], "payload_sha256": job["payload_sha256"]})
+        return {"job": job, "workflow": workflow, "execution_enabled": False}
+
+@app.get("/api/agent-jobs")
+def list_agent_jobs(workspace_id: str, status: Optional[str] = None, limit: int = 100, user=Depends(get_user)):
+    with connect() as conn:
+        member_workspace(conn, user["id"], workspace_id)
+    try:
+        return read_agent_jobs(workspace_id, status=status, limit=limit)
+    except JobStoreError as exc:
+        raise HTTPException(422, str(exc))
+
+@app.get("/api/agent-jobs/{job_id}")
+def get_agent_job(job_id: str, workspace_id: str, user=Depends(get_user)):
+    with connect() as conn:
+        member_workspace(conn, user["id"], workspace_id)
+    job = read_agent_job(workspace_id, job_id)
+    if not job:
+        raise HTTPException(404, "Agent job not found")
+    return job
+
+@app.get("/api/agent-jobs/{job_id}/events")
+def get_agent_job_events(job_id: str, workspace_id: str, user=Depends(get_user)):
+    with connect() as conn:
+        member_workspace(conn, user["id"], workspace_id)
+    if not read_agent_job(workspace_id, job_id):
+        raise HTTPException(404, "Agent job not found")
+    return read_agent_job_events(workspace_id, job_id)
+
+@app.get("/api/agent-jobs/{job_id}/verify-audit")
+def verify_agent_job_audit(job_id: str, workspace_id: str, user=Depends(get_user)):
+    with connect() as conn:
+        member_workspace(conn,user["id"],workspace_id)
+    if not read_agent_job(workspace_id,job_id):
+        raise HTTPException(404,"Agent job not found")
+    from .agent_job_store import verify_job_event_chain
+    return verify_job_event_chain(workspace_id,job_id)
+
+@app.post("/api/agent-tools/jobs",status_code=201)
+def create_agent_tool_job(body: AgentToolJobIn,
+                          idempotency_key: Optional[str]=Header(default=None,alias="Idempotency-Key"),
+                          user=Depends(get_user)):
+    tool=next((item for item in REGISTERED_TOOLS if item["id"]==body.tool_name),None)
+    if not tool or not tool.get("human_approval_required"):
+        raise HTTPException(404,"Tool is not registered for execution")
+    if not isinstance(body.arguments,dict) or len(json.dumps(body.arguments,default=str))>12000:
+        raise HTTPException(422,"Tool arguments must be an object no larger than 12 KB")
+    required=set(tool["arguments"]["required"]); allowed=set(tool["arguments"]["allowed"])
+    if set(body.arguments)-allowed or not required.issubset(body.arguments):
+        raise HTTPException(422,"Tool arguments do not match the registered schema")
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],body.workspace_id); owner_required(ws)
+        agent=one(conn,"SELECT * FROM agents WHERE id=? AND workspace_id=? AND status='active'",(body.agent_id,body.workspace_id))
+        if not agent: raise HTTPException(404,"Active workspace agent not found")
+        spec=next((item for item in AGENT_SPECS if item["id"]==agent["spec_id"]),None)
+        if not spec or agent["spec_version"]!=spec["version"]:
+            raise HTTPException(409,"Agent specification is unavailable or has changed")
+        capability_id="workspace.task.create"
+        try:
+            prepared=prepare_job(agent_id=spec["id"],capability_id=capability_id,action=tool["action"],
+                data_scope=tool["data_scope"],payload={"tool_name":tool["id"],"arguments":body.arguments},
+                requested_by=user["id"],agent_specs=AGENT_SPECS,capability_catalog=AGENT_CAPABILITIES,
+                grants={spec["id"]:spec.get("capability_grants",[])})
+        except RuntimePolicyError as exc:
+            raise HTTPException(403,str(exc))
+        prepared["agent_id"]=agent["id"]; prepared["agent_version"]=agent["spec_version"]
+        try:
+            job=persist_agent_job(prepared,workspace_id=body.workspace_id,idempotency_key=idempotency_key)
+        except JobStoreError as exc:
+            raise HTTPException(409,str(exc))
+        audit(conn,user["id"],ws["organization_id"],body.workspace_id,"agent_tool.proposed",
+              {"job_id":job["id"],"agent_id":agent["id"],"tool_id":tool["id"],"payload_sha256":job["payload_sha256"]})
+        return {"job":job,"tool":tool,"execution_enabled":False,"approval_required":True}
+
+@app.post("/api/agent-jobs/{job_id}/review")
+def review_agent_job(job_id: str, body: AgentJobReviewIn, user=Depends(get_user)):
+    with connect() as conn:
+        ws = member_workspace(conn, user["id"], body.workspace_id)
+        owner_required(ws)
+        try:
+            job = review_persisted_job(body.workspace_id, job_id, reviewer_id=user["id"],
+                                       decision=body.decision, notes=body.notes)
+        except JobStoreError as exc:
+            message = str(exc)
+            raise HTTPException(403 if "cannot approve their own job" in message else 409, message)
+        audit(conn, user["id"], ws["organization_id"], body.workspace_id, "agent_job.reviewed",
+              {"job_id": job_id, "decision": body.decision, "payload_sha256": job["payload_sha256"]})
+        return {"job": job, "execution_enabled": False}
+
+def require_worker(x_worker_token: Optional[str] = Header(default=None, alias="X-MiFounders-Worker-Token")):
+    configured = os.getenv("MIFOUNDERS_WORKER_TOKEN", "")
+    worker_id = os.getenv("MIFOUNDERS_WORKER_ID", "")
+    if len(configured) < 32 or not worker_id:
+        raise HTTPException(503, "Worker gateway is not configured")
+    if not x_worker_token or not hmac.compare_digest(x_worker_token, configured):
+        raise HTTPException(401, "Worker authentication required")
+    return worker_id
+
+@app.post("/internal/agent-jobs/{job_id}/claim")
+def worker_claim_agent_job(job_id: str, body: WorkerClaimIn, worker_id=Depends(require_worker)):
+    try:
+        return claim_persisted_job(body.workspace_id, job_id, worker_id=worker_id, lease_seconds=body.lease_seconds)
+    except JobStoreError as exc:
+        raise HTTPException(409, str(exc))
+
+@app.post("/internal/agent-jobs/{job_id}/complete")
+def worker_complete_agent_job(job_id: str, body: WorkerCompleteIn, worker_id=Depends(require_worker)):
+    try:
+        return complete_persisted_job(body.workspace_id, job_id, worker_id=worker_id, result=body.result)
+    except JobStoreError as exc:
+        raise HTTPException(409, str(exc))
+
+@app.post("/internal/agent-jobs/{job_id}/fail")
+def worker_fail_agent_job(job_id: str, body: WorkerFailIn, worker_id=Depends(require_worker)):
+    try:
+        return fail_persisted_job(body.workspace_id, job_id, worker_id=worker_id, error_code=body.error_code)
+    except JobStoreError as exc:
+        raise HTTPException(409, str(exc))
+
 
 @app.get("/api/workspaces")
 def list_workspaces(user=Depends(get_user)):
@@ -1273,11 +1498,12 @@ def planning_capabilities(user=Depends(get_user)):
     return {"ai_preview_enabled":cfg["enabled"],"model":cfg["model"],"daily_limit":cfg["daily_limit"],"note":"AI planning is optional and server-configured. When enabled, the user objective alone is sent to the configured provider only after explicit per-request consent; workspace records and tools are not supplied."}
 
 @app.post("/api/command")
-def command(body:CommandIn,user=Depends(get_user)):
+def command(body:CommandIn,idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),user=Depends(get_user)):
     """Create a short-lived planning preview; AI is an optional, explicit, server-configured path."""
     cfg=planning_gateway_settings(); use_ai=body.use_ai
     if use_ai and not body.data_consent: raise HTTPException(422,"Explicit consent is required before sending the objective to the configured model provider")
     if use_ai and not cfg["enabled"]: raise HTTPException(503,"AI planning is disabled or not fully configured")
+    if use_ai and not idempotency_key: raise HTTPException(422,"Idempotency-Key is required for AI planning requests")
     objective=body.objective.strip(); model_name=None
     with connect() as conn:
         ws=member_workspace(conn,user["id"],body.workspace_id); owner_required(ws)
@@ -1291,9 +1517,9 @@ def command(body:CommandIn,user=Depends(get_user)):
             reserved=one(conn,"INSERT INTO ai_planning_usage(user_id,workspace_id,utc_day,request_count,updated_at) VALUES(?,?,?,1,?) ON CONFLICT(user_id,workspace_id,utc_day) DO UPDATE SET request_count=ai_planning_usage.request_count+1,updated_at=excluded.updated_at WHERE ai_planning_usage.request_count<? RETURNING request_count",(user["id"],body.workspace_id,utc_day,stamp_text,cfg["daily_limit"]))
             if not reserved: raise HTTPException(429,"Daily AI planning limit reached for this workspace user")
             model_name=cfg["model"]
-            audit(conn,user["id"],ws["organization_id"],body.workspace_id,"planning.model_call_started",{"model":model_name,"objective_characters":len(objective),"workspace_records_sent":0})
+            audit(conn,user["id"],ws["organization_id"],body.workspace_id,"planning.model_call_requested",{"model":model_name,"objective_characters":len(objective),"workspace_records_sent":0})
     if use_ai:
-        try: suggestions,model_name=generate_ai_plan(objective)
+        try: suggestions,model_name=generate_ai_plan(objective,workspace_id=body.workspace_id,user_id=user["id"],idempotency_key=idempotency_key)
         except GatewayUnavailable as exc:
             with connect() as conn:
                 ws=member_workspace(conn,user["id"],body.workspace_id)
@@ -1652,3 +1878,745 @@ def audit_events(workspace_id:str,user=Depends(get_user)):
         ws=member_workspace(conn,user["id"],workspace_id)
         if ws["role"] not in ("owner","admin"): raise HTTPException(403,"Owner/admin role required")
         return many(conn,"SELECT id,event_type,details,created_at,actor_id FROM audit_events WHERE workspace_id=? ORDER BY created_at DESC LIMIT 100",(workspace_id,))
+
+# FIN-1 / FIN-2 authenticated financial foundation APIs.
+@app.post("/api/finance/accounts")
+def finance_create_account(body: dict, user=Depends(get_user)):
+    workspace_id=str(body.get("workspace_id",""))
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id); owner_required(ws)
+        try:
+            account_id=create_finance_account(conn,workspace_id=workspace_id,actor_id=user["id"],code=str(body.get("code","")),
+                name=str(body.get("name","")),account_type=str(body.get("account_type","")),currency=str(body.get("currency","USD")))
+        except LedgerError as exc: raise HTTPException(422,str(exc)) from exc
+        return {"id":account_id,"workspace_id":workspace_id,"status":"active"}
+
+@app.post("/api/finance/journal-entries")
+def finance_post_journal_entry(body: dict, user=Depends(get_user)):
+    workspace_id=str(body.get("workspace_id",""))
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id); owner_required(ws)
+        try:
+            entry_id=post_journal_entry(conn,workspace_id=workspace_id,actor_id=user["id"],source_type=str(body.get("source_type","manual")),
+                source_id=str(body.get("source_id","")),idempotency_key=str(body.get("idempotency_key","")),
+                description=str(body.get("description","")),currency=str(body.get("currency","USD")),lines=body.get("lines",[]),
+                effective_at=body.get("effective_at"))
+        except LedgerError as exc: raise HTTPException(422,str(exc)) from exc
+        audit(conn,user["id"],ws["organization_id"],workspace_id,"finance.journal_api_posted",{"entry_id":entry_id})
+        return {"id":entry_id,"status":"posted","workspace_id":workspace_id}
+
+@app.post("/api/finance/journal-entries/{entry_id}/reverse")
+def finance_reverse_journal_entry(entry_id: str, body: dict, user=Depends(get_user)):
+    workspace_id=str(body.get("workspace_id",""))
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id); owner_required(ws)
+        try:
+            reversal_id=reverse_journal_entry(conn,workspace_id=workspace_id,actor_id=user["id"],entry_id=entry_id,
+                idempotency_key=str(body.get("idempotency_key","")),reason=str(body.get("reason","")))
+        except LedgerError as exc: raise HTTPException(422,str(exc)) from exc
+        audit(conn,user["id"],ws["organization_id"],workspace_id,"finance.journal_api_reversed",{"entry_id":entry_id,"reversal_entry_id":reversal_id})
+        return {"id":reversal_id,"reverses":entry_id,"status":"posted"}
+
+@app.get("/api/finance/journal-entries")
+def finance_list_journal_entries(workspace_id: str, user=Depends(get_user)):
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id); owner_required(ws)
+        return many(conn,"SELECT id,source_type,source_id,description,currency,status,effective_at,posted_at,posted_by,reversal_of FROM finance_journal_entries WHERE workspace_id=? ORDER BY effective_at DESC LIMIT 200",(workspace_id,))
+
+@app.get("/api/finance/audit/verify")
+def finance_verify_audit(workspace_id: str, user=Depends(get_user)):
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id); owner_required(ws)
+        return verify_audit_chain(conn,workspace_id)
+
+@app.post("/api/ai/budgets")
+def ai_create_workspace_budget(body: dict, user=Depends(get_user)):
+    workspace_id=str(body.get("workspace_id",""))
+    try:
+        limit=int(body.get("limit_micro_usd"))
+        period_type=str(body.get("period_type","monthly"))
+        period_start=str(body.get("period_start",""))
+    except (TypeError,ValueError): raise HTTPException(422,"A positive integer micro-USD limit and valid period are required")
+    if limit<0 or period_type not in {"daily","monthly"} or len(period_start)!=10: raise HTTPException(422,"Invalid AI budget configuration")
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id); owner_required(ws)
+        budget_id=uid()
+        conn.execute("INSERT INTO ai_cost_budgets(id,scope_type,scope_id,period_type,period_start,limit_micro_usd,updated_at) VALUES(?,'workspace',?,?,?,?,?) ON CONFLICT(scope_type,scope_id,period_type,period_start) DO UPDATE SET limit_micro_usd=excluded.limit_micro_usd,updated_at=excluded.updated_at,status='active'",
+            (budget_id,workspace_id,period_type,period_start,limit,now()))
+        row=one(conn,"SELECT * FROM ai_cost_budgets WHERE scope_type='workspace' AND scope_id=? AND period_type=? AND period_start=?",(workspace_id,period_type,period_start))
+        audit(conn,user["id"],ws["organization_id"],workspace_id,"ai.cost_budget.updated",{"budget_id":row["id"],"limit_micro_usd":limit,"period_type":period_type,"period_start":period_start})
+        return row
+
+@app.get("/api/ai/budgets")
+def ai_list_workspace_budgets(workspace_id: str, user=Depends(get_user)):
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id); owner_required(ws)
+        return many(conn,"SELECT id,scope_type,period_type,period_start,currency,limit_micro_usd,reserved_micro_usd,spent_micro_usd,status FROM ai_cost_budgets WHERE scope_type='workspace' AND scope_id=? ORDER BY period_start DESC",(workspace_id,))
+
+@app.get("/api/ai/usage")
+def ai_workspace_usage(workspace_id: str, user=Depends(get_user)):
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id)
+        if ws["role"] in ("owner","admin"):
+            return many(conn,"SELECT r.id,r.user_id,r.venture_id,r.agent_id,r.workflow_id,r.task_class,r.status,r.input_tokens,r.actual_input_tokens,r.actual_output_tokens,r.estimated_micro_usd,r.actual_micro_usd,r.created_at,r.settled_at,m.provider,m.model_name FROM ai_model_requests r JOIN model_catalog m ON m.id=r.model_id WHERE r.workspace_id=? ORDER BY r.created_at DESC LIMIT 200",(workspace_id,))
+        return many(conn,"SELECT r.id,r.user_id,r.venture_id,r.agent_id,r.workflow_id,r.task_class,r.status,r.input_tokens,r.actual_input_tokens,r.actual_output_tokens,r.estimated_micro_usd,r.actual_micro_usd,r.created_at,r.settled_at,m.provider,m.model_name FROM ai_model_requests r JOIN model_catalog m ON m.id=r.model_id WHERE r.workspace_id=? AND r.user_id=? ORDER BY r.created_at DESC LIMIT 200",(workspace_id,user["id"]))
+
+
+def require_finance_operator(x_mifounders_finance_admin: Optional[str] = Header(default=None)):
+    expected=os.getenv("MIFOUNDERS_FINANCE_ADMIN_KEY","")
+    if len(expected)<32 or not x_mifounders_finance_admin or not hmac.compare_digest(expected,x_mifounders_finance_admin):
+        raise HTTPException(403,"Finance operator access is not configured or authorized")
+    return os.getenv("MIFOUNDERS_FINANCE_ADMIN_USER_ID","").strip() or None
+
+@app.post("/api/admin/ai/models")
+def admin_register_ai_model(body: dict, _operator=Depends(require_finance_operator)):
+    provider=str(body.get("provider","")).strip(); model_name=str(body.get("model_name","")).strip()
+    tier=str(body.get("model_tier","economy")).strip()
+    try: max_input_tokens=int(body.get("max_input_tokens",1000000))
+    except (TypeError,ValueError): raise HTTPException(422,"max_input_tokens must be a positive integer")
+    if not provider or not model_name or tier not in {"economy","standard","advanced","self_hosted"} or not 1<=max_input_tokens<=2000000:
+        raise HTTPException(422,"Invalid model catalog entry or input-token limit")
+    model_id=uid()
+    with connect() as conn:
+        conn.execute("INSERT INTO model_catalog(id,provider,model_name,model_tier,status,data_policy,max_input_tokens,created_at) VALUES(?,?,?,?, 'disabled',?,?,?)",
+            (model_id,provider,model_name,tier,str(body.get("data_policy","standard"))[:80],max_input_tokens,now()))
+    return {"id":model_id,"provider":provider,"model_name":model_name,"max_input_tokens":max_input_tokens,"status":"disabled","note":"Model is disabled until a current price version is configured and separately enabled."}
+
+@app.post("/api/admin/ai/models/{model_id}/prices")
+def admin_add_ai_model_price(model_id: str, body: dict, _operator=Depends(require_finance_operator)):
+    try:
+        input_rate=int(body.get("input_micro_usd_per_million")); output_rate=int(body.get("output_micro_usd_per_million"))
+        cached_rate=int(body.get("cached_input_micro_usd_per_million",input_rate))
+    except (TypeError,ValueError): raise HTTPException(422,"Model prices must be non-negative integer micro-USD per million tokens")
+    if min(input_rate,output_rate,cached_rate)<0: raise HTTPException(422,"Model prices cannot be negative")
+    stamp=now(); price_id=uid()
+    with connect() as conn:
+        model=one(conn,"SELECT id FROM model_catalog WHERE id=?",(model_id,))
+        if not model: raise HTTPException(404,"Model not found")
+        conn.execute("UPDATE model_price_versions SET effective_to=? WHERE model_id=? AND effective_to IS NULL",(stamp,model_id))
+        conn.execute("INSERT INTO model_price_versions(id,model_id,input_micro_usd_per_million,output_micro_usd_per_million,cached_input_micro_usd_per_million,effective_from,source_url,created_at) VALUES(?,?,?,?,?,?,?,?)",
+            (price_id,model_id,input_rate,output_rate,cached_rate,stamp,str(body.get("source_url",""))[:500],stamp))
+    return {"id":price_id,"model_id":model_id,"effective_from":stamp,"cached_input_micro_usd_per_million":cached_rate,"status":"configured_disabled"}
+
+@app.post("/api/admin/ai/models/{model_id}/enable")
+def admin_enable_ai_model(model_id: str, _operator=Depends(require_finance_operator)):
+    with connect() as conn:
+        current=one(conn,"SELECT id FROM model_price_versions WHERE model_id=? AND effective_from<=? AND (effective_to IS NULL OR effective_to>?) ORDER BY effective_from DESC LIMIT 1",(model_id,now(),now()))
+        if not current: raise HTTPException(409,"A current approved price version is required")
+        changed=conn.execute("UPDATE model_catalog SET status='enabled' WHERE id=? AND status='disabled'",(model_id,))
+        if changed.rowcount!=1: raise HTTPException(404,"Disabled model not found")
+    return {"id":model_id,"status":"enabled","price_version_id":current["id"]}
+
+@app.post("/api/admin/ai/platform-budgets")
+def admin_create_platform_ai_budget(body: dict, _operator=Depends(require_finance_operator)):
+    try:
+        limit=int(body.get("limit_micro_usd")); period_type=str(body.get("period_type","monthly")); period_start=str(body.get("period_start",""))
+    except (TypeError,ValueError): raise HTTPException(422,"Invalid platform budget")
+    if limit<0 or period_type not in {"daily","monthly"} or len(period_start)!=10: raise HTTPException(422,"Invalid platform budget")
+    budget_id=uid()
+    with connect() as conn:
+        conn.execute("INSERT INTO ai_cost_budgets(id,scope_type,scope_id,period_type,period_start,limit_micro_usd,updated_at) VALUES(?,'platform','global',?,?,?,?) ON CONFLICT(scope_type,scope_id,period_type,period_start) DO UPDATE SET limit_micro_usd=excluded.limit_micro_usd,updated_at=excluded.updated_at,status='active'",
+            (budget_id,period_type,period_start,limit,now()))
+        row=one(conn,"SELECT * FROM ai_cost_budgets WHERE scope_type='platform' AND scope_id='global' AND period_type=? AND period_start=?",(period_type,period_start))
+        return row
+
+# Whop billing — server-created checkout and verified, idempotent event processing.
+from decimal import Decimal, InvalidOperation
+from .whop_billing import WhopBillingError, create_checkout as create_whop_checkout, verify_webhook as verify_whop_webhook, configured as whop_is_configured
+
+def _whop_product_config(product_key: str):
+    mapping={
+        "founder_monthly":("subscription","WHOP_VARIANT_FOUNDER_MONTHLY",0,0),
+        "professional_monthly":("subscription","WHOP_VARIANT_PROFESSIONAL_MONTHLY",0,0),
+        "business_monthly":("subscription","WHOP_VARIANT_BUSINESS_MONTHLY",0,0),
+        "ai_credits_small":("ai_credits","WHOP_VARIANT_AI_CREDITS_SMALL",0,int(os.getenv("WHOP_CREDITS_SMALL_UNITS","0") or 0)),
+        "ai_credits_medium":("ai_credits","WHOP_VARIANT_AI_CREDITS_MEDIUM",0,int(os.getenv("WHOP_CREDITS_MEDIUM_UNITS","0") or 0)),
+        "ai_credits_large":("ai_credits","WHOP_VARIANT_AI_CREDITS_LARGE",0,int(os.getenv("WHOP_CREDITS_LARGE_UNITS","0") or 0)),
+        "service_checkout":("service","WHOP_VARIANT_SERVICE",0,0),
+    }
+    item=mapping.get(product_key)
+    if not item: raise HTTPException(422,"Unknown billing product.")
+    order_type,env_name,amount,credits=item
+    variant=os.getenv(env_name,"").strip()
+    if not variant.startswith("plan_"): raise HTTPException(503,"This Whop product is not configured yet.")
+    if order_type=="ai_credits" and credits<=0: raise HTTPException(503,"AI credit units are not configured for this package.")
+    return order_type,variant,amount,credits
+
+def _minor_units(amount, currency, decimals=2):
+    if not isinstance(amount,(str,int)) or isinstance(amount,bool): raise ValueError("invalid amount")
+    if currency.lower()!="usd" or decimals!=2: raise ValueError("unsupported billing currency precision")
+    value=Decimal(str(amount))
+    if not value.is_finite() or value<0: raise ValueError("invalid amount")
+    minor=value*100
+    if minor!=minor.to_integral_value(): raise ValueError("amount has unsupported fractional precision")
+    return int(minor)
+
+def _ledger_account(conn, workspace_id, code, name, kind, actor_id):
+    row=one(conn,"SELECT id FROM finance_accounts WHERE workspace_id=? AND code=? AND currency='USD'",(workspace_id,code))
+    if row: return row["id"]
+    return create_finance_account(conn,workspace_id=workspace_id,actor_id=actor_id,code=code,name=name,account_type=kind,currency="USD",is_system=True)
+
+def _post_billing_receipt(conn, order, payment, amount_minor):
+    workspace_id=order["workspace_id"]; actor_id=order["user_id"]
+    clearing=_ledger_account(conn,workspace_id,"1010","Whop processor clearing","asset",actor_id)
+    if order["order_type"]=="subscription":
+        offset=_ledger_account(conn,workspace_id,"2200","Deferred subscription revenue","liability",actor_id)
+    elif order["order_type"]=="ai_credits":
+        offset=_ledger_account(conn,workspace_id,"2210","Deferred AI credit liability","liability",actor_id)
+    else:
+        offset=_ledger_account(conn,workspace_id,"2220","Deferred service revenue","liability",actor_id)
+    post_journal_entry(conn,workspace_id=workspace_id,actor_id=actor_id,source_type="whop_payment",source_id=payment["id"],
+        idempotency_key="whop-payment:"+payment["id"],description="Whop payment receipt "+payment["id"],currency="USD",
+        lines=[{"account_id":clearing,"debit_minor":amount_minor,"credit_minor":0,"memo":"Gross customer payment"},
+               {"account_id":offset,"debit_minor":0,"credit_minor":amount_minor,"memo":"Deferred until earned or consumed"}])
+
+def _grant_subscription_ai_allowance(conn, order, membership_id, period_start, period_end):
+    """Grant one idempotent, plan-configured allowance lot that expires with its billing period."""
+    if not isinstance(period_start,str) or not period_start or not isinstance(period_end,str) or not period_end:
+        return "period_unavailable"
+    env_by_product={
+        "founder_monthly":"MIFOUNDERS_AI_ALLOWANCE_FOUNDER_MONTHLY_MICRO_USD",
+        "professional_monthly":"MIFOUNDERS_AI_ALLOWANCE_PROFESSIONAL_MONTHLY_MICRO_USD",
+        "business_monthly":"MIFOUNDERS_AI_ALLOWANCE_BUSINESS_MONTHLY_MICRO_USD",
+    }
+    env_name=env_by_product.get(order["product_key"])
+    if not env_name:
+        return "not_configured"
+    try:
+        units=int(os.getenv(env_name,"0") or "0")
+    except ValueError as exc:
+        raise ValueError("Invalid subscription AI allowance configuration for "+order["product_key"]) from exc
+    if units<=0:
+        return "not_configured"
+    grant_credit_lot(
+        conn,workspace_id=order["workspace_id"],user_id=order["user_id"],units=units,
+        source_type="subscription_allowance",source_id=membership_id,
+        idempotency_key="subscription-allowance:"+membership_id+":"+period_start,
+        expires_at=period_end,source_order_id=order["id"],source_period_start=period_start,
+    )
+    return "granted"
+
+
+def _process_whop_event(conn, event):
+    event_type=event["type"]; data=event["data"]; metadata=data.get("metadata") if isinstance(data.get("metadata"),dict) else {}
+    if event_type=="payment.succeeded":
+        payment_id=data.get("id")
+        if not isinstance(payment_id,str): return "ignored"
+        existing_payment=one(conn,"SELECT id FROM billing_orders WHERE whop_payment_id=?",(payment_id,))
+        if existing_payment: return "already_processed"
+        order_id=metadata.get("mifounders_order_id")
+        order=one(conn,"SELECT * FROM billing_orders WHERE id=?",(order_id,)) if isinstance(order_id,str) else None
+        if not order and data.get("membership_id"):
+            sub=one(conn,"SELECT * FROM billing_subscriptions WHERE membership_id=?",(data.get("membership_id"),))
+            if sub:
+                renewal_id=uid()
+                conn.execute("INSERT INTO billing_orders(id,workspace_id,user_id,venture_id,order_type,product_key,amount_minor,currency,credit_units,status,idempotency_key,metadata_json,created_at,updated_at) VALUES(?,?,?,?,'subscription',?,0,'USD',0,'pending',?,'{}',?,?)",
+                    (renewal_id,sub["workspace_id"],sub["user_id"],sub["venture_id"],sub["product_key"],"whop-renewal:"+payment_id,now(),now()))
+                order=one(conn,"SELECT * FROM billing_orders WHERE id=?",(renewal_id,))
+        if not order: return "ignored"
+        if order["status"]=="paid":
+            if order["order_type"]!="subscription": return "already_processed"
+            renewal_id=uid()
+            conn.execute("INSERT INTO billing_orders(id,workspace_id,user_id,venture_id,order_type,product_key,amount_minor,currency,credit_units,status,whop_membership_id,idempotency_key,metadata_json,created_at,updated_at) VALUES(?,?,?,?,'subscription',?,0,'USD',0,'pending',?,?,?, ?,?)",
+                (renewal_id,order["workspace_id"],order["user_id"],order["venture_id"],order["product_key"],data.get("membership_id") or order.get("whop_membership_id"),"whop-renewal:"+payment_id,json.dumps({"renewal_of":order["id"]}),now(),now()))
+            order=one(conn,"SELECT * FROM billing_orders WHERE id=?",(renewal_id,))
+        try: amount_minor=_minor_units(data.get("amount"),data.get("currency",""),int(data.get("decimals",2)))
+        except (ValueError,InvalidOperation,TypeError):
+            conn.execute("UPDATE billing_orders SET status='reconciliation_required',updated_at=? WHERE id=?",(now(),order["id"])); return "reconciliation_required"
+        _post_billing_receipt(conn,order,data,amount_minor)
+        conn.execute("UPDATE billing_orders SET amount_minor=?,currency='USD',status='paid',whop_payment_id=?,whop_membership_id=?,updated_at=? WHERE id=?",
+            (amount_minor,data["id"],data.get("membership_id"),now(),order["id"]))
+        if order["order_type"]=="ai_credits":
+            expiry_days=int(os.getenv("MIFOUNDERS_AI_PURCHASE_CREDIT_EXPIRY_DAYS","0") or "0")
+            if expiry_days<0 or expiry_days>3650:
+                raise ValueError("MIFOUNDERS_AI_PURCHASE_CREDIT_EXPIRY_DAYS must be between 0 and 3650")
+            expires_at=(datetime.now(timezone.utc)+timedelta(days=expiry_days)).isoformat() if expiry_days else None
+            grant_credit_lot(conn,workspace_id=order["workspace_id"],user_id=order["user_id"],
+                units=int(order["credit_units"]),source_type="purchase",source_id=order["id"],
+                idempotency_key="whop-credit-grant:"+data["id"],expires_at=expires_at)
+        return "processed"
+    if event_type in {"membership.activated","membership.updated","membership.deactivated"}:
+        membership_id=data.get("id")
+        membership_metadata=data.get("metadata") if isinstance(data.get("metadata"),dict) else {}
+        order_id=membership_metadata.get("mifounders_order_id")
+        order=one(conn,"SELECT * FROM billing_orders WHERE whop_membership_id=? AND status='paid' ORDER BY updated_at DESC LIMIT 1",(membership_id,)) if membership_id else None
+        if not order and isinstance(order_id,str):
+            order=one(conn,"SELECT * FROM billing_orders WHERE id=?",(order_id,))
+        if not order or order["order_type"]!="subscription" or not membership_id: return "ignored"
+        raw_status=str(data.get("status","active")).lower()
+        status="active" if event_type=="membership.activated" else ("cancelled" if event_type=="membership.deactivated" else (raw_status if raw_status in {"active","trialing","past_due","cancelled","expired"} else "unknown"))
+        conn.execute("INSERT INTO billing_subscriptions(id,workspace_id,user_id,venture_id,membership_id,product_key,status,current_period_start,current_period_end,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(membership_id) DO UPDATE SET status=excluded.status,current_period_start=excluded.current_period_start,current_period_end=excluded.current_period_end,updated_at=excluded.updated_at",
+            (uid(),order["workspace_id"],order["user_id"],order["venture_id"],membership_id,order["product_key"],status,data.get("renewal_period_start"),data.get("renewal_period_end"),now()))
+        entitlement_status="active" if status in {"active","trialing"} else "inactive"
+        existing=one(conn,"SELECT id FROM billing_entitlements WHERE workspace_id=? AND user_id=? AND product_key=? AND source_membership_id=?",
+            (order["workspace_id"],order["user_id"],order["product_key"],membership_id))
+        if existing:
+            conn.execute("UPDATE billing_entitlements SET status=?,ends_at=?,updated_at=? WHERE id=?",(entitlement_status,data.get("cancel_at"),now(),existing["id"]))
+        else:
+            conn.execute("INSERT INTO billing_entitlements(id,workspace_id,user_id,product_key,status,source_membership_id,starts_at,ends_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                (uid(),order["workspace_id"],order["user_id"],order["product_key"],entitlement_status,membership_id,data.get("created_at") or now(),data.get("cancel_at"),now()))
+        if status in {"active","trialing"}:
+            period_start=data.get("current_period_start") or data.get("renewal_period_start")
+            period_end=data.get("current_period_end") or data.get("renewal_period_end")
+            _grant_subscription_ai_allowance(conn,order,membership_id,period_start,period_end)
+        conn.execute("UPDATE billing_orders SET whop_membership_id=?,updated_at=? WHERE id=?",(membership_id,now(),order["id"]))
+        return "processed"
+    if event_type in {"refund.created","refund.updated"}:
+        refund_id=data.get("id"); payment_id=data.get("payment_id")
+        order=one(conn,"SELECT * FROM billing_orders WHERE whop_payment_id=?",(payment_id,)) if payment_id else None
+        if not order or not refund_id: return "ignored"
+        seen_refund=one(conn,"SELECT id,status FROM billing_refunds WHERE provider_refund_id=?",(refund_id,))
+        if seen_refund and seen_refund["status"]=="succeeded": return "already_processed"
+        refund_amount=data.get("amount") if isinstance(data.get("amount"),dict) else {"amount":data.get("amount"),"currency":data.get("currency"),"decimals":data.get("decimals",2)}
+        refund_status=str(data.get("status","unknown")).lower()
+        try: refund_minor=_minor_units(refund_amount.get("amount"),refund_amount.get("currency",""),int(refund_amount.get("decimals",2)))
+        except (ValueError,InvalidOperation,TypeError):
+            conn.execute("UPDATE billing_orders SET status='reconciliation_required',updated_at=? WHERE id=?",(now(),order["id"])); return "reconciliation_required"
+        if refund_status!="succeeded":
+            if seen_refund:
+                conn.execute("UPDATE billing_refunds SET status=?,amount_minor=? WHERE provider_refund_id=?",(refund_status,refund_minor,refund_id))
+            else:
+                conn.execute("INSERT INTO billing_refunds(id,provider_refund_id,order_id,amount_minor,currency,status,created_at) VALUES(?,?,?,?,?,?,?)",
+                    (uid(),refund_id,order["id"],refund_minor,"USD",refund_status,now()))
+            return "ignored"
+        prior=one(conn,"SELECT COALESCE(SUM(amount_minor),0) AS amount_minor FROM billing_refunds WHERE order_id=? AND status='succeeded' AND provider_refund_id<>?",
+            (order["id"],refund_id))
+        prior_refunded=int(prior["amount_minor"] or 0)
+        cumulative_refunded=prior_refunded+refund_minor
+        if refund_minor<=0 or cumulative_refunded>order["amount_minor"] or order["status"]!="paid":
+            conn.execute("UPDATE billing_orders SET status='reconciliation_required',updated_at=? WHERE id=?",(now(),order["id"]))
+            if seen_refund:
+                conn.execute("UPDATE billing_refunds SET amount_minor=?,status='reconciliation_required' WHERE provider_refund_id=?",(refund_minor,refund_id))
+            else:
+                conn.execute("INSERT INTO billing_refunds(id,provider_refund_id,order_id,amount_minor,currency,status,created_at) VALUES(?,?,?,?,?,?,?)",
+                    (uid(),refund_id,order["id"],refund_minor,"USD","reconciliation_required",now()))
+            return "reconciliation_required"
+        original=one(conn,"SELECT id FROM finance_journal_entries WHERE workspace_id=? AND source_type='whop_payment' AND source_id=?",(order["workspace_id"],payment_id))
+        if not original:
+            conn.execute("UPDATE billing_orders SET status='reconciliation_required',updated_at=? WHERE id=?",(now(),order["id"]))
+            if seen_refund:
+                conn.execute("UPDATE billing_refunds SET amount_minor=?,status='reconciliation_required' WHERE provider_refund_id=?",(refund_minor,refund_id))
+            else:
+                conn.execute("INSERT INTO billing_refunds(id,provider_refund_id,order_id,amount_minor,currency,status,created_at) VALUES(?,?,?,?,?,?,?)",
+                    (uid(),refund_id,order["id"],refund_minor,"USD","reconciliation_required",now()))
+            return "reconciliation_required"
+
+        if refund_minor==order["amount_minor"] and prior_refunded==0:
+            reverse_journal_entry(conn,workspace_id=order["workspace_id"],actor_id=order["user_id"],entry_id=original["id"],
+                idempotency_key="whop-refund:"+refund_id,reason="Full Whop refund")
+        else:
+            if order["order_type"]=="subscription":
+                offset=_ledger_account(conn,order["workspace_id"],"2200","Deferred subscription revenue","liability",order["user_id"])
+            elif order["order_type"]=="ai_credits":
+                offset=_ledger_account(conn,order["workspace_id"],"2210","Deferred AI credit liability","liability",order["user_id"])
+            else:
+                offset=_ledger_account(conn,order["workspace_id"],"2220","Deferred service revenue","liability",order["user_id"])
+            clearing=_ledger_account(conn,order["workspace_id"],"1010","Whop processor clearing","asset",order["user_id"])
+            post_journal_entry(conn,workspace_id=order["workspace_id"],actor_id=order["user_id"],source_type="whop_refund",source_id=refund_id,
+                idempotency_key="whop-refund:"+refund_id,description="Whop partial refund "+refund_id,currency="USD",
+                lines=[{"account_id":offset,"debit_minor":refund_minor,"credit_minor":0,"memo":"Refund reduces deferred customer liability"},
+                       {"account_id":clearing,"debit_minor":0,"credit_minor":refund_minor,"memo":"Refund reduces processor clearing"}])
+
+        credit_reconciliation=False
+        if order["order_type"]=="ai_credits":
+            target_reversed=(cumulative_refunded*order["credit_units"]+order["amount_minor"]//2)//order["amount_minor"]
+            previous_events=one(conn,"SELECT COALESCE(SUM(units),0) AS units FROM ai_credit_events WHERE order_id=? AND event_type='refund_reversal'",(order["id"],))
+            already_reversed=int(previous_events["units"] or 0)
+            units_to_reverse=target_reversed-already_reversed
+            if units_to_reverse>0:
+                units_deducted=reverse_purchased_credit_lots(
+                    conn,workspace_id=order["workspace_id"],user_id=order["user_id"],
+                    order_id=order["id"],units=units_to_reverse,
+                    idempotency_key="whop-credit-refund:"+refund_id)
+                if units_deducted<units_to_reverse:
+                    credit_reconciliation=True
+        if order["order_type"]=="subscription":
+            if cumulative_refunded<order["amount_minor"]:
+                # Partial subscription refunds need an explicit proration policy; do not guess.
+                credit_reconciliation=True
+            elif order["whop_membership_id"]:
+                allowance_result=revoke_subscription_allowances(
+                    conn,workspace_id=order["workspace_id"],user_id=order["user_id"],
+                    membership_id=order["whop_membership_id"],order_id=order["id"])
+                if allowance_result["used_or_reserved_units"]>0:
+                    credit_reconciliation=True
+
+        conn.execute("INSERT INTO billing_refunds(id,provider_refund_id,order_id,amount_minor,currency,status,created_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(provider_refund_id) DO UPDATE SET amount_minor=excluded.amount_minor,status=excluded.status",
+            (uid(),refund_id,order["id"],refund_minor,"USD","succeeded",now()))
+        final_status="reconciliation_required" if credit_reconciliation else ("refunded" if cumulative_refunded==order["amount_minor"] else "paid")
+        conn.execute("UPDATE billing_orders SET status=?,updated_at=? WHERE id=?",(final_status,now(),order["id"]))
+        if cumulative_refunded==order["amount_minor"] and order["order_type"]=="subscription" and order["whop_membership_id"]:
+            conn.execute("UPDATE billing_entitlements SET status='inactive',updated_at=? WHERE source_membership_id=?",(now(),order["whop_membership_id"]))
+            conn.execute("UPDATE billing_subscriptions SET status='cancelled',updated_at=? WHERE membership_id=?",(now(),order["whop_membership_id"]))
+        return "reconciliation_required" if credit_reconciliation else "processed"
+    if event_type in {"dispute.created","dispute.updated","resolution_center_case.created","resolution_center_case.updated"}:
+        payment_id=data.get("payment_id") or data.get("payment",{}).get("id") if isinstance(data.get("payment"),dict) else data.get("payment_id")
+        if payment_id:
+            order=one(conn,"SELECT * FROM billing_orders WHERE whop_payment_id=?",(payment_id,))
+            if order:
+                conn.execute("UPDATE billing_orders SET status='disputed',updated_at=? WHERE id=?",(now(),order["id"]))
+                if order["whop_membership_id"]:
+                    conn.execute("UPDATE billing_entitlements SET status='suspended',updated_at=? WHERE source_membership_id=?",(now(),order["whop_membership_id"]))
+                return "processed"
+        return "ignored"
+    if event_type in {"payment.requires_action","payment.failed"}:
+        order_id=metadata.get("mifounders_order_id")
+        if isinstance(order_id,str):
+            status="requires_action" if event_type=="payment.requires_action" else "failed"
+            failure_code=str(data.get("decline_code") or data.get("failure_message") or event_type)[:160]
+            conn.execute("UPDATE billing_orders SET status=?,failure_code=?,updated_at=? WHERE id=? AND status IN ('pending','checkout_created','requires_action')",
+                (status,failure_code,now(),order_id))
+            return "processed"
+    if event_type in {"payout.created","payout.updated","payout.reversed"}:
+        payout_id=data.get("id")
+        if not isinstance(payout_id,str): return "ignored"
+        raw_amount=data.get("amount")
+        amount_currency=str(raw_amount.get("currency",data.get("currency","unknown")) if isinstance(raw_amount,dict) else data.get("currency","unknown")).upper()[:3]
+        amount_decimals=int(raw_amount.get("decimals",data.get("decimals",2)) if isinstance(raw_amount,dict) else data.get("decimals",2))
+        def payout_minor_field(field):
+            value=data.get(field)
+            if value is None: return None
+            if isinstance(value,dict):
+                return _minor_units(value.get("amount"),value.get("currency",amount_currency),int(value.get("decimals",amount_decimals)))
+            return _minor_units(value,amount_currency,amount_decimals)
+        try:
+            if isinstance(raw_amount,dict):
+                payout_minor=_minor_units(raw_amount.get("amount"),raw_amount.get("currency",""),int(raw_amount.get("decimals",2)))
+            else:
+                payout_minor=_minor_units(raw_amount,amount_currency,amount_decimals)
+            fee_minor=payout_minor_field("fee_amount")
+            markup_fee_minor=payout_minor_field("markup_fee")
+            provider_net_minor=payout_minor_field("net_amount")
+            fee_type=data.get("fee_type") if data.get("fee_type") in {"inclusive","exclusive"} else None
+            fee_paid_by=data.get("fee_paid_by") if data.get("fee_paid_by") in {"self","platform"} else None
+            derived_net=None
+            if payout_minor is not None and fee_minor is not None and markup_fee_minor is not None:
+                fees=fee_minor+markup_fee_minor
+                if fee_type=="inclusive" or fee_paid_by=="self":
+                    derived_net=payout_minor-fees
+                elif fee_type=="exclusive" or fee_paid_by=="platform":
+                    derived_net=payout_minor
+                elif fees==0:
+                    derived_net=payout_minor
+            # Prefer Whop's explicit net_amount when supplied, but reject contradictory
+            # fee semantics rather than silently reconciling an inconsistent payload.
+            net_minor=provider_net_minor if provider_net_minor is not None else derived_net
+            if provider_net_minor is not None and derived_net is not None and provider_net_minor!=derived_net:
+                raise ValueError("Whop payout net conflicts with fee fields")
+            if fee_type=="inclusive" and fee_paid_by=="platform" or fee_type=="exclusive" and fee_paid_by=="self":
+                raise ValueError("Whop payout fee fields conflict")
+            if net_minor is not None and net_minor<0:
+                raise ValueError("negative payout net")
+            payout_currency="USD" if amount_currency=="USD" else amount_currency
+            completed=str(data.get("status","")).lower() in {"succeeded","paid","completed"}
+            recon_status=("awaiting_bank_match" if net_minor is not None else "reconciliation_required") if completed and event_type!="payout.reversed" else ("reconciliation_required" if event_type=="payout.reversed" else "pending")
+        except (ValueError,InvalidOperation,TypeError):
+            payout_minor=None; fee_minor=None; markup_fee_minor=None; net_minor=None
+            fee_paid_by=None; fee_type=None; payout_currency=amount_currency; recon_status="reconciliation_required"
+        payout_status="reversed" if event_type=="payout.reversed" else str(data.get("status","pending")).lower()
+        conn.execute(
+            "INSERT INTO billing_payouts(id,whop_payout_id,amount_minor,currency,status,reconciliation_status,fee_minor,markup_fee_minor,net_amount_minor,fee_paid_by,fee_type,payout_request_id,trace_code,status_detail,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(whop_payout_id) DO UPDATE SET "
+            "amount_minor=excluded.amount_minor,currency=excluded.currency,status=excluded.status,fee_minor=excluded.fee_minor,"
+            "markup_fee_minor=excluded.markup_fee_minor,net_amount_minor=excluded.net_amount_minor,fee_paid_by=excluded.fee_paid_by,fee_type=excluded.fee_type,"
+            "payout_request_id=excluded.payout_request_id,trace_code=excluded.trace_code,status_detail=excluded.status_detail,"
+            "reconciliation_status=CASE WHEN excluded.status='reversed' THEN 'reconciliation_required' "
+            "WHEN billing_payouts.reconciliation_status='matched' AND billing_payouts.net_amount_minor=excluded.net_amount_minor "
+            "AND billing_payouts.fee_minor=excluded.fee_minor AND billing_payouts.markup_fee_minor=excluded.markup_fee_minor AND billing_payouts.fee_type=excluded.fee_type THEN 'matched' "
+            "ELSE excluded.reconciliation_status END,updated_at=excluded.updated_at",
+            (uid(),payout_id,payout_minor,payout_currency,payout_status,recon_status,fee_minor,markup_fee_minor,net_minor,fee_paid_by,fee_type,
+             data.get("payout_request_id"),str(data.get("trace_code") or "")[:120] or None,str(data.get("status_detail") or "")[:120] or None,now(),now()))
+        return "processed"
+    return "ignored"
+
+@app.get("/api/billing/status")
+def billing_status(user=Depends(get_user)):
+    return {"configured":whop_is_configured(),"environment":os.getenv("WHOP_ENVIRONMENT","sandbox"),"checkout_enabled":whop_is_configured() and os.getenv("WHOP_ENVIRONMENT","sandbox")=="sandbox",
+            "note":"Checkout is sandbox-only until a separate production authorization and environment are configured."}
+
+@app.post("/api/billing/checkout")
+def billing_create_checkout(body: dict, request: Request, user=Depends(get_user)):
+    workspace_id=str(body.get("workspace_id","")); product_key=str(body.get("product_key",""))
+    venture_id=str(body.get("venture_id","")).strip() or None
+    if not workspace_id: raise HTTPException(422,"workspace_id is required")
+    order_type,variant_id,_amount,credit_units=_whop_product_config(product_key)
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id)
+        if venture_id and not one(conn,"SELECT id FROM businesses WHERE id=? AND workspace_id=?",(venture_id,workspace_id)):
+            raise HTTPException(404,"Venture not found in this workspace.")
+        if order_type in {"subscription","service"}: owner_required(ws)
+        idem=request.headers.get("idempotency-key","").strip()
+        if not idem or len(idem)>200: raise HTTPException(400,"Idempotency-Key header is required")
+        existing=one(conn,"SELECT * FROM billing_orders WHERE workspace_id=? AND idempotency_key=?",(workspace_id,idem))
+        if existing:
+            if existing["product_key"]!=product_key or existing["user_id"]!=user["id"] or existing["venture_id"]!=venture_id: raise HTTPException(409,"Idempotency key was reused for a different checkout.")
+            if existing["status"]=="checkout_created" and existing["whop_purchase_url"]:
+                return {"order_id":existing["id"],"checkout_id":existing["whop_checkout_id"],"purchase_url":existing["whop_purchase_url"],"status":existing["status"]}
+            if existing["status"] not in {"pending","checkout_failed"}: raise HTTPException(409,"This checkout is no longer available.")
+            order_id=existing["id"]
+        else:
+            order_id=uid()
+            conn.execute("INSERT INTO billing_orders(id,workspace_id,user_id,venture_id,order_type,product_key,amount_minor,currency,credit_units,status,idempotency_key,metadata_json,created_at,updated_at) VALUES(?,?,?,?,?,?,0,'USD',?,'pending',?,'{}',?,?)",
+                (order_id,workspace_id,user["id"],venture_id,order_type,product_key,credit_units,idem,now(),now()))
+    base=trusted_public_base_url()
+    if not base: raise HTTPException(503,"Set an HTTPS MIFOUNDERS_PUBLIC_BASE_URL before creating Whop checkouts.")
+    if os.getenv("WHOP_ENVIRONMENT","sandbox").strip().lower()!="sandbox":
+        raise HTTPException(403,"Production Whop checkout is locked until sandbox acceptance and separate production authorization.")
+    try:
+        checkout=create_whop_checkout(variant_id=variant_id,order_id=order_id,user_id=user["id"],redirect_url=base+"/billing/return",idempotency_key="mifounders-checkout:"+order_id)
+    except WhopBillingError as exc:
+        with connect() as conn: conn.execute("UPDATE billing_orders SET status='checkout_failed',updated_at=? WHERE id=? AND status='pending'",(now(),order_id))
+        raise HTTPException(502,str(exc)) from exc
+    with connect() as conn:
+        conn.execute("UPDATE billing_orders SET status='checkout_created',whop_checkout_id=?,whop_purchase_url=?,updated_at=? WHERE id=? AND status IN ('pending','checkout_failed')",
+            (checkout["checkout_id"],checkout["purchase_url"],now(),order_id))
+    return {"order_id":order_id,"checkout_id":checkout["checkout_id"],"purchase_url":checkout["purchase_url"],"status":"checkout_created"}
+
+@app.post("/api/webhooks/whop")
+async def whop_webhook(request: Request):
+    raw=await request.body()
+    try: event=verify_whop_webhook(raw,dict(request.headers))
+    except WhopBillingError as exc: raise HTTPException(401,str(exc)) from exc
+    delivery_id=request.headers.get("webhook-id") or event["id"]
+    if not isinstance(delivery_id,str) or not delivery_id: raise HTTPException(400,"Missing Whop delivery ID.")
+    safe_data={k:event["data"].get(k) for k in ("id","payment_id","membership_id","amount","currency","decimals","status","renewal_period_start","renewal_period_end","created_at","cancel_at","fee_amount","markup_fee","fee_type","fee_paid_by","net_amount","payout_request_id","trace_code","status_detail") if k in event["data"]}
+    event_metadata=event["data"].get("metadata")
+    if isinstance(event_metadata,dict):
+        safe_data["metadata"]={k:event_metadata[k] for k in ("mifounders_order_id","mifounders_user_id") if k in event_metadata}
+    safe_payload=json.dumps({"id":event["id"],"type":event["type"],"data":safe_data},separators=(",",":"))
+    with connect() as conn:
+        prior=one(conn,"SELECT processing_status FROM billing_provider_events WHERE provider='whop' AND provider_event_id=?",(delivery_id,))
+        if prior and prior["processing_status"]=="processed": return {"received":True,"outcome":"duplicate"}
+        if not prior:
+            conn.execute("INSERT INTO billing_provider_events(id,provider,provider_event_id,event_type,payload_json,processing_status,received_at) VALUES(?,'whop',?,?,?,'received',?)",
+                (uid(),delivery_id,event["type"],safe_payload,now()))
+        outcome=_process_whop_event(conn,event)
+        status="processed" if outcome in {"processed","already_processed","ignored"} else "failed"
+        conn.execute("UPDATE billing_provider_events SET processing_status=?,processed_at=?,error_code=? WHERE provider='whop' AND provider_event_id=?",
+            (status,now(),None if status=="processed" else outcome,delivery_id))
+    return {"received":True,"outcome":outcome}
+
+@app.get("/api/ai/credits/balance")
+def ai_credit_balance(workspace_id: str, user=Depends(get_user)):
+    with connect() as conn:
+        member_workspace(conn,user["id"],workspace_id)
+        expire_credit_lots(conn,workspace_id=workspace_id,user_id=user["id"])
+        account=one(conn,"SELECT balance_units,updated_at FROM ai_credit_accounts WHERE workspace_id=? AND user_id=?",(workspace_id,user["id"]))
+        reservations=many(conn,"SELECT request_id,reserved_micro_usd,captured_micro_usd,released_micro_usd,status,created_at,settled_at FROM ai_credit_reservations WHERE workspace_id=? AND user_id=? ORDER BY created_at DESC LIMIT 50",(workspace_id,user["id"]))
+        return {"workspace_id":workspace_id,"available_micro_usd":int(account["balance_units"]) if account else 0,
+                "credit_unit":"1 unit = 1 micro-USD","currency":"USD","updated_at":account["updated_at"] if account else None,
+                "reservations":reservations,
+                "credit_lots":many(conn,"SELECT source_type,granted_units,remaining_units,expires_at,status,created_at FROM ai_credit_lots WHERE workspace_id=? AND user_id=? ORDER BY CASE WHEN expires_at IS NULL THEN 1 ELSE 0 END,expires_at,created_at DESC LIMIT 100",(workspace_id,user["id"])),
+                "note":"1 unit equals 1 micro-USD of provider cost. Subscription allowance lots expire at the end of their billing period; purchased lots expire only when a purchase-expiry policy is configured. Uncertain provider outcomes remain held for reconciliation."}
+
+
+@app.get("/api/billing/entitlements")
+def billing_entitlements(workspace_id: str, user=Depends(get_user)):
+    with connect() as conn:
+        member_workspace(conn,user["id"],workspace_id)
+        return many(conn,"SELECT product_key,status,starts_at,ends_at,updated_at FROM billing_entitlements WHERE workspace_id=? AND user_id=? ORDER BY updated_at DESC",(workspace_id,user["id"]))
+
+@app.get("/api/finance/dashboard")
+def finance_dashboard(workspace_id: str, user=Depends(get_user)):
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id); owner_required(ws)
+        revenue=one(conn,"SELECT COALESCE(SUM(amount_minor),0) AS gross_minor,COUNT(*) AS paid_orders FROM billing_orders WHERE workspace_id=? AND status IN ('paid','refunded','disputed')",(workspace_id,))
+        refunds=one(conn,"SELECT COALESCE(SUM(r.amount_minor),0) AS refunded_minor FROM billing_refunds r JOIN billing_orders o ON o.id=r.order_id WHERE o.workspace_id=? AND r.status='succeeded'",(workspace_id,))
+        ai=one(conn,"SELECT COALESCE(SUM(actual_micro_usd),0) AS ai_cost_micro_usd,COUNT(*) AS settled_requests FROM ai_model_requests WHERE workspace_id=? AND status='succeeded'",(workspace_id,))
+        budgets=many(conn,"SELECT id,scope_type,period_type,period_start,limit_micro_usd,reserved_micro_usd,spent_micro_usd,status FROM ai_cost_budgets WHERE scope_type='workspace' AND scope_id=? ORDER BY period_start DESC",(workspace_id,))
+        by_agent=many(conn,"SELECT COALESCE(r.agent_id,'unassigned') AS agent_id,COALESCE(SUM(r.actual_micro_usd),0) AS cost_micro_usd,COUNT(*) AS requests FROM ai_model_requests r WHERE r.workspace_id=? AND r.status='succeeded' GROUP BY r.agent_id ORDER BY cost_micro_usd DESC",(workspace_id,))
+        by_venture=many(conn,"SELECT COALESCE(r.venture_id,'unassigned') AS venture_id,COALESCE(SUM(r.actual_micro_usd),0) AS cost_micro_usd,COUNT(*) AS requests FROM ai_model_requests r WHERE r.workspace_id=? AND r.status='succeeded' GROUP BY r.venture_id ORDER BY cost_micro_usd DESC",(workspace_id,))
+        venture_revenue=many(conn,"SELECT COALESCE(venture_id,'unassigned') AS venture_id,COALESCE(SUM(amount_minor),0) AS gross_minor FROM billing_orders WHERE workspace_id=? AND status IN ('paid','refunded','disputed') GROUP BY venture_id",(workspace_id,))
+        venture_refunds=many(conn,"SELECT COALESCE(o.venture_id,'unassigned') AS venture_id,COALESCE(SUM(r.amount_minor),0) AS refunds_minor FROM billing_refunds r JOIN billing_orders o ON o.id=r.order_id WHERE o.workspace_id=? AND r.status='succeeded' GROUP BY o.venture_id",(workspace_id,))
+        subs=many(conn,"SELECT product_key,status,COUNT(*) AS count FROM billing_subscriptions WHERE workspace_id=? GROUP BY product_key,status",(workspace_id,))
+        credits=one(conn,"SELECT COALESCE(SUM(balance_units),0) AS outstanding_credit_units FROM ai_credit_accounts WHERE workspace_id=?",(workspace_id,))
+        payout_fees=one(conn,"SELECT COALESCE(SUM(fee_minor+markup_fee_minor),0) AS total FROM billing_payout_allocations WHERE workspace_id=?",(workspace_id,))
+        payout_fees_by_venture=many(conn,"SELECT COALESCE(o.venture_id,'unassigned') AS venture_id,COALESCE(SUM(a.fee_minor+a.markup_fee_minor),0) AS fees_minor FROM billing_payout_allocations a JOIN billing_orders o ON o.id=a.order_id WHERE a.workspace_id=? GROUP BY o.venture_id",(workspace_id,))
+        order_rows=many(conn,"SELECT order_type,status,COUNT(*) AS count,COALESCE(SUM(amount_minor),0) AS amount_minor FROM billing_orders WHERE workspace_id=? GROUP BY order_type,status",(workspace_id,))
+        venture_cost_map={row["venture_id"]:row["cost_micro_usd"] for row in by_venture}
+        venture_revenue_map={row["venture_id"]:row["gross_minor"] for row in venture_revenue}
+        venture_refund_map={row["venture_id"]:row["refunds_minor"] for row in venture_refunds}
+        venture_payout_fee_map={row["venture_id"]:row["fees_minor"] for row in payout_fees_by_venture}
+        venture_keys=sorted(set(venture_cost_map)|set(venture_revenue_map)|set(venture_refund_map)|set(venture_payout_fee_map))
+        venture_profitability=[{"venture_id":key,"gross_cash_receipts_minor":venture_revenue_map.get(key,0),"refunds_minor":venture_refund_map.get(key,0),
+            "net_cash_receipts_minor":venture_revenue_map.get(key,0)-venture_refund_map.get(key,0),"payout_fees_minor":venture_payout_fee_map.get(key,0),"ai_cost_micro_usd":venture_cost_map.get(key,0),
+            "cash_contribution_before_tax_and_revenue_recognition_usd":round((venture_revenue_map.get(key,0)-venture_refund_map.get(key,0)-venture_payout_fee_map.get(key,0))/100-venture_cost_map.get(key,0)/1000000,6)} for key in venture_keys]
+        return {"workspace_id":workspace_id,"currency":"USD","gross_cash_receipts_minor":revenue["gross_minor"],"refunds_minor":refunds["refunded_minor"],
+            "net_cash_receipts_minor":revenue["gross_minor"]-refunds["refunded_minor"],"paid_orders":revenue["paid_orders"],
+            "processor_payout_fees_minor":payout_fees["total"],"ai_provider_cost_micro_usd":ai["ai_cost_micro_usd"],"ai_provider_cost_usd":round(ai["ai_cost_micro_usd"]/1000000,6),
+            "cash_contribution_before_tax_and_revenue_recognition_usd":round((revenue["gross_minor"]-refunds["refunded_minor"]-payout_fees["total"])/100-ai["ai_cost_micro_usd"]/1000000,6),
+            "settled_ai_requests":ai["settled_requests"],"ai_cost_by_agent":by_agent,"ai_cost_by_venture":by_venture,"venture_profitability":venture_profitability,
+            "budgets":budgets,"subscriptions":subs,"outstanding_ai_credit_units":credits["outstanding_credit_units"],"orders_by_type_and_status":order_rows,
+            "accounting_note":"Cash contribution is not GAAP profit. It excludes processor fees, tax, infrastructure, deferred revenue recognition, and other operating costs."}
+
+
+@app.get("/api/billing/catalog")
+def billing_catalog(user=Depends(get_user)):
+    products={
+        "founder_monthly":"WHOP_VARIANT_FOUNDER_MONTHLY",
+        "professional_monthly":"WHOP_VARIANT_PROFESSIONAL_MONTHLY",
+        "business_monthly":"WHOP_VARIANT_BUSINESS_MONTHLY",
+        "ai_credits_small":"WHOP_VARIANT_AI_CREDITS_SMALL",
+        "ai_credits_medium":"WHOP_VARIANT_AI_CREDITS_MEDIUM",
+        "ai_credits_large":"WHOP_VARIANT_AI_CREDITS_LARGE",
+        "service_checkout":"WHOP_VARIANT_SERVICE",
+    }
+    return {"environment":os.getenv("WHOP_ENVIRONMENT","sandbox"),"items":[{"product_key":key,"configured":os.getenv(env,"").startswith("plan_"),
+        "credit_units":int(os.getenv({"ai_credits_small":"WHOP_CREDITS_SMALL_UNITS","ai_credits_medium":"WHOP_CREDITS_MEDIUM_UNITS","ai_credits_large":"WHOP_CREDITS_LARGE_UNITS"}.get(key,""),"0") or 0) if key.startswith("ai_credits_") else None} for key,env in products.items()]}
+
+@app.get("/api/billing/orders/{order_id}")
+def billing_get_order(order_id: str,user=Depends(get_user)):
+    with connect() as conn:
+        order=one(conn,"SELECT id,workspace_id,user_id,order_type,product_key,amount_minor,currency,credit_units,status,failure_code,created_at,updated_at FROM billing_orders WHERE id=? AND user_id=?",(order_id,user["id"]))
+        if not order:
+            raise HTTPException(404,"Billing order not found.")
+        return order
+
+@app.get("/api/admin/billing/reconciliation")
+def admin_billing_reconciliation(_operator=Depends(require_finance_operator)):
+    with connect() as conn:
+        orders=many(conn,"SELECT id,workspace_id,user_id,order_type,product_key,amount_minor,currency,status,whop_payment_id,whop_membership_id,updated_at FROM billing_orders WHERE status IN ('reconciliation_required','disputed') ORDER BY updated_at DESC LIMIT 250")
+        events=many(conn,"SELECT provider_event_id,event_type,processing_status,received_at,processed_at,error_code FROM billing_provider_events WHERE processing_status IN ('failed','received') ORDER BY received_at DESC LIMIT 250")
+        payouts=many(conn,"SELECT whop_payout_id,amount_minor,fee_minor,markup_fee_minor,net_amount_minor,fee_paid_by,fee_type,currency,status,status_detail,payout_request_id,trace_code,reconciliation_status,bank_reference,bank_amount_minor,bank_currency,allocated_gross_minor,allocated_at,updated_at FROM billing_payouts WHERE reconciliation_status<>'matched' OR allocated_at IS NULL ORDER BY updated_at DESC LIMIT 250")
+        payout_allocations=many(conn,"SELECT a.whop_payout_id,a.order_id,a.workspace_id,a.gross_amount_minor,a.fee_minor,a.markup_fee_minor,a.net_amount_minor,a.journal_entry_id,a.created_at FROM billing_payout_allocations a ORDER BY a.created_at DESC LIMIT 250")
+        refunds=many(conn,"SELECT r.provider_refund_id,r.order_id,r.amount_minor,r.currency,r.status,r.created_at,o.workspace_id,o.user_id,o.product_key FROM billing_refunds r JOIN billing_orders o ON o.id=r.order_id WHERE r.status<>'succeeded' ORDER BY r.created_at DESC LIMIT 250")
+        return {"orders":orders,"events":events,"payouts":payouts,"payout_allocations":payout_allocations,"refunds":refunds,"note":"Payout allocations are immutable workspace ledger transfers created only after bank matching and source-payment validation."}
+
+
+@app.post("/api/admin/billing/payouts/{payout_id}/reconcile")
+def admin_reconcile_whop_payout(payout_id: str, body: dict, _operator=Depends(require_finance_operator)):
+    bank_reference=str(body.get("bank_reference","")).strip()
+    currency=str(body.get("currency","USD")).upper()
+    try: bank_amount=int(body.get("bank_amount_minor"))
+    except (TypeError,ValueError): raise HTTPException(422,"bank_amount_minor must be a positive integer.")
+    if len(bank_reference)<5 or len(bank_reference)>120 or currency!="USD" or bank_amount<0:
+        raise HTTPException(422,"A bank reference and non-negative USD amount are required.")
+    mismatch=False
+    with connect() as conn:
+        payout=one(conn,"SELECT * FROM billing_payouts WHERE whop_payout_id=?",(payout_id,))
+        if not payout: raise HTTPException(404,"Whop payout not found.")
+        if payout["status"] not in {"completed","paid","succeeded"}:
+            raise HTTPException(409,"Only completed payouts can be matched to a bank deposit.")
+        if payout["net_amount_minor"] is None or payout["currency"]!="USD":
+            raise HTTPException(409,"Payout net deposit/currency requires manual review; it cannot be auto-matched.")
+        mismatch=payout["net_amount_minor"]!=bank_amount
+        conn.execute("UPDATE billing_payouts SET reconciliation_status=?,bank_reference=?,bank_amount_minor=?,bank_currency=?,reconciled_by='finance_operator',reconciled_at=?,updated_at=? WHERE whop_payout_id=?",
+            ("mismatch" if mismatch else "matched",bank_reference,bank_amount,currency,now(),now(),payout_id))
+    if mismatch: raise HTTPException(409,"Bank amount does not match Whop payout amount; exception recorded.")
+    return {"whop_payout_id":payout_id,"reconciliation_status":"matched","bank_reference":bank_reference,
+            "gross_amount_minor":payout["amount_minor"],"fee_minor":payout["fee_minor"],
+            "markup_fee_minor":payout["markup_fee_minor"],"net_amount_minor":payout["net_amount_minor"],
+            "note":"Matched the net payout deposit to operator-supplied bank evidence; workspace allocation and ledger cash transfers remain separate controls."}
+
+@app.post("/api/admin/billing/payouts/{payout_id}/allocate")
+def admin_allocate_whop_payout(payout_id: str, body: dict, _operator=Depends(require_finance_operator)):
+    """Allocate a bank-matched aggregate withdrawal to its source workspace receipts."""
+    if not _operator:
+        raise HTTPException(503,"Set MIFOUNDERS_FINANCE_ADMIN_USER_ID to the authenticated finance operator user before posting ledger allocations.")
+    allocations=body.get("allocations")
+    if not isinstance(allocations,list) or not 1<=len(allocations)<=100:
+        raise HTTPException(422,"allocations must contain between 1 and 100 source orders.")
+    normalized=[]
+    seen=set()
+    for item in allocations:
+        if not isinstance(item,dict):
+            raise HTTPException(422,"Each allocation must be an object.")
+        order_id=item.get("order_id")
+        gross=item.get("gross_amount_minor")
+        fee=item.get("fee_minor",0)
+        markup=item.get("markup_fee_minor",0)
+        if not isinstance(order_id,str) or not order_id or order_id in seen:
+            raise HTTPException(422,"Each source order must be unique and valid.")
+        if any(isinstance(v,bool) or not isinstance(v,int) or v<0 for v in (gross,fee,markup)) or gross<=0:
+            raise HTTPException(422,"Allocation amounts must be non-negative integer minor units; gross must be positive.")
+        seen.add(order_id)
+        normalized.append({"order_id":order_id,"gross":gross,"fee":fee,"markup":markup})
+    with connect() as conn:
+        if getattr(conn,"is_postgres",False):
+            conn.execute("SELECT whop_payout_id FROM billing_payouts WHERE whop_payout_id=? FOR UPDATE",(payout_id,)).fetchone()
+        operator=one(conn,"SELECT id FROM users WHERE id=?",(_operator,))
+        if not operator: raise HTTPException(503,"Configured finance operator user is unavailable.")
+        payout=one(conn,"SELECT * FROM billing_payouts WHERE whop_payout_id=?",(payout_id,))
+        if not payout: raise HTTPException(404,"Whop payout not found.")
+        if payout["reconciliation_status"]!="matched" or payout["bank_amount_minor"] is None:
+            raise HTTPException(409,"Match the completed payout to bank evidence before allocating it.")
+        if payout["status"] not in {"completed","paid","succeeded"} or payout["currency"]!="USD":
+            raise HTTPException(409,"Only completed USD payouts can be allocated.")
+        existing=many(conn,"SELECT order_id,gross_amount_minor,fee_minor,markup_fee_minor,net_amount_minor,journal_entry_id FROM billing_payout_allocations WHERE whop_payout_id=? ORDER BY order_id",(payout_id,))
+        if existing:
+            requested=sorted((x["order_id"],x["gross"],x["fee"],x["markup"]) for x in normalized)
+            recorded=sorted((x["order_id"],x["gross_amount_minor"],x["fee_minor"],x["markup_fee_minor"]) for x in existing)
+            if requested!=recorded:
+                raise HTTPException(409,"This payout already has a different immutable allocation.")
+            return {"whop_payout_id":payout_id,"allocated":True,"idempotent_replay":True,
+                    "allocations":[{"order_id":x["order_id"],"journal_entry_id":x["journal_entry_id"]} for x in existing]}
+        if sum(x["gross"] for x in normalized)!=int(payout["amount_minor"] or 0):
+            raise HTTPException(409,"Allocated gross must equal the Whop payout amount exactly.")
+        fee_type=payout["fee_type"]
+        fee_paid_by=payout["fee_paid_by"]
+        if fee_type not in {None,"inclusive","exclusive"} or fee_paid_by not in {None,"self","platform"}:
+            raise HTTPException(409,"Unknown Whop fee treatment requires manual review.")
+        if fee_type=="inclusive" and fee_paid_by=="platform":
+            raise HTTPException(409,"Conflicting Whop fee treatment fields require manual review.")
+        workspace_bears_fees=(fee_paid_by=="self" or (fee_paid_by is None and fee_type in {"inclusive","exclusive"}))
+        if not workspace_bears_fees and (sum(x["fee"] for x in normalized) or sum(x["markup"] for x in normalized)):
+            raise HTTPException(422,"Platform-paid fees must not be allocated to workspace expenses.")
+        if workspace_bears_fees:
+            if sum(x["fee"] for x in normalized)!=int(payout["fee_minor"] or 0) or sum(x["markup"] for x in normalized)!=int(payout["markup_fee_minor"] or 0):
+                raise HTTPException(409,"Workspace fee allocations must equal the Whop fee and markup totals.")
+        elif int(payout["fee_minor"] or 0)+int(payout["markup_fee_minor"] or 0)>0 and fee_paid_by!="platform":
+            raise HTTPException(409,"Fee payer is unknown; workspace fee allocation is blocked.")
+        inclusive=(fee_type=="inclusive" or (fee_type is None and fee_paid_by=="self"))
+        if fee_type=="exclusive" and fee_paid_by=="self":
+            raise HTTPException(409,"Whop fee_type and fee_paid_by conflict; manual review is required.")
+        if fee_type=="exclusive":
+            inclusive=False
+        expected_net=sum(x["gross"]-(x["fee"]+x["markup"]) if inclusive and workspace_bears_fees else x["gross"] for x in normalized)
+        if expected_net!=int(payout["bank_amount_minor"]):
+            raise HTTPException(409,"Allocation net does not equal the matched bank deposit.")
+        workspace_totals={}
+        prepared=[]
+        for item in normalized:
+            order=one(conn,"SELECT * FROM billing_orders WHERE id=?",(item["order_id"],))
+            if not order or order["currency"]!="USD" or order["status"] not in {"paid","refunded"} or not order["whop_payment_id"]:
+                raise HTTPException(409,"Every allocation must reference a confirmed USD payment order.")
+            refunded=one(conn,"SELECT COALESCE(SUM(amount_minor),0) AS amount FROM billing_refunds WHERE order_id=? AND status='succeeded'",(order["id"],))
+            already=one(conn,"SELECT COALESCE(SUM(gross_amount_minor),0) AS amount FROM billing_payout_allocations WHERE order_id=?",(order["id"],))
+            available=int(order["amount_minor"])-int(refunded["amount"] or 0)-int(already["amount"] or 0)
+            if item["gross"]>available:
+                raise HTTPException(409,"An allocation exceeds the unrefunded, unallocated source payment balance.")
+            fees=item["fee"]+item["markup"] if workspace_bears_fees else 0
+            net=item["gross"]-fees if inclusive else item["gross"]
+            clearing_credit=item["gross"] if inclusive or not workspace_bears_fees else item["gross"]+fees
+            workspace_totals.setdefault(order["workspace_id"],{"clearing_credit":0})
+            workspace_totals[order["workspace_id"]]["clearing_credit"]+=clearing_credit
+            prepared.append((item,order,net,clearing_credit,fees))
+        for workspace_id,total in workspace_totals.items():
+            clearing=_ledger_account(conn,workspace_id,"1010","Whop processor clearing","asset",_operator)
+            balance=one(conn,"SELECT COALESCE(SUM(l.debit_minor-l.credit_minor),0) AS amount FROM finance_journal_lines l WHERE l.workspace_id=? AND l.account_id=?",(workspace_id,clearing))
+            if int(balance["amount"] or 0)<total["clearing_credit"]:
+                raise HTTPException(409,"Workspace processor-clearing balance is insufficient for this allocation.")
+        posted=[]
+        for item,order,net,clearing_credit,fees in prepared:
+            wid=order["workspace_id"]
+            clearing=_ledger_account(conn,wid,"1010","Whop processor clearing","asset",_operator)
+            bank=_ledger_account(conn,wid,"1000","Bank cash","asset",_operator)
+            lines=[{"account_id":bank,"debit_minor":net,"credit_minor":0,"memo":"Matched Whop withdrawal deposit"}]
+            if item["fee"] and workspace_bears_fees:
+                fee_account=_ledger_account(conn,wid,"5200","Processor withdrawal fee expense","expense",_operator)
+                lines.append({"account_id":fee_account,"debit_minor":item["fee"],"credit_minor":0,"memo":"Whop withdrawal fee"})
+            if item["markup"] and workspace_bears_fees:
+                markup_account=_ledger_account(conn,wid,"5210","Processor withdrawal markup expense","expense",_operator)
+                lines.append({"account_id":markup_account,"debit_minor":item["markup"],"credit_minor":0,"memo":"Whop withdrawal markup"})
+            lines.append({"account_id":clearing,"debit_minor":0,"credit_minor":clearing_credit,"memo":"Clear allocated Whop payment balance"})
+            entry=post_journal_entry(conn,workspace_id=wid,actor_id=_operator,source_type="whop_payout_allocation",
+                source_id=payout_id+":"+order["id"],idempotency_key="whop-payout-allocation:"+payout_id+":"+order["id"],
+                description="Allocate matched Whop withdrawal "+payout_id,currency="USD",lines=lines)
+            allocation_id=uid()
+            conn.execute("INSERT INTO billing_payout_allocations(id,whop_payout_id,order_id,workspace_id,gross_amount_minor,fee_minor,markup_fee_minor,net_amount_minor,journal_entry_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (allocation_id,payout_id,order["id"],wid,item["gross"],item["fee"] if workspace_bears_fees else 0,item["markup"] if workspace_bears_fees else 0,net,entry,now()))
+            posted.append({"order_id":order["id"],"workspace_id":wid,"gross_amount_minor":item["gross"],"net_amount_minor":net,"journal_entry_id":entry})
+        conn.execute("UPDATE billing_payouts SET allocated_at=?,allocated_gross_minor=?,updated_at=? WHERE whop_payout_id=?",
+            (now(),sum(x["gross"] for x in normalized),now(),payout_id))
+    return {"whop_payout_id":payout_id,"allocated":True,"idempotent_replay":False,"allocations":posted,
+            "note":"Workspace bank cash, processor clearing, and workspace-borne withdrawal fees were posted as balanced immutable journal entries."}
