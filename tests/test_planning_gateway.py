@@ -54,6 +54,7 @@ def db(monkeypatch):
     conn.execute("PRAGMA foreign_keys=ON")
     conn.executescript((ROOT / "migrations/0001_initial.sql").read_text())
     conn.executescript((ROOT / "migrations/0016_financial_ledger_and_ai_cost_metering.sql").read_text())
+    conn.executescript((ROOT / "migrations/0017_ai_dispatch_claim.sql").read_text())
     conn.execute("INSERT INTO organizations(id,name,created_at) VALUES('org','Org','2026-01-01')")
     conn.execute("INSERT INTO users(id,email,name,password_hash,created_at) VALUES('u','u@example.com','U','x','2026-01-01')")
     conn.execute("INSERT INTO workspaces(id,organization_id,name,created_at) VALUES('ws','org','Workspace','2026-01-01')")
@@ -160,3 +161,22 @@ def test_unsafe_endpoint_missing_meter_config_and_idempotent_retry_are_blocked(m
     with pytest.raises(gateway.GatewayUnavailable, match="already attempted"):
         gateway.generate_plan("Plan a local service", workspace_id="ws", user_id="u", idempotency_key="same")
     assert len(FakeClient.calls) == 1
+
+
+
+def test_reserved_request_claimed_for_dispatch_cannot_be_dispatched_twice(monkeypatch, db):
+    configured(monkeypatch)
+    from app.ai_cost_meter import reserve_request
+    from datetime import datetime, timezone
+    today = datetime.now(timezone.utc).date()
+    request_id = reserve_request(
+        db, idempotency_key="claimed-before-crash", workspace_id="ws", user_id="u",
+        venture_id=None, agent_id=None, workflow_id=None, model_id="m", price_version_id="p",
+        task_class="planning_preview", input_tokens=2000, output_token_cap=900, budget_ids=["w", "g"],
+    )
+    db.execute("UPDATE ai_model_requests SET dispatch_started_at=? WHERE id=?",
+               (datetime.now(timezone.utc).isoformat(), request_id))
+    with pytest.raises(gateway.GatewayUnavailable, match="already attempted"):
+        gateway.generate_plan("Plan a local service", workspace_id="ws", user_id="u",
+                              idempotency_key="claimed-before-crash")
+    assert FakeClient.calls == []
