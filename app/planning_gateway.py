@@ -152,8 +152,10 @@ def generate_plan(objective: str, *, workspace_id: str, user_id: str, idempotenc
             envelope = response.json()
         input_tokens, output_tokens, receipt_id, cached_input_tokens = _response_usage(envelope)
         with connect() as conn:
-            settle_request(conn, request_id=request_id, input_tokens=input_tokens,
+            settlement=settle_request(conn, request_id=request_id, input_tokens=input_tokens,
                            output_tokens=output_tokens, cached_input_tokens=cached_input_tokens, provider_receipt_id=receipt_id)
+            post_ai_provider_expense(conn,workspace_id=workspace_id,actor_id=user_id,request_id=request_id,
+                                     actual_micro_usd=settlement["actual_micro_usd"])
     except Exception as exc:
         _mark_unreconciled(request_id, "provider_outcome_uncertain")
         raise GatewayUnavailable("The provider outcome or usage could not be reconciled; the reserved budget remains held for review") from exc
