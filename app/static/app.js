@@ -93,7 +93,7 @@ async function loadFinanceDashboard(){
   const [d,b]=await Promise.all([api('/finance/dashboard?workspace_id='+wid),api('/billing/status')]);
   const budgetRows=(d.budgets||[]).map(x=>`<div class="record"><div><strong>${esc(x.period_type)} budget · ${esc(x.period_start)}</strong><small>Spent ${financeMoneyMicro(x.spent_micro_usd)} · Reserved ${financeMoneyMicro(x.reserved_micro_usd)}</small></div><div class="record-actions"><strong>${financeMoneyMicro(x.limit_micro_usd)}</strong></div></div>`).join('')||'<p class="help-note">No AI budgets configured.</p>';
   const agentRows=(d.ai_cost_by_agent||[]).map(x=>`<div class="record"><div><strong>${esc(x.agent_id)}</strong><small>${Number(x.requests)||0} settled requests</small></div><div class="record-actions"><strong>${financeMoneyMicro(x.cost_micro_usd)}</strong></div></div>`).join('')||'<p class="help-note">No settled model usage.</p>';
-  const ventureRows=(d.ai_cost_by_venture||[]).map(x=>`<div class="record"><div><strong>${esc(x.venture_id)}</strong><small>AI provider cost</small></div><div class="record-actions"><strong>${financeMoneyMicro(x.cost_micro_usd)}</strong></div></div>`).join('')||'<p class="help-note">No venture-attributed model usage.</p>';
+  const ventureRows=(d.venture_profitability||[]).map(x=>`<div class="record"><div><strong>${esc(x.venture_id)}</strong><small>Receipts ${financeMoneyMinor(x.net_cash_receipts_minor)} · AI cost ${financeMoneyMicro(x.ai_cost_micro_usd)}</small></div><div class="record-actions"><strong>${new Intl.NumberFormat(undefined,{style:'currency',currency:'USD',maximumFractionDigits:4}).format(x.cash_contribution_before_processor_fees_tax_and_recognition_usd||0)}</strong></div></div>`).join('')||'<p class="help-note">No venture-attributed revenue or AI cost yet.</p>';
   const orderRows=(d.orders_by_type_and_status||[]).map(x=>`<div class="record"><div><strong>${esc(x.order_type)} · ${esc(x.status)}</strong><small>${Number(x.count)||0} orders</small></div><div class="record-actions"><strong>${financeMoneyMinor(x.amount_minor)}</strong></div></div>`).join('')||'<p class="help-note">No billing orders yet.</p>';
   const subRows=(d.subscriptions||[]).map(x=>`<div class="record"><div><strong>${esc(x.product_key)}</strong><small>${esc(x.status)}</small></div><div class="record-actions"><strong>${Number(x.count)||0}</strong></div></div>`).join('')||'<p class="help-note">No subscriptions recorded.</p>';
   root.innerHTML=`
@@ -107,9 +107,10 @@ async function loadFinanceDashboard(){
    </div>
    <div class="panel-head"><div><div class="panel-title">AI budgets</div><div class="panel-sub">Workspace allowance and reserved spend.</div></div></div><div class="record-list">${budgetRows}</div>
    <div class="panel-head"><div><div class="panel-title">AI cost by agent</div></div></div><div class="record-list">${agentRows}</div>
-   <div class="panel-head"><div><div class="panel-title">AI cost by venture</div></div></div><div class="record-list">${ventureRows}</div>
+   <div class="panel-head"><div><div class="panel-title">Venture contribution</div><div class="panel-sub">Net cash receipts less attributed AI cost; not GAAP profit.</div></div></div><div class="record-list">${ventureRows}</div>
    <div class="panel-head"><div><div class="panel-title">Subscriptions</div></div></div><div class="record-list">${subRows}</div>
    <div class="panel-head"><div><div class="panel-title">Billing orders</div></div></div><div class="record-list">${orderRows}</div>
+   <div class="field"><label for="finance-venture">Attribute checkout to venture (optional)</label><select id="finance-venture"><option value="">Workspace level</option>${(state.businesses||[]).map(v=>`<option value="${esc(v.id)}">${esc(v.name)}</option>`).join('')}</select></div>
    <div class="panel-head"><div><div class="panel-title">Whop sandbox</div><div class="panel-sub">Environment: ${esc(b.environment)} · ${b.configured?'credentials detected':'credentials not configured'}.</div></div></div>
    <p class="help-note">${b.checkout_enabled?'Sandbox checkout is configured.':'Checkout is unavailable until sandbox credentials, account ID, variant IDs and HTTPS public URL are configured.'} Production checkout remains locked.</p>
    <div class="record-list">
@@ -122,7 +123,7 @@ async function loadFinanceDashboard(){
   $('#finance-refresh')?.addEventListener('click',loadFinanceDashboard);
   root.querySelectorAll('[data-finance-buy]').forEach(btn=>btn.addEventListener('click',async()=>{
    btn.disabled=true;
-   try{const result=await api('/billing/checkout',{method:'POST',headers:{'Idempotency-Key':crypto.randomUUID()},body:JSON.stringify({workspace_id:state.workspace.id,product_key:btn.dataset.financeBuy})});if(result.purchase_url)window.location.assign(result.purchase_url);else toast('Checkout is being prepared. Refresh billing shortly.')}
+   try{const result=await api('/billing/checkout',{method:'POST',headers:{'Idempotency-Key':crypto.randomUUID()},body:JSON.stringify({workspace_id:state.workspace.id,product_key:btn.dataset.financeBuy,venture_id:$('#finance-venture')?.value||null})});if(result.purchase_url)window.location.assign(result.purchase_url);else toast('Checkout is being prepared. Refresh billing shortly.')}
    catch(e){toast(e.message);btn.disabled=false}
   }));
  }catch(e){root.innerHTML='<p class="help-note">'+esc(e.message)+'</p>'}
