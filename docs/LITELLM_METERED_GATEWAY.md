@@ -1,6 +1,6 @@
 # MiFounders LiteLLM Metered Gateway
 
-**Status:** core metered adapter passed CI run #164; follow-on provider-catalog and cached-input accounting migrations are in the current branch and require their own CI run. Live provider validation remains outstanding.  
+**Status:** metered adapter, seeded provider catalog, and cached-input settlement passed CI run #189 (73 SQLite tests, 73 PostgreSQL 17 tests, Docker build). Live provider validation remains outstanding.  
 **Scope:** MiFounders only.
 
 ## Selected architecture
