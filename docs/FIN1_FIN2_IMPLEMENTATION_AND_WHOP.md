@@ -8,19 +8,22 @@
 ## Decisions
 
 - FIN-1: double-entry accounting foundation, immutable posted journal lines, reversals rather than edits, and a per-workspace hash-chained financial audit trail.
-- FIN-2: versioned model catalog/prices, integer micro-USD estimates, workspace and platform budget reservations, usage settlements, and cost attribution.
+- FIN-2: versioned model catalog/prices, integer micro-USD estimates, workspace and platform budget reservations, cached-input-aware usage settlements, and cost attribution.
 - Payments: **Whop is the selected payment and subscription processor**. It is not yet connected to a live account. Use Whop sandbox first; never accept browser redirects as proof of payment.
 
 ## What has been added
 
-### Database migrations 0016–0017
+### Database migrations 0016–0019
 
 - Workspace-scoped chart of accounts, journal entries, journal lines, and finance audit chain.
 - Model catalog and effective-dated model price versions.
 - Workspace/platform AI budgets with reserved and spent micro-USD.
 - AI model request records with user, workspace, venture, agent, workflow, model, price version, token caps, estimated and actual costs.
 - Multi-scope reservation rows and provider usage settlement records.
-- Idempotent Whop webhook inbox (billing_provider_events) for verified events only.\n- Migration 0017 adds an atomic dispatch_started_at marker to prevent a crash/retry from dispatching the same reserved request twice.
+- Idempotent Whop webhook inbox (billing_provider_events) for verified events only.
+- Migration 0017 adds an atomic dispatch_started_at marker to prevent a crash/retry from dispatching the same reserved request twice.
+- Migration 0018 seeds nine provider aliases (three tiers each for OpenAI, Anthropic, and Google) with dated reference prices. Every model starts disabled.
+- Migration 0019 records cached_input_tokens in usage settlements so cache reads can be priced separately.
 
 All financial amounts in the cost meter use integer micro-USD. General-ledger journal amounts use integer currency minor units. Do not mix these denominations; aggregate sub-cent AI expenses before posting to a conventional cent-denominated GL.
 
@@ -45,7 +48,7 @@ Posted journal lines are not edited or deleted through the service. Corrections 
 - Workspace owner/admin APIs: POST /api/ai/budgets, GET /api/ai/budgets, GET /api/ai/usage. Members see only their own request records.
 - Operator-only APIs, disabled unless MIFOUNDERS_FINANCE_ADMIN_KEY is configured with a high-entropy secret: POST /api/admin/ai/models (new models start disabled); POST /api/admin/ai/models/{model_id}/prices; POST /api/admin/ai/models/{model_id}/enable (requires a current price version); POST /api/admin/ai/platform-budgets.
 
-The planning gateway is now wired through a LiteLLM Proxy adapter. It reserves active current-period workspace and platform budgets through reserve_request before dispatch, requires provider-reported prompt/completion usage, and settles through settle_request using the stored MiFounders price version. Uncertain outcomes are marked unreconciled and keep the reservation held. The planning endpoint supplies workspace/user attribution and accepts an Idempotency-Key. See docs/LITELLM_METERED_GATEWAY.md.
+The planning gateway is now wired through a LiteLLM Proxy adapter. It reserves active current-period workspace and platform budgets through reserve_request before dispatch, requires provider-reported prompt/completion usage and cached-token details when available, and settles through settle_request using the stored MiFounders price version and cached-input rate. If the provider omits cached-token details, all input is conservatively charged at the normal input rate. Uncertain outcomes are marked unreconciled and keep the reservation held. The planning endpoint supplies workspace/user attribution and accepts an Idempotency-Key. See docs/LITELLM_METERED_GATEWAY.md.
 
 ## Whop integration contract
 
