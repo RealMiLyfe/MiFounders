@@ -1,6 +1,6 @@
 # MiFounders LiteLLM Metered Gateway
 
-**Status:** adapter implemented; SQLite/PostgreSQL 17 and Docker CI passed; live provider validation remains outstanding.  
+**Status:** core metered adapter passed CI run #164; follow-on provider-catalog and cached-input accounting migrations are in the current branch and require their own CI run. Live provider validation remains outstanding.  
 **Scope:** MiFounders only.
 
 ## Selected architecture
@@ -65,13 +65,13 @@ LiteLLM's model cost map is useful for diagnostics, but it is not authoritative 
 
 Migration 0017 adds dispatch_started_at so a process crash between provider dispatch and settlement cannot turn a retry into a duplicate paid call. A reservation with no dispatch marker may be safely claimed; a marked request cannot be dispatched again.
 
-Migration 0019 records cached_input_tokens in the usage settlement. The adapter reads LiteLLM cached-token details and settles those tokens at the cached-input rate from the exact price version; if no cached-token count is returned, it charges all input at the normal input rate. If the cached rate is zero or unspecified, it falls back to the normal input rate. The reservation still covers the full input cap at the normal rate, so cache discounts reduce actual settlement without weakening the pre-call reserve.
+Migration 0019 records cached_input_tokens in the usage settlement. The adapter normalizes LiteLLM's provider formats: OpenAI/Gemini prompt_tokens includes cached tokens, while Anthropic cache_read_input_tokens is added to its uncached prompt_tokens. Cached reads settle at the cached-input rate from the exact price version; if no cached-token count is returned, all input is charged at the normal input rate. If the cached rate is zero or unspecified, it falls back to the normal input rate. Provider cache-creation/write tokens are currently not priced; if returned, the request is marked unreconciled and its reservation stays held rather than risking an undercharge. The reservation still covers the full input cap at the normal rate, so cache discounts reduce actual settlement without weakening the pre-call reserve.
 
 The planning endpoint has a bounded 2,000-character objective and a fixed 900-token output cap. To avoid under-reserving across different tokenizers, the adapter reserves input capacity using the UTF-8 byte count of the system and user messages plus framing headroom. This is intentionally conservative; it can over-reserve, but cannot be used as an under-reserving estimate. Provider-reported usage settles the reservation after a successful response.
 
 Timeouts, transport errors, HTTP errors, missing usage, malformed usage, and settlement mismatches after dispatch are treated as uncertain outcomes. Their reservation remains held for manual/provider reconciliation. A retry using the same idempotency key is not dispatched again. This can temporarily tie up budget; that is preferable to silently releasing money that may have been charged.
 
-A successful provider response with malformed task JSON is still settled as billable usage before the planning preview is rejected.
+A successful provider response with malformed task JSON is still settled as billable usage before the planning preview is rejected. Prompt caching is only available above each provider/model's minimum prefix length; this short planning endpoint may not reach those thresholds. Stable long agent/system prefixes are the better target for later cache benchmarks. LiteLLM caching reference: https://docs.litellm.ai/docs/completion/prompt_caching.
 
 ## Validation and release gates
 
