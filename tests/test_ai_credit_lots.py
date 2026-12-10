@@ -63,7 +63,7 @@ def test_reservation_uses_earliest_expiry_and_capture_releases_to_original_lots(
     allocations = db.execute(
         "SELECT l.source_type,a.allocated_units FROM ai_credit_reservation_lot_allocations a "
         "JOIN ai_credit_lots l ON l.id=a.lot_id WHERE a.reservation_id=(SELECT id FROM ai_credit_reservations WHERE request_id='request-1') "
-        "ORDER BY a.created_at,a.id"
+        "ORDER BY a.allocation_order"
     ).fetchall()
     assert [(x["source_type"], x["allocated_units"]) for x in allocations] == [
         ("subscription_allowance", 500), ("purchase", 200)
