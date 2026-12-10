@@ -497,7 +497,8 @@ def readiness():
 def register(body: RegisterIn, request: Request, response: Response, background_tasks: BackgroundTasks):
     if os.getenv("MIFOUNDERS_REQUIRE_VERIFIED_EMAIL", "false").lower() == "true" and not email_delivery_configured():
         raise HTTPException(503, "Email verification is required but transactional email is not configured")
-    user_id, org_id, workspace_id = uid(), uid(), uid()    verification_token = None
+    user_id, org_id, workspace_id = uid(), uid(), uid()
+    verification_token = None
     with connect() as conn:
         if one(conn, "SELECT id FROM users WHERE email=?", (body.email.lower(),)):
             raise HTTPException(409, "An account with this email already exists")
@@ -996,7 +997,8 @@ def rename_workspace(workspace_id: str, body: WorkspaceRenameIn, user=Depends(ge
         if previous == name:
             return {"id": workspace_id, "name": name, "organization_id": ws["organization_id"], "unchanged": True}
         conn.execute("UPDATE workspaces SET name=? WHERE id=? AND organization_id=?", (name, workspace_id, ws["organization_id"]))
-        audit(conn, user["id"], ws["organization_id"], workspace_id, "workspace.renamed", {"previous_name": previous, "name": name})        return {"id": workspace_id, "name": name, "organization_id": ws["organization_id"]}
+        audit(conn, user["id"], ws["organization_id"], workspace_id, "workspace.renamed", {"previous_name": previous, "name": name})
+        return {"id": workspace_id, "name": name, "organization_id": ws["organization_id"]}
 
 @app.post("/api/workspaces")
 def create_workspace(body: WorkspaceIn, user=Depends(get_user)):
@@ -1495,7 +1497,8 @@ def command(body:CommandIn,idempotency_key: Optional[str] = Header(default=None,
     """Create a short-lived planning preview; AI is an optional, explicit, server-configured path."""
     cfg=planning_gateway_settings(); use_ai=body.use_ai
     if use_ai and not body.data_consent: raise HTTPException(422,"Explicit consent is required before sending the objective to the configured model provider")
-    if use_ai and not cfg["enabled"]: raise HTTPException(503,"AI planning is disabled or not fully configured")    objective=body.objective.strip(); model_name=None
+    if use_ai and not cfg["enabled"]: raise HTTPException(503,"AI planning is disabled or not fully configured")
+    objective=body.objective.strip(); model_name=None
     with connect() as conn:
         ws=member_workspace(conn,user["id"],body.workspace_id); owner_required(ws)
         stamp=datetime.now(timezone.utc); stamp_text=stamp.isoformat()
