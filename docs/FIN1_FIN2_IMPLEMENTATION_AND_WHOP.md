@@ -13,7 +13,7 @@
 
 ## What has been added
 
-### Database migrations 0016–0020
+### Database migrations 0016–0021
 
 - Workspace-scoped chart of accounts, journal entries, journal lines, and finance audit chain.
 - Model catalog and effective-dated model price versions.
@@ -92,11 +92,16 @@ Implemented in the feature branch:
 - Operator-controlled model catalog, price version, and platform budget routes.
 - Whop verified-event inbox table.
 
-Not yet implemented or validated:
-- Real provider adapter integration with reservation-before-call and settlement-after-call.
-- End-to-end provider invoice reconciliation and GL postings.
-- Whop checkout creation, signed webhook verification, event mapping, sandbox tests, membership entitlement sync, refunds/disputes, and payout reconciliation.
+Implemented after the original FIN-1/FIN-2 foundation:
+- LiteLLM planning dispatch now reserves budgets before the provider call, settles normalized token usage after the call, and posts provider expense to the double-entry ledger in USD cents while retaining exact micro-USD in the usage meter.
+- Whop sandbox checkout creation, official SDK signature verification, webhook deduplication, payment receipt postings, membership entitlement sync, full successful refund reversal, dispute suspension, and reconciliation exception APIs.
+- Financial Command dashboard/API with revenue receipts, refunds, AI costs, budgets, agent/venture cost attribution, subscriptions, and credit balances.
+
+Still not implemented or validated:
+- Live provider test against a deployed private LiteLLM Proxy and provider accounts.
+- Live Whop sandbox checkout/webhook drill, payout/deposit and processor-fee reconciliation, partial-refund automation, and credit consumption/reservation/settlement.
+- Production Whop checkout, formal accountant/legal review, and independent audit archive.
 - Chart-of-accounts seed/close process, formal accountant review, legal/tax review, and independent audit archive.
 - Automated CI result for the new migration and test suite at this commit.
 
-No live model provider, Whop account, checkout, payment, or money movement was activated by this code change. No secrets were requested or committed. Keep AI disabled until the LiteLLM Proxy, verified provider models/prices, and sandbox validation gates pass.
+No provider or Whop credentials were requested or committed. No live model call, sandbox checkout, production payment, or money movement was performed. Keep all models disabled and production billing locked until staging credentials, live sandbox drills, account-specific pricing, and formal acceptance gates pass.
