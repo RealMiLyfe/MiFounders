@@ -57,7 +57,6 @@ Subscribe to:
 - `payment.failed`
 - `membership.activated`
 - `membership.updated`
-- `membership.deactivated`
 - `refund.created`
 - `refund.updated`
 - `dispute.created`
