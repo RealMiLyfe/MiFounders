@@ -22,9 +22,10 @@ def reserve_request(conn, *, idempotency_key, workspace_id, user_id, venture_id,
     if existing:
         if existing["request_sha256"]!=request_hash: raise MeterError("Idempotency key was already used for a different AI request")
         return existing["id"]
-    price=conn.execute("SELECT p.*,m.status AS model_status FROM model_price_versions p JOIN model_catalog m ON m.id=p.model_id WHERE p.id=? AND p.model_id=? AND p.effective_from<=? AND (p.effective_to IS NULL OR p.effective_to>?)",
+    price=conn.execute("SELECT p.*,m.status AS model_status,m.max_input_tokens FROM model_price_versions p JOIN model_catalog m ON m.id=p.model_id WHERE p.id=? AND p.model_id=? AND p.effective_from<=? AND (p.effective_to IS NULL OR p.effective_to>?)",
         (price_version_id,model_id,_now(),_now())).fetchone()
     if not price or price["model_status"]!="enabled": raise MeterError("Model or current price version is not enabled")
+    if input_tokens>price["max_input_tokens"]: raise MeterError("Input token cap exceeds the configured price-tier limit for this model")
     if not isinstance(budget_ids,list) or len(budget_ids)<2 or len(set(budget_ids))!=len(budget_ids): raise MeterError("Workspace and platform budgets are both required")
     budgets=[]
     today=datetime.now(timezone.utc).date()
