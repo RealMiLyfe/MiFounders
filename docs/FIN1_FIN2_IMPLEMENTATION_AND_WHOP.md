@@ -97,14 +97,14 @@ Implemented in the feature branch:
 
 Implemented after the original FIN-1/FIN-2 foundation:
 - LiteLLM planning dispatch now reserves budgets before the provider call, settles normalized token usage after the call, and posts provider expense to the double-entry ledger in USD cents while retaining exact micro-USD in the usage meter.
-- Whop sandbox checkout creation, official SDK signature verification, webhook deduplication, payment receipt postings, membership entitlement sync, idempotent full and partial refund ledger postings, proportional AI-credit refund reversals, dispute suspension, and reconciliation exception APIs.
+- Whop sandbox checkout creation, official SDK signature verification, webhook deduplication, payment receipt postings, membership entitlement sync, idempotent full and partial refund ledger postings, proportional AI-credit refund reversals, dispute suspension, and reconciliation exception APIs. Whop withdrawal events now capture inclusive/exclusive `fee_type` plus compatible `fee_paid_by`/`net_amount` fields when supplied; operator-driven payout allocations validate source orders and post idempotent balanced bank-cash, processor-clearing, and payout-fee journal entries per workspace. Allocated payout fees are included in workspace and venture financial reporting.
 - Financial Command dashboard/API with revenue receipts, refunds, AI costs, budgets, agent/venture cost attribution, subscriptions, and credit balances.
 
 Still not implemented or validated:
 - Live provider test against a deployed private LiteLLM Proxy and provider accounts.
-- Live Whop sandbox checkout/webhook drill, payout/deposit and processor-fee reconciliation, and AI-credit consumption/reservation/settlement.
+- Live Whop sandbox checkout/webhook drill, real bank-evidence reconciliation, and AI-credit consumption/reservation/settlement. Payout allocation has automated synthetic coverage but awaits a real Whop withdrawal and operator-verified source-order mapping.
 - Production Whop checkout, formal accountant/legal review, and independent audit archive.
 - Chart-of-accounts seed/close process, formal accountant review, legal/tax review, and independent audit archive.
-- Automated CI result for the new migration and test suite at this commit.
+- Automated CI result for migration 0025 and the new payout allocation suite at the final implementation head.
 
 No provider or Whop credentials were requested or committed. No live model call, sandbox checkout, production payment, or money movement was performed. Keep all models disabled and production billing locked until staging credentials, live sandbox drills, account-specific pricing, and formal acceptance gates pass.
