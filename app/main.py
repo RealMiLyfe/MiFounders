@@ -2225,16 +2225,47 @@ def _process_whop_event(conn, event):
     if event_type in {"payout.created","payout.updated","payout.reversed"}:
         payout_id=data.get("id")
         if not isinstance(payout_id,str): return "ignored"
-        payout_amount=data.get("amount") if isinstance(data.get("amount"),dict) else {"amount":data.get("amount"),"currency":data.get("currency","usd"),"decimals":data.get("decimals",2)}
+        raw_amount=data.get("amount")
+        amount_currency=str(raw_amount.get("currency",data.get("currency","unknown")) if isinstance(raw_amount,dict) else data.get("currency","unknown")).upper()[:3]
+        amount_decimals=int(raw_amount.get("decimals",data.get("decimals",2)) if isinstance(raw_amount,dict) else data.get("decimals",2))
+        def payout_minor_field(field):
+            value=data.get(field)
+            if value is None: return None
+            if isinstance(value,dict):
+                return _minor_units(value.get("amount"),value.get("currency",amount_currency),int(value.get("decimals",amount_decimals)))
+            return _minor_units(value,amount_currency,amount_decimals)
         try:
-            payout_minor=_minor_units(payout_amount.get("amount"),payout_amount.get("currency",""),int(payout_amount.get("decimals",2)))
-            payout_currency="USD"
-            recon_status="awaiting_bank_match" if str(data.get("status","")).lower() in {"succeeded","paid","completed"} and event_type!="payout.reversed" else "pending"
+            if isinstance(raw_amount,dict):
+                payout_minor=_minor_units(raw_amount.get("amount"),raw_amount.get("currency",""),int(raw_amount.get("decimals",2)))
+            else:
+                payout_minor=_minor_units(raw_amount,amount_currency,amount_decimals)
+            fee_minor=payout_minor_field("fee_amount")
+            markup_fee_minor=payout_minor_field("markup_fee")
+            net_minor=payout_minor_field("net_amount")
+            fee_paid_by=data.get("fee_paid_by") if data.get("fee_paid_by") in {"self","platform"} else None
+            if net_minor is None and payout_minor is not None and fee_minor is not None and markup_fee_minor is not None and fee_paid_by:
+                net_minor=payout_minor-fee_minor-markup_fee_minor if fee_paid_by=="self" else payout_minor
+            if net_minor is not None and net_minor<0:
+                raise ValueError("negative payout net")
+            payout_currency="USD" if amount_currency=="USD" else amount_currency
+            completed=str(data.get("status","")).lower() in {"succeeded","paid","completed"}
+            recon_status=("awaiting_bank_match" if net_minor is not None else "reconciliation_required") if completed and event_type!="payout.reversed" else ("reconciliation_required" if event_type=="payout.reversed" else "pending")
         except (ValueError,InvalidOperation,TypeError):
-            payout_minor=None; payout_currency=str(payout_amount.get("currency","unknown")).upper()[:3]; recon_status="reconciliation_required"
+            payout_minor=None; fee_minor=None; markup_fee_minor=None; net_minor=None
+            fee_paid_by=None; payout_currency=amount_currency; recon_status="reconciliation_required"
         payout_status="reversed" if event_type=="payout.reversed" else str(data.get("status","pending")).lower()
-        conn.execute("INSERT INTO billing_payouts(id,whop_payout_id,amount_minor,currency,status,reconciliation_status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(whop_payout_id) DO UPDATE SET amount_minor=excluded.amount_minor,currency=excluded.currency,status=excluded.status,reconciliation_status=CASE WHEN excluded.status='reversed' THEN 'reconciliation_required' WHEN billing_payouts.reconciliation_status='matched' THEN 'matched' ELSE excluded.reconciliation_status END,updated_at=excluded.updated_at",
-            (uid(),payout_id,payout_minor,payout_currency,payout_status,recon_status,now(),now()))
+        conn.execute(
+            "INSERT INTO billing_payouts(id,whop_payout_id,amount_minor,currency,status,reconciliation_status,fee_minor,markup_fee_minor,net_amount_minor,fee_paid_by,payout_request_id,trace_code,status_detail,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(whop_payout_id) DO UPDATE SET "
+            "amount_minor=excluded.amount_minor,currency=excluded.currency,status=excluded.status,fee_minor=excluded.fee_minor,"
+            "markup_fee_minor=excluded.markup_fee_minor,net_amount_minor=excluded.net_amount_minor,fee_paid_by=excluded.fee_paid_by,"
+            "payout_request_id=excluded.payout_request_id,trace_code=excluded.trace_code,status_detail=excluded.status_detail,"
+            "reconciliation_status=CASE WHEN excluded.status='reversed' THEN 'reconciliation_required' "
+            "WHEN billing_payouts.reconciliation_status='matched' AND billing_payouts.net_amount_minor=excluded.net_amount_minor "
+            "AND billing_payouts.fee_minor=excluded.fee_minor AND billing_payouts.markup_fee_minor=excluded.markup_fee_minor THEN 'matched' "
+            "ELSE excluded.reconciliation_status END,updated_at=excluded.updated_at",
+            (uid(),payout_id,payout_minor,payout_currency,payout_status,recon_status,fee_minor,markup_fee_minor,net_minor,fee_paid_by,
+             data.get("payout_request_id"),str(data.get("trace_code") or "")[:120] or None,str(data.get("status_detail") or "")[:120] or None,now(),now()))
         return "processed"
     return "ignored"
 
