@@ -13,7 +13,7 @@ MiFounders calls a separately operated LiteLLM Proxy over HTTPS. LiteLLM normali
 - It sends the request to the configured LiteLLM Proxy alias using a scoped proxy key, never a provider key or LiteLLM master key.
 - It requires provider-reported prompt and completion token usage and settles the FIN-2 request from the stored MiFounders price version.
 - If the call outcome or usage is uncertain, it marks the request unreconciled and leaves the reservation held. It never releases a reservation after dispatch may have reached the provider.
-- The user, workspace, model, price version, task class, and token usage are stored in FIN-2 records. Venture/agent/workflow attribution remains null for the current planning-preview endpoint because that endpoint has no venture or agent context.
+- The user, workspace, model, price version, task class, and token usage are stored in FIN-2 records. The API requires an Idempotency-Key for AI planning; the browser generates and reuses it for a pending request, resets it after success or objective/workspace change, and disables the submit control during dispatch. Venture/agent/workflow attribution remains null for the current planning-preview endpoint because that endpoint has no venture or agent context.
 
 ## Configuration
 
