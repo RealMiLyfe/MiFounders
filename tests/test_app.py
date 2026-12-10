@@ -1431,3 +1431,67 @@ def test_whop_requires_action_and_failed_events_update_order_state(client,monkey
     with connect() as conn:
         row=conn.execute("SELECT status,failure_code FROM billing_orders WHERE id=?",(order_id,)).fetchone()
     assert row["status"]=="requires_action" and row["failure_code"]=="authentication_required"
+
+def test_whop_partial_refunds_post_incremental_ledger_entries(client,monkeypatch):
+    from app import main as main_module
+    registered=register(client,"partial-refund@example.com")
+    wid=registered["workspace_id"]
+    with connect() as conn:
+        uid=conn.execute("SELECT id FROM users WHERE email='partial-refund@example.com'").fetchone()["id"]
+    order_id=str(uuid.uuid4())
+    with connect() as conn:
+        conn.execute("INSERT INTO billing_orders(id,workspace_id,user_id,order_type,product_key,amount_minor,currency,credit_units,status,idempotency_key,metadata_json,created_at,updated_at) VALUES(?,?,?,?,?,0,'USD',0,'checkout_created',?,'{}','2026-12-10','2026-12-10')",
+            (order_id,wid,uid,"service","service_checkout","partial-refund-order"))
+    event={"id":"msg_partial_payment","type":"payment.succeeded","data":{"id":"pay_partial","amount":"10.00","currency":"usd","decimals":2,"metadata":{"mifounders_order_id":order_id}}}
+    monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers:event)
+    assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":"msg_partial_payment"}).json()["outcome"]=="processed"
+
+    for event_id,refund_id,amount in [
+        ("msg_partial_refund_1","rf_partial_1","3.00"),
+        ("msg_partial_refund_2","rf_partial_2","7.00"),
+    ]:
+        event={"id":event_id,"type":"refund.created","data":{"id":refund_id,"payment_id":"pay_partial","amount":{"amount":amount,"currency":"usd","decimals":2},"status":"succeeded"}}
+        monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers,event=event:event)
+        assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":event_id}).json()["outcome"]=="processed"
+
+    with connect() as conn:
+        order=conn.execute("SELECT status FROM billing_orders WHERE id=?",(order_id,)).fetchone()
+        refunds=conn.execute("SELECT SUM(amount_minor) AS total,COUNT(*) AS n FROM billing_refunds WHERE order_id=? AND status='succeeded'",(order_id,)).fetchone()
+        adjustments=conn.execute("SELECT COUNT(*) AS n,SUM(l.debit_minor) AS debits,SUM(l.credit_minor) AS credits FROM finance_journal_entries e JOIN finance_journal_lines l ON l.entry_id=e.id WHERE e.workspace_id=? AND e.source_type='whop_refund'",(wid,)).fetchone()
+        original=conn.execute("SELECT status FROM finance_journal_entries WHERE workspace_id=? AND source_type='whop_payment' AND source_id='pay_partial'",(wid,)).fetchone()
+    assert order["status"]=="refunded"
+    assert (refunds["total"],refunds["n"])==(1000,2)
+    assert (adjustments["n"],adjustments["debits"],adjustments["credits"])==(2,1000,1000)
+    assert original["status"]=="posted"
+
+
+def test_whop_partial_ai_credit_refunds_reverse_proportional_units(client,monkeypatch):
+    from app import main as main_module
+    registered=register(client,"partial-credit-refund@example.com")
+    wid=registered["workspace_id"]
+    with connect() as conn:
+        uid=conn.execute("SELECT id FROM users WHERE email='partial-credit-refund@example.com'").fetchone()["id"]
+    order_id=str(uuid.uuid4())
+    with connect() as conn:
+        conn.execute("INSERT INTO billing_orders(id,workspace_id,user_id,order_type,product_key,amount_minor,currency,credit_units,status,idempotency_key,metadata_json,created_at,updated_at) VALUES(?,?,?,?,?,0,'USD',5000,'checkout_created',?,'{}','2026-12-10','2026-12-10')",
+            (order_id,wid,uid,"ai_credits","ai_credits_small","partial-credit-refund-order"))
+    event={"id":"msg_partial_credit_payment","type":"payment.succeeded","data":{"id":"pay_partial_credit","amount":"5.00","currency":"usd","decimals":2,"metadata":{"mifounders_order_id":order_id}}}
+    monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers:event)
+    assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":"msg_partial_credit_payment"}).json()["outcome"]=="processed"
+
+    for event_id,refund_id,amount in [
+        ("msg_partial_credit_refund_1","rf_partial_credit_1","1.00"),
+        ("msg_partial_credit_refund_2","rf_partial_credit_2","4.00"),
+    ]:
+        event={"id":event_id,"type":"refund.created","data":{"id":refund_id,"payment_id":"pay_partial_credit","amount":{"amount":amount,"currency":"usd","decimals":2},"status":"succeeded"}}
+        monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers,event=event:event)
+        assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":event_id}).json()["outcome"]=="processed"
+        with connect() as conn:
+            balance=conn.execute("SELECT balance_units FROM ai_credit_accounts WHERE workspace_id=? AND user_id=?",(wid,uid)).fetchone()["balance_units"]
+        assert balance==(4000 if amount=="1.00" else 0)
+
+    with connect() as conn:
+        order=conn.execute("SELECT status FROM billing_orders WHERE id=?",(order_id,)).fetchone()
+        reversed_units=conn.execute("SELECT SUM(units) AS units FROM ai_credit_events WHERE order_id=? AND event_type='refund_reversal'",(order_id,)).fetchone()["units"]
+    assert order["status"]=="refunded" and reversed_units==5000
+
