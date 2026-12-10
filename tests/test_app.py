@@ -1345,3 +1345,27 @@ def test_whop_payout_event_is_tracked_and_reconciled_against_bank_evidence(clien
     assert payout["reconciliation_status"]=="mismatch" and payout["bank_amount_minor"]==4200
     good=client.post("/api/admin/billing/payouts/po_sandbox_1/reconcile",json={"bank_reference":"BANK-REF-002","bank_amount_minor":4250},headers={"X-Mifounders-Finance-Admin":"a"*48})
     assert good.status_code==200 and good.json()["reconciliation_status"]=="matched"
+
+
+def test_whop_receipts_roll_up_by_venture_in_financial_dashboard(client,monkeypatch):
+    from app import main as main_module
+    registered=register(client,"venture-billing@example.com")
+    wid=registered["workspace_id"]
+    venture=client.post("/api/businesses",json={"workspace_id":wid,"name":"Northstar Labs"})
+    assert venture.status_code==200
+    venture_id=venture.json()["id"]
+    monkeypatch.setenv("WHOP_ENVIRONMENT","sandbox")
+    monkeypatch.setenv("WHOP_API_KEY","sandbox-key")
+    monkeypatch.setenv("WHOP_WEBHOOK_SECRET","ws-sandbox-secret")
+    monkeypatch.setenv("WHOP_ACCOUNT_ID","biz_sandbox")
+    monkeypatch.setenv("WHOP_VARIANT_SERVICE","plan_service")
+    monkeypatch.setenv("MIFOUNDERS_PUBLIC_BASE_URL","https://staging.example")
+    monkeypatch.setattr(main_module,"create_whop_checkout",lambda **kwargs:{"checkout_id":"ch_venture","purchase_url":"https://sandbox.whop.com/checkout/ch_venture/"})
+    checkout=client.post("/api/billing/checkout",json={"workspace_id":wid,"product_key":"service_checkout","venture_id":venture_id},headers={"Idempotency-Key":"venture-service-order"})
+    assert checkout.status_code==200
+    event={"id":"msg_venture_payment","type":"payment.succeeded","data":{"id":"pay_venture","amount":"125.00","currency":"usd","decimals":2,"metadata":{"mifounders_order_id":checkout.json()["order_id"]}}}
+    monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers:event)
+    assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":"msg_venture_payment"}).status_code==200
+    dashboard=client.get("/api/finance/dashboard",params={"workspace_id":wid}).json()
+    row=next(x for x in dashboard["venture_profitability"] if x["venture_id"]==venture_id)
+    assert row["gross_cash_receipts_minor"]==12500 and row["net_cash_receipts_minor"]==12500
