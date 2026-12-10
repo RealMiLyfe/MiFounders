@@ -6,7 +6,7 @@
 
 Do not invite participants until all applicable gates have named owners, test evidence, and approval:
 
-- [ ] PostgreSQL 0001–0028 clean install and supported upgrade under a least-privilege app role; verify the exact candidate migration chain, transaction/rollback/concurrency tests.
+- [ ] PostgreSQL 0001–0012 clean install and supported upgrade (0012 adds a partial unique expression index and is SQLite-verified only), least-privilege app role, transaction/rollback/concurrency tests.
 - [ ] CI run on the actual repository; reproducible build/deploy/rollback on an isolated staging environment.
 - [ ] HTTPS, trusted proxy/header configuration, secure cookies, CSP, same-origin checks, SMTP sandbox, recovery and invitation links validated in staging.
 - [ ] Independent security/privacy review. No open critical/high findings. Document data classes, retention/deletion, incident response, support contact, and vulnerability disclosure.
@@ -31,4 +31,4 @@ Do not invite participants until all applicable gates have named owners, test ev
 - Workspace JSON export exists; complete account/workspace deletion, retention schedules, and the operational data-subject request process remain open.
 - PostgreSQL migration/test validation for 0005–0012, actual CI, staging deployment, production SMTP, accessibility audit, security review, operations drills, and cohort support are not completed. No browser was available for this run, so the accessibility and keyboard changes were reviewed by reading the markup and scripts, not by observation.
 
-**Go/no-go: NO-GO** until required gates are closed by an authorized operator and the exact candidate artifact has been validated.
+**Go/no-go: NO-GO** until required gates are closed by an authorized operator and the exact candidate artifact has been validated.\n\n## Worker operations\n\nThe separate worker container now has a PostgreSQL-backed heartbeat healthcheck. Owners/admins can inspect process status and coarse completion/failure counters at `GET /api/admin/workers/health?workspace_id=...`. This does not replace logs, alerting, queue-depth monitoring, or the per-job audit chain. See `WORKER_HEARTBEATS_AND_OPERATIONS.md`.\n
