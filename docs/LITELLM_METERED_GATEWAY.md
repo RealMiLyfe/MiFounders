@@ -17,7 +17,7 @@ MiFounders calls a separately operated LiteLLM Proxy over HTTPS. LiteLLM normali
 
 ## Initial provider/model selection
 
-Migration 0027 adds a concrete provider API model ID to each stable MiFounders LiteLLM alias and creates dated price versions. All nine catalog entries remain disabled. The selected standard text-token prices below are USD per 1 million input/output tokens; cached-input prices are shown separately. Model context caps are conservatively set to 200,000 input tokens for this first pass.
+Migrations 0027–0028 add concrete provider API model IDs to each stable MiFounders LiteLLM alias and create dated price versions. All nine catalog entries remain disabled. All nine catalog entries remain disabled. The selected standard text-token prices below are USD per 1 million input/output tokens; cached-input prices are shown separately. Model context caps are conservatively set to 200,000 input tokens for this first pass.
 
 | Provider | Tier / LiteLLM alias | Provider API model | Input / output | Cached input |
 |---|---|---|---:|---:|
@@ -25,8 +25,8 @@ Migration 0027 adds a concrete provider API model ID to each stable MiFounders L
 | OpenAI | Standard | `gpt-6.1-sol` | $1.00 / $5.00 | $0.05 |
 | OpenAI | Premium | `gpt-6-astra` | $5.00 / $25.00 | $0.50 |
 | Anthropic | Economy | `claude-haiku-4-5-20251001` | $1.00 / $5.00 | $0.10 |
-| Anthropic | Standard | `claude-sonnet-5` | $2.00 / $10.00 | $0.20 |
-| Anthropic | Premium | `claude-opus-5` | $5.00 / $25.00 | $0.50 |
+| Anthropic | Standard | `claude-sonnet-5-5` | $2.00 / $10.00 | $0.20 |
+| Anthropic | Premium | `claude-opus-5-5` | $4.00 / $20.00 | $0.40 |
 | Google | Economy | `gemini-3.5-flash-lite` | $0.30 / $2.50 | $0.03 |
 | Google | Standard | `gemini-3.8-flash` | $0.75 / $3.75 through 2026-12-31; $1.50 / $7.50 from 2027-01-01 | $0.075 / $0.15 |
 | Google | Premium | `gemini-4-carbon` | $4.00 / $20.00 | $0.20 |
@@ -75,7 +75,7 @@ Migration 0017 adds dispatch_started_at so a process crash between provider disp
 
 Migration 0020 adds max_input_tokens to the model catalog and enforces the configured price-tier ceiling during reservation. The three provider families now use conservative 200,000-token input caps. This is intentionally below the advertised context windows and avoids crossing long-context price tiers in the first release. New models default to 1,000,000 but operators must set a lower limit where the provider price tier changes sooner. A request whose conservative input-token cap exceeds the model limit is rejected before reservation or dispatch.
 
-Migration 0027 adds concrete provider model IDs, conservative input caps, and versioned standard text/cached-input rates, including the scheduled Gemini 3.8 Flash January 2027 price change. Migration 0019 records cached_input_tokens in the usage settlement. The adapter uses LiteLLM's normalized usage format: prompt_tokens already includes cache-hit and cache-miss tokens, and prompt_tokens_details.cached_tokens reports the cache-hit subset across supported providers. Cached reads settle at the cached-input rate from the exact price version; if no cached-token count is returned, all input is charged at the normal input rate. If the cached rate is zero or unspecified, it falls back to the normal input rate. Provider cache-creation/write tokens (Anthropic cache_creation_input_tokens or OpenAI cache_write_tokens_details) are currently not priced; if returned, the request is marked unreconciled and its reservation stays held rather than risking an undercharge. The reservation still covers the full input cap at the normal rate, so cache discounts reduce actual settlement without weakening the pre-call reserve.
+Migration 0027 adds concrete provider model IDs, conservative input caps, and versioned standard text/cached-input rates, including the scheduled Gemini 3.8 Flash January 2027 price change. Migration 0028 aligns Anthropic standard and premium aliases to the current stable Claude Sonnet 5.5 and Opus 5.5 API IDs and their published base token rates; the Haiku 4.5 economy tier remains pinned with its matching price version. Migration 0019 records cached_input_tokens in the usage settlement. The adapter uses LiteLLM's normalized usage format: prompt_tokens already includes cache-hit and cache-miss tokens, and prompt_tokens_details.cached_tokens reports the cache-hit subset across supported providers. Cached reads settle at the cached-input rate from the exact price version; if no cached-token count is returned, all input is charged at the normal input rate. If the cached rate is zero or unspecified, it falls back to the normal input rate. Provider cache-creation/write tokens (Anthropic cache_creation_input_tokens or OpenAI cache_write_tokens_details) are currently not priced; if returned, the request is marked unreconciled and its reservation stays held rather than risking an undercharge. The reservation still covers the full input cap at the normal rate, so cache discounts reduce actual settlement without weakening the pre-call reserve.
 
 The planning endpoint has a bounded 2,000-character objective and a fixed 900-token output cap. FIN-3 migration 0026 adds request-level prepaid credit reservations and append-only reserve/capture/release/held events; the authenticated balance endpoint is GET /api/ai/credits/balance?workspace_id=.... To avoid under-reserving across different tokenizers, the adapter reserves input capacity using the UTF-8 byte count of the system and user messages plus framing headroom. This is intentionally conservative; it can over-reserve, but cannot be used as an under-reserving estimate. Provider-reported usage settles the reservation after a successful response.
 
