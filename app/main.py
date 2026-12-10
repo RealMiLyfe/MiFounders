@@ -2333,7 +2333,8 @@ def admin_billing_reconciliation(_operator=Depends(require_finance_operator)):
         orders=many(conn,"SELECT id,workspace_id,user_id,order_type,product_key,amount_minor,currency,status,whop_payment_id,whop_membership_id,updated_at FROM billing_orders WHERE status IN ('reconciliation_required','disputed') ORDER BY updated_at DESC LIMIT 250")
         events=many(conn,"SELECT provider_event_id,event_type,processing_status,received_at,processed_at,error_code FROM billing_provider_events WHERE processing_status IN ('failed','received') ORDER BY received_at DESC LIMIT 250")
         payouts=many(conn,"SELECT whop_payout_id,amount_minor,currency,status,reconciliation_status,bank_reference,bank_amount_minor,bank_currency,updated_at FROM billing_payouts WHERE reconciliation_status<>'matched' ORDER BY updated_at DESC LIMIT 250")
-        return {"orders":orders,"events":events,"payouts":payouts,"note":"Payouts are account-level and may aggregate many workspaces; match to bank evidence before allocating them to workspace ledgers."}
+        refunds=many(conn,"SELECT r.provider_refund_id,r.order_id,r.amount_minor,r.currency,r.status,r.created_at,o.workspace_id,o.user_id,o.product_key FROM billing_refunds r JOIN billing_orders o ON o.id=r.order_id WHERE r.status<>'succeeded' ORDER BY r.created_at DESC LIMIT 250")
+        return {"orders":orders,"events":events,"payouts":payouts,"refunds":refunds,"note":"Payouts are account-level and may aggregate many workspaces; match to bank evidence before allocating them to workspace ledgers."}
 
 
 @app.post("/api/admin/billing/payouts/{payout_id}/reconcile")
