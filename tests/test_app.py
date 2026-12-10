@@ -1242,6 +1242,7 @@ def test_whop_payment_webhook_posts_ledger_and_is_idempotent(client,monkeypatch)
 
 def test_whop_membership_entitlement_and_full_refund_reverse_ledger(client,monkeypatch):
     from app import main as main_module
+    monkeypatch.setenv("MIFOUNDERS_FINANCE_ADMIN_KEY","a"*48)
     registered=register(client,"billing-refund@example.com")
     wid=registered["workspace_id"]
     with connect() as conn: uid=conn.execute("SELECT id FROM users WHERE email='billing-refund@example.com'").fetchone()["id"]
@@ -1259,6 +1260,8 @@ def test_whop_membership_entitlement_and_full_refund_reverse_ledger(client,monke
     event={"id":"msg_refund_pending","type":"refund.created","data":{"id":"ref_full_test","payment_id":"pay_refund_test","amount":{"amount":"20.00","currency":"usd","decimals":2},"status":"pending"}}
     monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers:event)
     assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":"msg_refund_pending"}).json()["outcome"]=="ignored"
+    queue=client.get("/api/admin/billing/reconciliation",headers={"X-Mifounders-Finance-Admin":"a"*48})
+    assert queue.status_code==200 and queue.json()["refunds"][0]["status"]=="pending"
     event={"id":"msg_refund_done","type":"refund.updated","data":{"id":"ref_full_test","payment_id":"pay_refund_test","amount":{"amount":"20.00","currency":"usd","decimals":2},"status":"succeeded"}}
     monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers:event)
     assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":"msg_refund_done"}).json()["outcome"]=="processed"
