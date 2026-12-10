@@ -95,6 +95,7 @@ def db(monkeypatch):
 def configured(monkeypatch):
     monkeypatch.setenv("MIFOUNDERS_AI_ENABLED", "true")
     monkeypatch.setenv("MIFOUNDERS_ENV", "staging")
+    monkeypatch.setenv("MIFOUNDERS_AI_STAGING_APPROVED", "true")
     monkeypatch.setenv("MIFOUNDERS_MODEL_BASE_URL", "https://litellm.internal/v1")
     monkeypatch.setenv("MIFOUNDERS_MODEL_NAME", "planning-model")
     monkeypatch.setenv("MIFOUNDERS_MODEL_ID", "m")
