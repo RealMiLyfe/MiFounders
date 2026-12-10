@@ -20,7 +20,7 @@ UPDATE model_catalog SET provider_model_name='gemini-3.5-flash-lite',max_input_t
  WHERE id='model-gemini-economy';
 UPDATE model_catalog SET provider_model_name='gemini-3.8-flash',max_input_tokens=200000
  WHERE id='model-gemini-standard';
-UPDATE model_catalog SET provider_model_name='gemini-4-argon',max_input_tokens=200000
+UPDATE model_catalog SET provider_model_name='gemini-4-carbon',max_input_tokens=200000
  WHERE id='model-gemini-premium';
 
 -- Close the generic reference prices. The OpenAI economy v2 price from migration 0022
