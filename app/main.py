@@ -2435,7 +2435,7 @@ def admin_reconcile_whop_payout(payout_id: str, body: dict, _operator=Depends(re
         raise HTTPException(422,"A bank reference and non-negative USD amount are required.")
     mismatch=False
     with connect() as conn:
-        operator=one(conn,"SELECT id FROM users WHERE id=? AND status='active'",(_operator,))
+        operator=one(conn,"SELECT id FROM users WHERE id=?",(_operator,))
         if not operator: raise HTTPException(503,"Configured finance operator user is unavailable.")
         payout=one(conn,"SELECT * FROM billing_payouts WHERE whop_payout_id=?",(payout_id,))
         if not payout: raise HTTPException(404,"Whop payout not found.")
