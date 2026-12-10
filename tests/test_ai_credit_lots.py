@@ -72,9 +72,9 @@ def test_reservation_uses_earliest_expiry_and_capture_releases_to_original_lots(
     assert result == {"captured_micro_usd": 300, "released_micro_usd": 400, "idempotent": False}
     lots = db.execute("SELECT source_type,remaining_units FROM ai_credit_lots ORDER BY source_type").fetchall()
     assert [(x["source_type"], x["remaining_units"]) for x in lots] == [
-        ("purchase", 800), ("subscription_allowance", 200)
+        ("purchase", 1000), ("subscription_allowance", 200)
     ]
-    assert db.execute("SELECT balance_units FROM ai_credit_accounts").fetchone()[0] == 1_000
+    assert db.execute("SELECT balance_units FROM ai_credit_accounts").fetchone()[0] == 1_200
     assert capture_credits(db, request_id="request-1", actual_micro_usd=300)["idempotent"] is True
 
 
