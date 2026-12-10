@@ -1978,16 +1978,17 @@ def admin_register_ai_model(body: dict, _operator=Depends(require_finance_operat
 def admin_add_ai_model_price(model_id: str, body: dict, _operator=Depends(require_finance_operator)):
     try:
         input_rate=int(body.get("input_micro_usd_per_million")); output_rate=int(body.get("output_micro_usd_per_million"))
+        cached_rate=int(body.get("cached_input_micro_usd_per_million",input_rate))
     except (TypeError,ValueError): raise HTTPException(422,"Model prices must be non-negative integer micro-USD per million tokens")
-    if min(input_rate,output_rate)<0: raise HTTPException(422,"Model prices cannot be negative")
+    if min(input_rate,output_rate,cached_rate)<0: raise HTTPException(422,"Model prices cannot be negative")
     stamp=now(); price_id=uid()
     with connect() as conn:
         model=one(conn,"SELECT id FROM model_catalog WHERE id=?",(model_id,))
         if not model: raise HTTPException(404,"Model not found")
         conn.execute("UPDATE model_price_versions SET effective_to=? WHERE model_id=? AND effective_to IS NULL",(stamp,model_id))
-        conn.execute("INSERT INTO model_price_versions(id,model_id,input_micro_usd_per_million,output_micro_usd_per_million,effective_from,source_url,created_at) VALUES(?,?,?,?,?,?,?)",
-            (price_id,model_id,input_rate,output_rate,stamp,str(body.get("source_url",""))[:500],stamp))
-    return {"id":price_id,"model_id":model_id,"effective_from":stamp,"status":"configured_disabled"}
+        conn.execute("INSERT INTO model_price_versions(id,model_id,input_micro_usd_per_million,output_micro_usd_per_million,cached_input_micro_usd_per_million,effective_from,source_url,created_at) VALUES(?,?,?,?,?,?,?,?)",
+            (price_id,model_id,input_rate,output_rate,cached_rate,stamp,str(body.get("source_url",""))[:500],stamp))
+    return {"id":price_id,"model_id":model_id,"effective_from":stamp,"cached_input_micro_usd_per_million":cached_rate,"status":"configured_disabled"}
 
 @app.post("/api/admin/ai/models/{model_id}/enable")
 def admin_enable_ai_model(model_id: str, _operator=Depends(require_finance_operator)):
