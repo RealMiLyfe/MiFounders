@@ -192,11 +192,11 @@ def test_reserved_request_claimed_for_dispatch_cannot_be_dispatched_twice(monkey
 
 
 
-def test_anthropic_cache_read_usage_is_added_to_uncached_prompt_tokens(monkeypatch, db):
+def test_anthropic_cache_read_usage_uses_litellm_normalized_prompt_tokens(monkeypatch, db):
     configured(monkeypatch)
     FakeClient.response = FakeResponse({
         "id": "anthropic-cache-read",
-        "usage": {"prompt_tokens": 60, "completion_tokens": 50, "cache_read_input_tokens": 40},
+        "usage": {"prompt_tokens": 100, "completion_tokens": 50, "prompt_tokens_details": {"cached_tokens": 40}, "cache_creation_input_tokens": 0},
         "choices": [{"message": {"content": json.dumps({"tasks": [
             {"title": "Confirm the customer segment", "division_id": "venture-studio"}
         ]})}}],
@@ -213,7 +213,7 @@ def test_unpriced_cache_creation_usage_is_held_for_reconciliation(monkeypatch, d
     configured(monkeypatch)
     FakeClient.response = FakeResponse({
         "id": "cache-write-unpriced",
-        "usage": {"prompt_tokens": 60, "completion_tokens": 50, "cache_read_input_tokens": 40, "cache_creation_input_tokens": 10},
+        "usage": {"prompt_tokens": 100, "completion_tokens": 50, "prompt_tokens_details": {"cached_tokens": 40}, "cache_creation_input_tokens": 10},
         "choices": [{"message": {"content": "{}"}}],
     })
     with pytest.raises(gateway.GatewayUnavailable):
