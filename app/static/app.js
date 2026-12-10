@@ -124,7 +124,8 @@ async function loadFinanceDashboard(){
   $('#finance-refresh')?.addEventListener('click',loadFinanceDashboard);
   root.querySelectorAll('[data-finance-buy]').forEach(btn=>btn.addEventListener('click',async()=>{
    btn.disabled=true;
-   try{const result=await api('/billing/checkout',{method:'POST',headers:{'Idempotency-Key':crypto.randomUUID()},body:JSON.stringify({workspace_id:state.workspace.id,product_key:btn.dataset.financeBuy,venture_id:$('#finance-venture')?.value||null})});if(result.purchase_url)window.location.assign(result.purchase_url);else toast('Checkout is being prepared. Refresh billing shortly.')}
+   btn.dataset.idempotency=btn.dataset.idempotency||crypto.randomUUID();
+   try{const result=await api('/billing/checkout',{method:'POST',headers:{'Idempotency-Key':btn.dataset.idempotency},body:JSON.stringify({workspace_id:state.workspace.id,product_key:btn.dataset.financeBuy,venture_id:$('#finance-venture')?.value||null})});if(result.purchase_url)window.location.assign(result.purchase_url);else toast('Checkout is being prepared. Refresh billing shortly.')}
    catch(e){toast(e.message);btn.disabled=false}
   }));
  }catch(e){root.innerHTML='<p class="help-note">'+esc(e.message)+'</p>'}
