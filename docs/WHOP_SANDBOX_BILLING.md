@@ -41,7 +41,7 @@ WHOP_CREDITS_MEDIUM_UNITS=0
 WHOP_CREDITS_LARGE_UNITS=0
 ```
 
-All three required credentials (`WHOP_API_KEY`, `WHOP_WEBHOOK_SECRET`, `WHOP_ACCOUNT_ID`) must be present together. Staging preflight rejects partial configuration and any non-sandbox Whop environment. A checkout also requires an HTTPS `MIFOUNDERS_PUBLIC_BASE_URL`.
+All three required credentials (`WHOP_API_KEY`, `WHOP_WEBHOOK_SECRET`, `WHOP_ACCOUNT_ID`) must be present together. Staging preflight rejects partial configuration and any non-sandbox Whop environment. A checkout also requires an HTTPS `MIFOUNDERS_PUBLIC_BASE_URL`. For operator payout allocations, configure `MIFOUNDERS_FINANCE_ADMIN_KEY` (32+ random characters) and `MIFOUNDERS_FINANCE_ADMIN_USER_ID` (the existing MiFounders user ID of the accountable finance operator); the shared admin key alone is not accepted as a ledger actor.
 
 Create the product variants in the Whop sandbox business first. Configure the exact `plan_` variant IDs. The application does not invent prices or amounts; Whop's configured variant controls the buyer price. Credit unit counts must remain zero until the credit unit economics and consumption policy are approved.
 
