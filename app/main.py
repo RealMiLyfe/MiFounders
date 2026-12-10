@@ -14,6 +14,7 @@ from email_validator import validate_email, EmailNotValidError
 from pydantic import AfterValidator, BaseModel, Field
 from .db import connect, initialize, one, many
 from .finance_ledger import LedgerError, create_account as create_finance_account, post_journal_entry, reverse_journal_entry, verify_audit_chain
+from .ai_credit_meter import CreditError, grant_credit_lot, revoke_purchase_credits, expire_credit_lots
 from .divisions import DIVISIONS
 from .planning_gateway import GatewayUnavailable, generate_plan as generate_ai_plan, settings as planning_gateway_settings
 from .division_workflows import DIVISION_WORKFLOWS, WORKFLOW_BY_DIVISION
@@ -2095,10 +2096,10 @@ def _process_whop_event(conn, event):
         conn.execute("UPDATE billing_orders SET amount_minor=?,currency='USD',status='paid',whop_payment_id=?,whop_membership_id=?,updated_at=? WHERE id=?",
             (amount_minor,data["id"],data.get("membership_id"),now(),order["id"]))
         if order["order_type"]=="ai_credits":
-            current=one(conn,"SELECT * FROM ai_credit_accounts WHERE workspace_id=? AND user_id=?",(order["workspace_id"],order["user_id"]))
-            balance=(current["balance_units"] if current else 0)+order["credit_units"]
-            if current: conn.execute("UPDATE ai_credit_accounts SET balance_units=?,updated_at=? WHERE id=?",(balance,now(),current["id"]))
-            else: conn.execute("INSERT INTO ai_credit_accounts(id,workspace_id,user_id,balance_units,updated_at) VALUES(?,?,?,?,?)",(uid(),order["workspace_id"],order["user_id"],balance,now()))
+            grant_credit_lot(conn,workspace_id=order["workspace_id"],user_id=order["user_id"],
+                source_type="purchase",source_id=order["id"],units=int(order["credit_units"]))
+            balance=one(conn,"SELECT balance_units FROM ai_credit_accounts WHERE workspace_id=? AND user_id=?",
+                (order["workspace_id"],order["user_id"]))["balance_units"]
             conn.execute("INSERT INTO ai_credit_events(id,workspace_id,user_id,event_type,units,balance_after,order_id,idempotency_key,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
                 (uid(),order["workspace_id"],order["user_id"],"purchase_grant",order["credit_units"],balance,order["id"],"whop-credit-grant:"+data["id"],now()))
         return "processed"
@@ -2121,6 +2122,29 @@ def _process_whop_event(conn, event):
             conn.execute("INSERT INTO billing_entitlements(id,workspace_id,user_id,product_key,status,source_membership_id,starts_at,ends_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
                 (uid(),order["workspace_id"],order["user_id"],order["product_key"],entitlement_status,membership_id,data.get("created_at") or now(),data.get("cancel_at"),now()))
         conn.execute("UPDATE billing_orders SET whop_membership_id=?,updated_at=? WHERE id=?",(membership_id,now(),order["id"]))
+        if status in {"active","trialing"}:
+            allowance_env={
+                "founder_monthly":"MIFOUNDERS_ALLOWANCE_FOUNDER_MONTHLY_UNITS",
+                "professional_monthly":"MIFOUNDERS_ALLOWANCE_PROFESSIONAL_MONTHLY_UNITS",
+                "business_monthly":"MIFOUNDERS_ALLOWANCE_BUSINESS_MONTHLY_UNITS",
+            }.get(order["product_key"])
+            period_start=data.get("renewal_period_start")
+            period_end=data.get("renewal_period_end")
+            if allowance_env and period_start and period_end:
+                try:
+                    start_dt=datetime.fromisoformat(str(period_start).replace("Z","+00:00"))
+                    end_dt=datetime.fromisoformat(str(period_end).replace("Z","+00:00"))
+                    if start_dt.tzinfo is None or end_dt.tzinfo is None or end_dt<=start_dt:
+                        raise ValueError
+                    allowance_units=int(os.getenv(allowance_env,"0") or 0)
+                    if allowance_units<0:
+                        raise ValueError
+                except (TypeError,ValueError):
+                    raise HTTPException(409,"Subscription allowance period or configured units are invalid.")
+                if allowance_units>0:
+                    grant_credit_lot(conn,workspace_id=order["workspace_id"],user_id=order["user_id"],
+                        source_type="subscription_allowance",source_id=membership_id+":"+start_dt.astimezone(timezone.utc).isoformat(),
+                        units=allowance_units,expires_at=end_dt.astimezone(timezone.utc).isoformat())
         return "processed"
     if event_type in {"refund.created","refund.updated"}:
         refund_id=data.get("id"); payment_id=data.get("payment_id")
@@ -2184,18 +2208,16 @@ def _process_whop_event(conn, event):
             previous_events=one(conn,"SELECT COALESCE(SUM(units),0) AS units FROM ai_credit_events WHERE order_id=? AND event_type='refund_reversal'",(order["id"],))
             already_reversed=int(previous_events["units"] or 0)
             units_to_reverse=target_reversed-already_reversed
-            credit=one(conn,"SELECT * FROM ai_credit_accounts WHERE workspace_id=? AND user_id=?",(order["workspace_id"],order["user_id"]))
-            if units_to_reverse>0 and credit:
-                units_deducted=min(int(credit["balance_units"]),units_to_reverse)
-                if units_deducted>0:
-                    balance=credit["balance_units"]-units_deducted
-                    conn.execute("UPDATE ai_credit_accounts SET balance_units=?,updated_at=? WHERE id=?",(balance,now(),credit["id"]))
+            if units_to_reverse>0:
+                try:
+                    units_deducted=revoke_purchase_credits(conn,workspace_id=order["workspace_id"],user_id=order["user_id"],
+                        order_id=order["id"],units=units_to_reverse)
+                    balance=one(conn,"SELECT balance_units FROM ai_credit_accounts WHERE workspace_id=? AND user_id=?",
+                        (order["workspace_id"],order["user_id"]))["balance_units"]
                     conn.execute("INSERT INTO ai_credit_events(id,workspace_id,user_id,event_type,units,balance_after,order_id,idempotency_key,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
                         (uid(),order["workspace_id"],order["user_id"],"refund_reversal",units_deducted,balance,order["id"],"whop-credit-refund:"+refund_id,now()))
-                if units_deducted<units_to_reverse:
+                except CreditError:
                     credit_reconciliation=True
-            elif units_to_reverse>0:
-                credit_reconciliation=True
 
         conn.execute("INSERT INTO billing_refunds(id,provider_refund_id,order_id,amount_minor,currency,status,created_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(provider_refund_id) DO UPDATE SET amount_minor=excluded.amount_minor,status=excluded.status",
             (uid(),refund_id,order["id"],refund_minor,"USD","succeeded",now()))
@@ -2356,11 +2378,13 @@ async def whop_webhook(request: Request):
 def ai_credit_balance(workspace_id: str, user=Depends(get_user)):
     with connect() as conn:
         member_workspace(conn,user["id"],workspace_id)
+        expire_credit_lots(conn,workspace_id=workspace_id,user_id=user["id"])
         account=one(conn,"SELECT balance_units,updated_at FROM ai_credit_accounts WHERE workspace_id=? AND user_id=?",(workspace_id,user["id"]))
         reservations=many(conn,"SELECT request_id,reserved_micro_usd,captured_micro_usd,released_micro_usd,status,created_at,settled_at FROM ai_credit_reservations WHERE workspace_id=? AND user_id=? ORDER BY created_at DESC LIMIT 50",(workspace_id,user["id"]))
+        credit_lots=many(conn,"SELECT source_type,granted_units,remaining_units,expires_at,created_at FROM ai_credit_lots WHERE workspace_id=? AND user_id=? AND remaining_units>0 ORDER BY expires_at,created_at",(workspace_id,user["id"]))
         return {"workspace_id":workspace_id,"available_micro_usd":int(account["balance_units"]) if account else 0,
                 "credit_unit":"1 unit = 1 micro-USD","currency":"USD","updated_at":account["updated_at"] if account else None,
-                "reservations":reservations,
+                "reservations":reservations,"credit_lots":credit_lots,
                 "note":"Prepaid credits are service-use entitlements, not cash, stored value, or transferable balances. Uncertain provider outcomes remain held for reconciliation."}
 
 
