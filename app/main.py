@@ -706,8 +706,7 @@ def admin_worker_health(workspace_id: str, user=Depends(get_user)):
     with connect() as conn:
         ws=member_workspace(conn,user["id"],workspace_id)
         owner_required(ws)
-        rows=many(conn,"SELECT worker_id,status,started_at,last_seen_at,jobs_completed,jobs_failed,last_error_code,updated_at "
-                       "FROM agent_worker_heartbeats ORDER BY last_seen_at DESC,worker_id")
+        rows=list_worker_heartbeats()
         return {"workers":rows,"note":"Worker status is global process telemetry; job payloads and tenant data are not exposed."}
 
 
