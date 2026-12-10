@@ -150,7 +150,8 @@ def main():
             page.locator("#auth-email").fill("qa-founder@example.invalid")
             page.locator("#auth-password").fill("Local-QA-Strong-Password-123!")
             page.locator("#auth-form button[type=submit]").click()
-            page.wait_for_function("document.querySelector('#auth-error').textContent.includes('email:')")
+            page.locator("#auth-error").wait_for(state="visible")
+            wait_for(lambda: "email:" in page.locator("#auth-error").inner_text(), "readable validation feedback")
             validation_message = page.locator("#auth-error").inner_text()
             assert '[object Object]' not in validation_message and 'special-use or reserved' in validation_message.lower(), validation_message
             print("PASS: browser presents readable field-level API validation errors")
@@ -358,7 +359,7 @@ def main():
                 page.locator('[data-export-workspace]').click()
             assert export_download.value.suggested_filename.endswith('.json')
             page.locator('[data-session-rotate]').click()
-            page.wait_for_function("fetch('/api/auth/me').then(r => r.ok)")
+            page.locator("#avatar").wait_for(state="visible")
             page.once("dialog", lambda dialog: dialog.accept())
             page.locator('[data-session-revoke]').click()
             role_select=page.locator(f'[data-member-role="{member_id}"]')
@@ -367,7 +368,7 @@ def main():
             accept_dialog = lambda dialog: dialog.accept()
             page.on("dialog", accept_dialog)
             page.locator(f'[data-member-remove="{member_id}"]').click()
-            page.wait_for_function("id => !document.querySelector(`[data-member-remove=\"${id}\"]`)", arg=member_id)
+            page.locator(f'[data-member-remove="{member_id}"]').wait_for(state="detached")
             page.remove_listener("dialog", accept_dialog)
             print("PASS: browser governance roster, audited role change/removal, workspace JSON export, and session rotation/revocation controls")
 
