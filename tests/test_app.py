@@ -1386,6 +1386,7 @@ def test_whop_payout_allocation_posts_balanced_workspace_ledger_and_is_idempoten
     monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers:event)
     assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":event["id"]}).status_code==200
     monkeypatch.setenv("MIFOUNDERS_FINANCE_ADMIN_KEY","a"*48)
+    monkeypatch.setenv("MIFOUNDERS_FINANCE_ADMIN_USER_ID",user_id)
     headers={"X-Mifounders-Finance-Admin":"a"*48}
     matched=client.post("/api/admin/billing/payouts/wdrl_alloc_1/reconcile",json={"bank_reference":"BANK-ALLOC-001","bank_amount_minor":970},headers=headers)
     assert matched.status_code==200
