@@ -1309,3 +1309,23 @@ def test_finance_dashboard_returns_real_empty_state_without_fake_metrics(client)
     assert body["ai_provider_cost_micro_usd"]==0
     assert body["outstanding_ai_credit_units"]==0
     assert "not GAAP profit" in body["accounting_note"]
+
+
+def test_whop_subscription_renewal_creates_a_distinct_receipt_and_journal(client,monkeypatch):
+    from app import main as main_module
+    registered=register(client,"billing-renewal@example.com")
+    wid=registered["workspace_id"]
+    with connect() as conn: uid=conn.execute("SELECT id FROM users WHERE email='billing-renewal@example.com'").fetchone()["id"]
+    order_id=str(uuid.uuid4())
+    with connect() as conn:
+        conn.execute("INSERT INTO billing_orders(id,workspace_id,user_id,order_type,product_key,amount_minor,currency,credit_units,status,idempotency_key,metadata_json,created_at,updated_at) VALUES(?,?,?,?,?,0,'USD',0,'checkout_created',?,'{}','2026-12-10','2026-12-10')",
+            (order_id,wid,uid,"subscription","founder_monthly","whop-renewal-root"))
+    for event_id,payment_id in [("msg_initial","pay_initial"),("msg_renewal","pay_renewal")]:
+        event={"id":event_id,"type":"payment.succeeded","data":{"id":payment_id,"amount":"15.00","currency":"usd","decimals":2,"membership_id":"mem_renewal","metadata":{"mifounders_order_id":order_id}}}
+        monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers,event=event:event)
+        response=client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":event_id})
+        assert response.status_code==200 and response.json()["outcome"]=="processed"
+    with connect() as conn:
+        orders=conn.execute("SELECT COUNT(*) AS n,SUM(amount_minor) AS total FROM billing_orders WHERE workspace_id=? AND status='paid'",(wid,)).fetchone()
+        entries=conn.execute("SELECT COUNT(*) AS n FROM finance_journal_entries WHERE workspace_id=? AND source_type='whop_payment'",(wid,)).fetchone()
+    assert orders["n"]==2 and orders["total"]==3000 and entries["n"]==2
