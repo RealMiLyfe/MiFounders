@@ -2525,28 +2525,28 @@ def admin_allocate_whop_payout(payout_id: str, body: dict, _operator=Depends(req
             fees=item["fee"]+item["markup"] if workspace_bears_fees else 0
             net=item["gross"]-fees if inclusive else item["gross"]
             clearing_credit=item["gross"] if inclusive or not workspace_bears_fees else item["gross"]+fees
-            workspace_totals.setdefault(order["workspace_id"],{"actor_id":order["user_id"],"clearing_credit":0})
+            workspace_totals.setdefault(order["workspace_id"],{"clearing_credit":0})
             workspace_totals[order["workspace_id"]]["clearing_credit"]+=clearing_credit
             prepared.append((item,order,net,clearing_credit,fees))
         for workspace_id,total in workspace_totals.items():
-            clearing=_ledger_account(conn,workspace_id,"1010","Whop processor clearing","asset",total["actor_id"])
+            clearing=_ledger_account(conn,workspace_id,"1010","Whop processor clearing","asset",None)
             balance=one(conn,"SELECT COALESCE(SUM(l.debit_minor-l.credit_minor),0) AS amount FROM finance_journal_lines l WHERE l.workspace_id=? AND l.account_id=?",(workspace_id,clearing))
             if int(balance["amount"] or 0)<total["clearing_credit"]:
                 raise HTTPException(409,"Workspace processor-clearing balance is insufficient for this allocation.")
         posted=[]
         for item,order,net,clearing_credit,fees in prepared:
             wid=order["workspace_id"]; actor=order["user_id"]
-            clearing=_ledger_account(conn,wid,"1010","Whop processor clearing","asset",actor)
-            bank=_ledger_account(conn,wid,"1000","Bank cash","asset",actor)
+            clearing=_ledger_account(conn,wid,"1010","Whop processor clearing","asset",None)
+            bank=_ledger_account(conn,wid,"1000","Bank cash","asset",None)
             lines=[{"account_id":bank,"debit_minor":net,"credit_minor":0,"memo":"Matched Whop withdrawal deposit"}]
             if item["fee"] and workspace_bears_fees:
-                fee_account=_ledger_account(conn,wid,"5200","Processor withdrawal fee expense","expense",actor)
+                fee_account=_ledger_account(conn,wid,"5200","Processor withdrawal fee expense","expense",None)
                 lines.append({"account_id":fee_account,"debit_minor":item["fee"],"credit_minor":0,"memo":"Whop withdrawal fee"})
             if item["markup"] and workspace_bears_fees:
-                markup_account=_ledger_account(conn,wid,"5210","Processor withdrawal markup expense","expense",actor)
+                markup_account=_ledger_account(conn,wid,"5210","Processor withdrawal markup expense","expense",None)
                 lines.append({"account_id":markup_account,"debit_minor":item["markup"],"credit_minor":0,"memo":"Whop withdrawal markup"})
             lines.append({"account_id":clearing,"debit_minor":0,"credit_minor":clearing_credit,"memo":"Clear allocated Whop payment balance"})
-            entry=post_journal_entry(conn,workspace_id=wid,actor_id=actor,source_type="whop_payout_allocation",
+            entry=post_journal_entry(conn,workspace_id=wid,actor_id=None,source_type="whop_payout_allocation",
                 source_id=payout_id+":"+order["id"],idempotency_key="whop-payout-allocation:"+payout_id+":"+order["id"],
                 description="Allocate matched Whop withdrawal "+payout_id,currency="USD",lines=lines)
             allocation_id=uid()
