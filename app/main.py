@@ -2136,7 +2136,7 @@ def _process_whop_event(conn, event):
         if original:
             reverse_journal_entry(conn,workspace_id=order["workspace_id"],actor_id=order["user_id"],entry_id=original["id"],
                 idempotency_key="whop-refund:"+refund_id,reason="Full Whop refund")
-        conn.execute("INSERT INTO billing_refunds(id,provider_refund_id,order_id,amount_minor,currency,status,created_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(provider_refund_id) DO NOTHING",
+        conn.execute("INSERT INTO billing_refunds(id,provider_refund_id,order_id,amount_minor,currency,status,created_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(provider_refund_id) DO UPDATE SET amount_minor=excluded.amount_minor,status=excluded.status",
             (uid(),refund_id,order["id"],refund_minor,"USD","succeeded",now()))
         conn.execute("UPDATE billing_orders SET status='refunded',updated_at=? WHERE id=?",(now(),order["id"]))
         if order["order_type"]=="subscription" and order["whop_membership_id"]:
