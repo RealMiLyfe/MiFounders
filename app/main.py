@@ -2261,11 +2261,11 @@ def _process_whop_event(conn, event):
             recon_status=("awaiting_bank_match" if net_minor is not None else "reconciliation_required") if completed and event_type!="payout.reversed" else ("reconciliation_required" if event_type=="payout.reversed" else "pending")
         except (ValueError,InvalidOperation,TypeError):
             payout_minor=None; fee_minor=None; markup_fee_minor=None; net_minor=None
-            fee_paid_by=None; payout_currency=amount_currency; recon_status="reconciliation_required"
+            fee_paid_by=None; fee_type=None; payout_currency=amount_currency; recon_status="reconciliation_required"
         payout_status="reversed" if event_type=="payout.reversed" else str(data.get("status","pending")).lower()
         conn.execute(
-            "INSERT INTO billing_payouts(id,whop_payout_id,amount_minor,currency,status,reconciliation_status,fee_minor,markup_fee_minor,net_amount_minor,fee_paid_by,payout_request_id,trace_code,status_detail,created_at,updated_at) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(whop_payout_id) DO UPDATE SET "
+            "INSERT INTO billing_payouts(id,whop_payout_id,amount_minor,currency,status,reconciliation_status,fee_minor,markup_fee_minor,net_amount_minor,fee_paid_by,fee_type,payout_request_id,trace_code,status_detail,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(whop_payout_id) DO UPDATE SET "
             "amount_minor=excluded.amount_minor,currency=excluded.currency,status=excluded.status,fee_minor=excluded.fee_minor,"
             "markup_fee_minor=excluded.markup_fee_minor,net_amount_minor=excluded.net_amount_minor,fee_paid_by=excluded.fee_paid_by,fee_type=excluded.fee_type,"
             "payout_request_id=excluded.payout_request_id,trace_code=excluded.trace_code,status_detail=excluded.status_detail,"
