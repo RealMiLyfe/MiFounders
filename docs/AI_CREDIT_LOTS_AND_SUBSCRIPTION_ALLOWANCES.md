@@ -5,7 +5,7 @@
 
 ## Credit lots
 
-Migration 0028 adds source-attributed lots for purchased credits, subscription allowances, and operator-issued manual credits. Existing pooled balances are migrated to a non-expiring legacy lot without inventing their original source. New reservations allocate lots in deterministic earliest-expiry-first order; non-expiring lots are consumed after expiring lots.
+Migration 0028 adds source-attributed lots for purchased credits, subscription allowances, and operator-issued manual credits. Existing pooled balances are migrated to a non-expiring legacy lot without inventing their original source. Reservations that were already in flight before migration have no lot allocation; if settlement releases unused units, those units are restored into a new legacy lot so the aggregate account and source-lot totals remain reconciled. New reservations allocate lots in deterministic earliest-expiry-first order; non-expiring lots are consumed after expiring lots.
 
 Each reservation stores its lot allocations and allocation sequence. Settlement captures actual usage against the same lots and restores unused amounts to their original source lot. A lot expiring while a request is in flight does not become spendable again when the reservation settles. Unreserved expired balances are removed before balance reads and new reservations.
 
