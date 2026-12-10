@@ -11,17 +11,18 @@ MiFounders is an independent product codebase and does not depend on MiLyfe runt
 - Central allowlisted tool registry. Current executable tools are deterministic division workflow draft preparation and approved task creation inside the same workspace.
 - Idempotent tool execution receipts are committed atomically with task writes; job lifecycle events use a per-job SHA-256 hash chain and have an authenticated verification endpoint.
 - Docker Compose staging stack for PostgreSQL 17, API, and worker; staging preflight rejects missing PostgreSQL, weak secrets, insecure cookies, or a non-HTTPS public origin.
-- FIN-1/FIN-2 foundation: workspace-scoped double-entry ledger, reversals, hash-chained finance audit events, model price versions, integer micro-USD usage metering, workspace/platform budget reservations, and authenticated finance/usage APIs. Whop is the selected payment processor; its checkout/webhook integration remains pending.
+- FIN-1/FIN-2 foundation: workspace-scoped double-entry ledger, reversals, hash-chained finance audit events, model price versions, integer micro-USD usage metering, workspace/platform budget reservations, and authenticated finance/usage APIs.
+- Metered LiteLLM Proxy adapter for planning previews: reserve-before-dispatch, provider usage settlement, workspace/platform budget enforcement, and held reservations for uncertain outcomes. Provider execution remains disabled unless an operator configures an approved model/price, private HTTPS proxy, scoped virtual key, and active budgets.
 
 ## Execution limitations
 
-The division workflow draft tool is deterministic and does not call an LLM. Task creation is the only current business-data write available to the worker. No email, external APIs, CRM outreach, public publishing, payments, live billing, filesystem or shell tools, or permission changes are enabled. The model gateway is hard-disabled until its provider dispatch path is connected to FIN-2 budget reservation and usage settlement. The worker must be explicitly enabled in its own service.
+The division workflow draft tool is deterministic and does not call an LLM. Task creation is the only current business-data write available to the worker. No email, external APIs, CRM outreach, public publishing, payments, live billing, filesystem or shell tools, or permission changes are enabled. Whop is the selected payment processor, but its checkout, webhook, subscription, refund, and payout flows remain unimplemented. The worker must be explicitly enabled in its own service.
 
 ## Run locally
 
 PowerShell:
     py -m venv .venv
-    .venv\Scripts\Activate.ps1
+    .venv\\Scripts\\Activate.ps1
     python -m pip install -r requirements.txt
     uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 
