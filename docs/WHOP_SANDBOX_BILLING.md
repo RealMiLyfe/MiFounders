@@ -61,6 +61,9 @@ Subscribe to:
 - `refund.updated`
 - `dispute.created`
 - `dispute.updated`
+- `payout.created`
+- `payout.updated`
+- `payout.reversed`
 
 Whop requires a publicly reachable HTTPS endpoint. It retries failed deliveries and may deliver the same event more than once. The route verifies the exact raw body and returns promptly; event processing is limited to local DB operations.
 
@@ -70,7 +73,7 @@ Whop requires a publicly reachable HTTPS endpoint. It retries failed deliveries 
 - Gross payment is posted to a Whop processor-clearing asset account. Subscription, AI-credit and service receipts are credited to separate deferred liability accounts. Revenue recognition is intentionally not inferred from a payment.
 - Full successful refunds reverse the original journal entry. Partial refunds are not automatically posted yet; they remain visible as reconciliation exceptions.
 - Disputes are not treated as refunds. They suspend entitlement and remain an open financial exception until a final resolution is received and mapped.
-- Whop payout/deposit events, fees, payout batches, and bank-statement reconciliation are not yet implemented. Processor-clearing balances must not be represented as cash available in a bank account.
+- Whop payout events are now recorded in an account-level payout register. Operators can compare a payout amount with a bank-statement amount/reference and mark a matching record. Mismatches remain visible. Payout-to-workspace allocation, processor fees, deposit events, and payout GL transfer postings remain unimplemented because a single payout may aggregate multiple workspaces. Processor-clearing balances must not be represented as cash available in a bank account.
 - AI credit grants are recorded but cannot yet be spent. The credit-to-dollar/usage conversion, reservation, capture, release, expiration, and refund-after-spend policy still need approval.
 - Provider usage remains exact in the FIN-2 micro-USD subsidiary meter. Settled provider cost also posts to the double-entry GL in USD cents, rounded half-up per request; sub-half-cent values remain exact in the meter and do not create a one-cent minimum expense.
 - Dashboard contribution is explicitly a management estimate, not GAAP profit. It excludes processor fees, taxes, hosting, support, other operating costs, and deferred revenue recognition.
