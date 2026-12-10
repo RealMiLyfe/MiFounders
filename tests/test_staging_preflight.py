@@ -7,7 +7,7 @@ from app import staging_preflight as preflight
 def valid_env(monkeypatch):
     values = {
         "MIFOUNDERS_DATABASE_URL": "postgresql://mifounders:long-db-password@db.internal:5432/mifounders",
-        "MIFOUNDERS_SECRET_KEY": "aB3!dE6@gH9#jK2$mN5%pQ8&rT1*xW4-zC7+fL0=vS3?yU6",
+        "MIFOUNDERS_SECRET_KEY": "aB3!dE6@gH9#jK2$mN5%pQ8&rT1*xW4-zC7+fL0=vS3?yU6k",
         "MIFOUNDERS_PUBLIC_BASE_URL": "https://staging.mifounders.example.net",
         "MIFOUNDERS_COOKIE_SECURE": "true",
         "MIFOUNDERS_ENV": "staging",
