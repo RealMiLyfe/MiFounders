@@ -112,6 +112,11 @@ def post_ai_provider_expense(conn, *, workspace_id, actor_id, request_id, actual
     if not has_request:
         total_micro=actual_micro_usd
 
+    # Serialize first-time account creation and the workspace accrual calculation
+    # on PostgreSQL. SQLite's write transaction already serializes writers.
+    if getattr(conn,"is_postgres",False):
+        conn.execute("SELECT id FROM workspaces WHERE id=? FOR UPDATE",(workspace_id,)).fetchone()
+
     def account(code,name,kind):
         row=conn.execute("SELECT id FROM finance_accounts WHERE workspace_id=? AND code=? AND currency='USD'",(workspace_id,code)).fetchone()
         if row: return row["id"]
@@ -119,10 +124,6 @@ def post_ai_provider_expense(conn, *, workspace_id, actor_id, request_id, actual
 
     expense=account("5100","AI model inference expense","expense")
     payable=account("2100","Accrued AI provider payable","liability")
-    # Serialize workspace-level accrual calculation on PostgreSQL. SQLite's
-    # write transaction already serializes writers.
-    if getattr(conn,"is_postgres",False):
-        conn.execute("SELECT id FROM workspaces WHERE id=? FOR UPDATE",(workspace_id,)).fetchone()
     posted=conn.execute(
         "SELECT COALESCE(SUM(l.debit_minor-l.credit_minor),0) AS total FROM finance_journal_lines l "
         "JOIN finance_journal_entries e ON e.id=l.entry_id WHERE l.workspace_id=? AND l.account_id=?",
