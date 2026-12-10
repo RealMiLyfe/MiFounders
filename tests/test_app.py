@@ -49,7 +49,7 @@ def register(c, email="founder@example.com"):
 
 def test_health_and_auth_workspace(client):
     assert client.get('/health').json()['version']=='0.9.0-dev'
-    ready=client.get('/ready'); assert ready.status_code==200 and ready.json()['status']=='ready' and ready.json()['migrations_applied']==24
+    ready=client.get('/ready'); assert ready.status_code==200 and ready.json()['status']=='ready' and ready.json()['migrations_applied']==25
     data=register(client)
     me=client.get('/api/auth/me').json()
     assert me['user']['email']=='founder@example.com'
@@ -1362,6 +1362,45 @@ def test_whop_payout_event_is_tracked_and_reconciled_against_bank_evidence(clien
     assert (payout["amount_minor"],payout["fee_minor"],payout["markup_fee_minor"],payout["net_amount_minor"],payout["fee_paid_by"],payout["fee_type"],payout["payout_request_id"],payout["trace_code"])==(4250,25,5,4220,None,"inclusive","cofr_sandbox_1","021000021234567")
     good=client.post("/api/admin/billing/payouts/po_sandbox_1/reconcile",json={"bank_reference":"BANK-REF-002","bank_amount_minor":4220},headers={"X-Mifounders-Finance-Admin":"a"*48})
     assert good.status_code==200 and good.json()["reconciliation_status"]=="matched"
+
+
+
+
+def test_whop_payout_allocation_posts_balanced_workspace_ledger_and_is_idempotent(client,monkeypatch):
+    from app import main as main_module
+    from app.db import connect
+    registered=register(client,"payout-allocation@example.com")
+    wid=registered["workspace_id"]
+    with connect() as conn:
+        user_id=conn.execute("SELECT id FROM users WHERE email='payout-allocation@example.com'").fetchone()["id"]
+    order_id=str(uuid.uuid4())
+    with connect() as conn:
+        conn.execute("INSERT INTO billing_orders(id,workspace_id,user_id,order_type,product_key,amount_minor,currency,credit_units,status,idempotency_key,metadata_json,created_at,updated_at) VALUES(?,?,?,?,?,0,'USD',0,'checkout_created',?,'{}','2026-12-10','2026-12-10')",
+            (order_id,wid,user_id,"service","service_checkout","payout-allocation-order"))
+    payment={"id":"pay_alloc_1","amount":"10.00","currency":"usd","decimals":2,"metadata":{"mifounders_order_id":order_id}}
+    event={"id":"msg_alloc_payment","type":"payment.succeeded","data":payment}
+    monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers:event)
+    assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":event["id"]}).status_code==200
+    payout={"id":"wdrl_alloc_1","status":"completed","amount":"10.00","currency":"usd","fee_amount":"0.25","markup_fee":"0.05","fee_type":"inclusive"}
+    event={"id":"msg_alloc_payout","type":"payout.updated","data":payout}
+    monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers:event)
+    assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":event["id"]}).status_code==200
+    monkeypatch.setenv("MIFOUNDERS_FINANCE_ADMIN_KEY","a"*48)
+    headers={"X-Mifounders-Finance-Admin":"a"*48}
+    matched=client.post("/api/admin/billing/payouts/wdrl_alloc_1/reconcile",json={"bank_reference":"BANK-ALLOC-001","bank_amount_minor":970},headers=headers)
+    assert matched.status_code==200
+    body={"allocations":[{"order_id":order_id,"gross_amount_minor":1000,"fee_minor":25,"markup_fee_minor":5}]}
+    allocated=client.post("/api/admin/billing/payouts/wdrl_alloc_1/allocate",json=body,headers=headers)
+    assert allocated.status_code==200 and allocated.json()["allocated"] is True
+    replay=client.post("/api/admin/billing/payouts/wdrl_alloc_1/allocate",json=body,headers=headers)
+    assert replay.status_code==200 and replay.json()["idempotent_replay"] is True
+    with connect() as conn:
+        rows=conn.execute("SELECT a.gross_amount_minor,a.fee_minor,a.markup_fee_minor,a.net_amount_minor,e.source_type,e.status FROM billing_payout_allocations a JOIN finance_journal_entries e ON e.id=a.journal_entry_id WHERE a.whop_payout_id='wdrl_alloc_1'").fetchall()
+        lines=conn.execute("SELECT a.code,l.debit_minor,l.credit_minor FROM finance_journal_lines l JOIN finance_accounts a ON a.id=l.account_id WHERE l.entry_id=(SELECT journal_entry_id FROM billing_payout_allocations WHERE whop_payout_id='wdrl_alloc_1') ORDER BY a.code").fetchall()
+        payout=conn.execute("SELECT allocated_gross_minor,allocated_at FROM billing_payouts WHERE whop_payout_id='wdrl_alloc_1'").fetchone()
+    assert len(rows)==1 and (rows[0]["gross_amount_minor"],rows[0]["fee_minor"],rows[0]["markup_fee_minor"],rows[0]["net_amount_minor"],rows[0]["source_type"],rows[0]["status"])==(1000,25,5,970,"whop_payout_allocation","posted")
+    assert [(x["code"],x["debit_minor"],x["credit_minor"]) for x in lines]==[("1000",970,0),("1010",0,1000),("5200",25,0),("5210",5,0)]
+    assert payout["allocated_gross_minor"]==1000 and payout["allocated_at"]
 
 
 
