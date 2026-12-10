@@ -19,6 +19,8 @@ def api_base() -> str:
     return "https://sandbox-api.whop.com/api/v1" if environment()=="sandbox" else "https://api.whop.com/api/v1"
 
 def create_checkout(*, variant_id: str, order_id: str, user_id: str, redirect_url: str, idempotency_key: str) -> dict:
+    if environment()!="sandbox":
+        raise WhopBillingError("This integration is sandbox-only; production checkout is locked.")
     if not configured():
         raise WhopBillingError("Whop is not configured; add sandbox credentials to the deployment secret manager.")
     if not variant_id.startswith("plan_"):
