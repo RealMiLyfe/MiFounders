@@ -1369,3 +1369,29 @@ def test_whop_receipts_roll_up_by_venture_in_financial_dashboard(client,monkeypa
     dashboard=client.get("/api/finance/dashboard",params={"workspace_id":wid}).json()
     row=next(x for x in dashboard["venture_profitability"] if x["venture_id"]==venture_id)
     assert row["gross_cash_receipts_minor"]==12500 and row["net_cash_receipts_minor"]==12500
+
+
+def test_whop_ai_credit_purchase_grants_balance_and_full_refund_reverses_it(client,monkeypatch):
+    from app import main as main_module
+    registered=register(client,"ai-credit-buyer@example.com")
+    wid=registered["workspace_id"]
+    with connect() as conn: uid=conn.execute("SELECT id FROM users WHERE email='ai-credit-buyer@example.com'").fetchone()["id"]
+    order_id=str(uuid.uuid4())
+    with connect() as conn:
+        conn.execute("INSERT INTO billing_orders(id,workspace_id,user_id,order_type,product_key,amount_minor,currency,credit_units,status,idempotency_key,metadata_json,created_at,updated_at) VALUES(?,?,?,?,?,0,'USD',5000,'checkout_created',?,'{}','2026-12-10','2026-12-10')",
+            (order_id,wid,uid,"ai_credits","ai_credits_small","credit-purchase-test"))
+    payment={"id":"pay_credit_purchase","amount":"5.00","currency":"usd","decimals":2,"metadata":{"mifounders_order_id":order_id}}
+    event={"id":"msg_credit_payment","type":"payment.succeeded","data":payment}
+    monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers:event)
+    assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":"msg_credit_payment"}).json()["outcome"]=="processed"
+    with connect() as conn:
+        balance=conn.execute("SELECT balance_units FROM ai_credit_accounts WHERE workspace_id=? AND user_id=?",(wid,uid)).fetchone()["balance_units"]
+    assert balance==5000
+    event={"id":"msg_credit_refund","type":"refund.created","data":{"id":"rf_credit","payment_id":"pay_credit_purchase","amount":{"amount":"5.00","currency":"usd","decimals":2},"status":"succeeded"}}
+    monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers:event)
+    assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":"msg_credit_refund"}).json()["outcome"]=="processed"
+    with connect() as conn:
+        balance=conn.execute("SELECT balance_units FROM ai_credit_accounts WHERE workspace_id=? AND user_id=?",(wid,uid)).fetchone()["balance_units"]
+        grants=conn.execute("SELECT COUNT(*) AS n FROM ai_credit_events WHERE workspace_id=? AND event_type='purchase_grant'",(wid,)).fetchone()["n"]
+        reversals=conn.execute("SELECT COUNT(*) AS n FROM ai_credit_events WHERE workspace_id=? AND event_type='refund_reversal'",(wid,)).fetchone()["n"]
+    assert balance==0 and grants==1 and reversals==1
