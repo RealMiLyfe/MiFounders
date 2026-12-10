@@ -331,7 +331,7 @@ def main():
             page.locator('#mf-email').fill('casey-contact@example.test')
             page.locator('#mf-company').fill('Local QA Studio')
             page.locator('#modal-submit').click()
-            page.get_by_text('Casey QA Contact').wait_for()
+            page.get_by_text('Casey QA Contact', exact=True).wait_for()
             page.locator('[data-action="new-opportunity"]').click()
             page.locator('#mf-name').fill('QA pilot engagement')
             page.locator('#mf-contact').select_option(label='Casey QA Contact')
