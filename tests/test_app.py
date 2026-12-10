@@ -1207,7 +1207,7 @@ def test_initial_provider_catalog_is_seeded_disabled_and_unapproved(client):
     assert len(models) == 9
     # The corrected OpenAI economy rate is a new immutable price version;
     # the superseded seed price remains for historical usage reconciliation.
-    assert len(prices) == 19
+    assert len(prices) == 21
     by_price_id = {row["id"]: row for row in prices}
     assert by_price_id["price-openai-economy"]["effective_to"] is not None
     corrected = by_price_id["price-openai-economy-20261210-v2"]
