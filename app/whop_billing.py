@@ -13,7 +13,7 @@ def environment() -> str:
     return value
 
 def configured() -> bool:
-    return bool(os.getenv("WHOP_API_KEY","").strip() and os.getenv("WHOP_ACCOUNT_ID","").strip())
+    return bool(os.getenv("WHOP_API_KEY","").strip() and os.getenv("WHOP_ACCOUNT_ID","").strip() and os.getenv("WHOP_WEBHOOK_SECRET","").strip())
 
 def api_base() -> str:
     return "https://sandbox-api.whop.com/api/v1" if environment()=="sandbox" else "https://api.whop.com/api/v1"
