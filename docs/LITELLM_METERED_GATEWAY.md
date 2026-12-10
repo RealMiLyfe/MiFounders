@@ -1,0 +1,68 @@
+# MiFounders LiteLLM Metered Gateway
+
+**Status:** adapter implemented; CI validation pending; provider execution remains opt-in and credential-gated.  
+**Scope:** MiFounders only.
+
+## Selected architecture
+
+MiFounders calls a separately operated LiteLLM Proxy over HTTPS. LiteLLM normalizes the three selected provider APIs (OpenAI, Anthropic, Google); the MiFounders application owns the authoritative financial controls.
+
+- MiFounders app/planning_gateway.py validates the enabled catalog alias and current price version.
+- Before dispatch, it reserves the estimated maximum cost against every active current-period workspace and global platform budget through app/ai_cost_meter.py.
+- It commits the reservation before making the network request.
+- It sends the request to the configured LiteLLM Proxy alias using a scoped proxy key, never a provider key or LiteLLM master key.
+- It requires provider-reported prompt and completion token usage and settles the FIN-2 request from the stored MiFounders price version.
+- If the call outcome or usage is uncertain, it marks the request unreconciled and leaves the reservation held. It never releases a reservation after dispatch may have reached the provider.
+- The user, workspace, model, price version, task class, and token usage are stored in FIN-2 records. Venture/agent/workflow attribution remains null for the current planning-preview endpoint because that endpoint has no venture or agent context.
+
+## Configuration
+
+All variables are optional; AI remains off unless the full set is configured:
+
+- MIFOUNDERS_AI_ENABLED=false — keep false until the deployment has a verified LiteLLM endpoint, provider credentials, enabled model catalog row, current price version, and active workspace/platform budgets.
+- MIFOUNDERS_MODEL_BASE_URL=https://<private-litellm-host>/v1 — HTTPS LiteLLM Proxy base URL. No public arbitrary endpoint and no redirects.
+- MIFOUNDERS_MODEL_API_KEY — a least-privilege LiteLLM virtual key restricted to approved aliases. Do not use LITELLM_MASTER_KEY.
+- MIFOUNDERS_MODEL_NAME — exact LiteLLM alias; it must match model_catalog.model_name.
+- MIFOUNDERS_MODEL_ID — MiFounders model_catalog.id.
+- MIFOUNDERS_MODEL_PRICE_VERSION_ID — current, operator-approved MiFounders price version.
+- MIFOUNDERS_MODEL_TIMEOUT_SECONDS=12
+- MIFOUNDERS_AI_DAILY_LIMIT=5 — additional per-user planning request throttle; not a spending budget.
+
+Provider API keys belong only in the LiteLLM Proxy secret store. Keep them out of MiFounders API/worker containers, source control, logs, and chat. Do not pass the LiteLLM master key to the MiFounders application.
+
+The model catalog row must be enabled by an authorized operator and the price version must be effective now. Both a matching active workspace budget and global platform budget are mandatory. Missing/expired budgets, disabled models, missing price versions, or an unconfigured proxy fail closed.
+
+## LiteLLM proxy deployment
+
+Use the official container image ghcr.io/berriai/litellm:v1.113.0 as the evaluated baseline. Pin the image tag (or digest after pulling), verify its published cosign signature, and review release notes before upgrades. The proxy should have its own managed PostgreSQL database for virtual keys and configuration; do not couple LiteLLM schema migrations to MiFounders' database. Keep its management API private.
+
+The checked-in litellm.config.example.yaml is a template only. Replace all provider model ID placeholders with exact supported IDs from the corresponding provider account and configure provider keys in the proxy's secret manager before deploying. The three provider aliases are intentionally separate; do not load-balance across models with different quality characteristics until MiFounders evaluations demonstrate equivalent task quality.
+
+LiteLLM's model cost map is useful for diagnostics, but it is not authoritative for MiFounders financial enforcement. MiFounders' versioned price table and integer micro-USD meter remain the source of truth. Verify that every enabled alias has a corresponding approved MiFounders price version. A missing or zero LiteLLM cost-map price must never be interpreted as a free model.
+
+## Token cap and failure behavior
+
+The planning endpoint has a bounded 2,000-character objective and a fixed 900-token output cap. To avoid under-reserving across different tokenizers, the adapter reserves input capacity using the UTF-8 byte count of the system and user messages plus framing headroom. This is intentionally conservative; it can over-reserve, but cannot be used as an under-reserving estimate. Provider-reported usage settles the reservation after a successful response.
+
+Timeouts, transport errors, HTTP errors, missing usage, malformed usage, and settlement mismatches after dispatch are treated as uncertain outcomes. Their reservation remains held for manual/provider reconciliation. A retry using the same idempotency key is not dispatched again. This can temporarily tie up budget; that is preferable to silently releasing money that may have been charged.
+
+A successful provider response with malformed task JSON is still settled as billable usage before the planning preview is rejected.
+
+## Validation and release gates
+
+Automated tests cover:
+- Successful LiteLLM-compatible response, request attribution, reservation, and settlement.
+- Budget and model-catalog rejection before any network dispatch.
+- Timeout and missing-usage cases becoming unreconciled with reservations retained.
+- HTTPS endpoint enforcement and duplicate idempotency keys not causing a second dispatch.
+
+Before enabling this in staging:
+1. Run SQLite and PostgreSQL 17 suites and the Docker build on the exact branch head.
+2. Deploy LiteLLM with verified image signature, separate database, TLS, provider credentials, and least-privilege virtual key.
+3. Register each provider alias and verify the actual provider model ID.
+4. Seed MiFounders model catalog and price versions from current official provider price sheets; keep models disabled until verified.
+5. Configure active platform and workspace budgets.
+6. Run one low-cost staging request and verify provider receipt, prompt/completion usage, settlement, and budget balances end to end.
+7. Verify timeout/unknown outcomes stay held and have an operator reconciliation procedure.
+
+No provider call or live AI spend is performed by CI tests. No provider credentials are included in the repository.
