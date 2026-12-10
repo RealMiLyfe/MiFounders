@@ -63,7 +63,11 @@ LiteLLM's model cost map is useful for diagnostics, but it is not authoritative 
 
 ## Token cap and failure behavior
 
-Migration 0017 adds dispatch_started_at so a process crash between provider dispatch and settlement cannot turn a retry into a duplicate paid call. A reservation with no dispatch marker may be safely claimed; a marked request cannot be dispatched again.\n\nThe planning endpoint has a bounded 2,000-character objective and a fixed 900-token output cap. To avoid under-reserving across different tokenizers, the adapter reserves input capacity using the UTF-8 byte count of the system and user messages plus framing headroom. This is intentionally conservative; it can over-reserve, but cannot be used as an under-reserving estimate. Provider-reported usage settles the reservation after a successful response.
+Migration 0017 adds dispatch_started_at so a process crash between provider dispatch and settlement cannot turn a retry into a duplicate paid call. A reservation with no dispatch marker may be safely claimed; a marked request cannot be dispatched again.
+
+Migration 0019 records cached_input_tokens in the usage settlement. The adapter reads LiteLLM cached-token details and settles those tokens at the cached-input rate from the exact price version; if no cached-token count is returned, it charges all input at the normal input rate. If the cached rate is zero or unspecified, it falls back to the normal input rate. The reservation still covers the full input cap at the normal rate, so cache discounts reduce actual settlement without weakening the pre-call reserve.
+
+The planning endpoint has a bounded 2,000-character objective and a fixed 900-token output cap. To avoid under-reserving across different tokenizers, the adapter reserves input capacity using the UTF-8 byte count of the system and user messages plus framing headroom. This is intentionally conservative; it can over-reserve, but cannot be used as an under-reserving estimate. Provider-reported usage settles the reservation after a successful response.
 
 Timeouts, transport errors, HTTP errors, missing usage, malformed usage, and settlement mismatches after dispatch are treated as uncertain outcomes. Their reservation remains held for manual/provider reconciliation. A retry using the same idempotency key is not dispatched again. This can temporarily tie up budget; that is preferable to silently releasing money that may have been charged.
 
