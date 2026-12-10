@@ -1408,13 +1408,17 @@ def test_whop_payout_fee_type_derives_only_documented_net_cases(client,monkeypat
     from app import main as main_module
     from app.db import connect
     cases=[
-        ("exclusive","po_exclusive",1000,"awaiting_bank_match"),
-        ("unknown","po_unknown",None,"reconciliation_required"),
+        ("exclusive","po_exclusive",1000,"awaiting_bank_match",None,None),
+        ("unknown","po_unknown",None,"reconciliation_required",None,None),
+        ("inclusive","po_self",970,"awaiting_bank_match","self","9.70"),
+        ("exclusive","po_platform",1000,"awaiting_bank_match","platform","10.00"),
     ]
-    for fee_type,payout_id,expected_net,expected_status in cases:
-        event={"id":"msg_"+payout_id,"type":"payout.updated","data":{
-            "id":payout_id,"status":"completed","amount":"10.00","currency":"usd",
-            "fee_amount":"0.25","markup_fee":"0.05","fee_type":fee_type}}
+    for fee_type,payout_id,expected_net,expected_status,fee_paid_by,provider_net in cases:
+        data={"id":payout_id,"status":"completed","amount":"10.00","currency":"usd",
+              "fee_amount":"0.25","markup_fee":"0.05","fee_type":fee_type}
+        if fee_paid_by: data["fee_paid_by"]=fee_paid_by
+        if provider_net: data["net_amount"]=provider_net
+        event={"id":"msg_"+payout_id,"type":"payout.updated","data":data}
         monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers,event=event:event)
         response=client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":event["id"]})
         assert response.status_code==200
