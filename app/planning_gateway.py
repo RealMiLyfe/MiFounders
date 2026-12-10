@@ -111,9 +111,14 @@ def generate_plan(objective: str, *, workspace_id: str, user_id: str, idempotenc
                 price_version_id=config["price_version_id"], task_class="planning_preview",
                 input_tokens=input_token_cap, output_token_cap=output_token_cap, budget_ids=budget_ids,
             )
-            request_row = one(conn, "SELECT status FROM ai_model_requests WHERE id=?", (request_id,))
-            if not request_row or request_row["status"] != "reserved":
+            request_row = one(conn, "SELECT status,dispatch_started_at FROM ai_model_requests WHERE id=?", (request_id,))
+            if not request_row or request_row["status"] != "reserved" or request_row["dispatch_started_at"] is not None:
                 raise GatewayUnavailable("This idempotent AI request was already attempted; it will not be dispatched again")
+            dispatch_started = datetime.now(timezone.utc).isoformat()
+            claimed = conn.execute("UPDATE ai_model_requests SET dispatch_started_at=? WHERE id=? AND status='reserved' AND dispatch_started_at IS NULL",
+                                   (dispatch_started, request_id))
+            if claimed.rowcount != 1:
+                raise GatewayUnavailable("This idempotent AI request was already claimed for dispatch")
     except (MeterError, GatewayUnavailable) as exc:
         if isinstance(exc, GatewayUnavailable):
             raise
