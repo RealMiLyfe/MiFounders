@@ -2417,6 +2417,8 @@ def admin_reconcile_whop_payout(payout_id: str, body: dict, _operator=Depends(re
     with connect() as conn:
         payout=one(conn,"SELECT * FROM billing_payouts WHERE whop_payout_id=?",(payout_id,))
         if not payout: raise HTTPException(404,"Whop payout not found.")
+        if payout["status"] not in {"completed","paid","succeeded"}:
+            raise HTTPException(409,"Only completed payouts can be matched to a bank deposit.")
         if payout["net_amount_minor"] is None or payout["currency"]!="USD":
             raise HTTPException(409,"Payout net deposit/currency requires manual review; it cannot be auto-matched.")
         mismatch=payout["net_amount_minor"]!=bank_amount
