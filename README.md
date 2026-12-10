@@ -22,7 +22,7 @@ The division workflow draft tool is deterministic and does not call an LLM. Task
 
 PowerShell:
     py -m venv .venv
-    .venv\\Scripts\\Activate.ps1
+    .venv\Scripts\Activate.ps1
     python -m pip install -r requirements.txt
     uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 
