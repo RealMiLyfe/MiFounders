@@ -1344,6 +1344,12 @@ def test_whop_subscription_renewal_creates_a_distinct_receipt_and_journal(client
 def test_whop_payout_event_is_tracked_and_reconciled_against_bank_evidence(client,monkeypatch):
     from app import main as main_module
     monkeypatch.setenv("MIFOUNDERS_FINANCE_ADMIN_KEY","a"*48)
+    pending={"id":"msg_payout_pending","type":"payout.created","data":{"id":"po_sandbox_pending","status":"requested","amount":"10.00","currency":"usd","fee_amount":"0.00","markup_fee":"0.00","fee_paid_by":"self","net_amount":"10.00"}}
+    monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers:pending)
+    assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":"msg_payout_pending"}).status_code==200
+    blocked=client.post("/api/admin/billing/payouts/po_sandbox_pending/reconcile",json={"bank_reference":"BANK-PENDING-01","bank_amount_minor":1000},headers={"X-Mifounders-Finance-Admin":"a"*48})
+    assert blocked.status_code==409
+
     event={"id":"msg_payout_paid","type":"payout.updated","data":{"id":"po_sandbox_1","status":"completed","amount":"42.50","currency":"usd","fee_amount":"0.25","markup_fee":"0.05","fee_paid_by":"self","net_amount":"42.20","payout_request_id":"cofr_sandbox_1","trace_code":"021000021234567","status_detail":"settled"}}
     monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers:event)
     received=client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":"msg_payout_paid"})
