@@ -1966,13 +1966,15 @@ def require_finance_operator(x_mifounders_finance_admin: Optional[str] = Header(
 def admin_register_ai_model(body: dict, _operator=Depends(require_finance_operator)):
     provider=str(body.get("provider","")).strip(); model_name=str(body.get("model_name","")).strip()
     tier=str(body.get("model_tier","economy")).strip()
-    if not provider or not model_name or tier not in {"economy","standard","advanced","self_hosted"}:
-        raise HTTPException(422,"Invalid model catalog entry")
+    try: max_input_tokens=int(body.get("max_input_tokens",1000000))
+    except (TypeError,ValueError): raise HTTPException(422,"max_input_tokens must be a positive integer")
+    if not provider or not model_name or tier not in {"economy","standard","advanced","self_hosted"} or not 1<=max_input_tokens<=2000000:
+        raise HTTPException(422,"Invalid model catalog entry or input-token limit")
     model_id=uid()
     with connect() as conn:
-        conn.execute("INSERT INTO model_catalog(id,provider,model_name,model_tier,status,data_policy,created_at) VALUES(?,?,?,?, 'disabled',?,?)",
-            (model_id,provider,model_name,tier,str(body.get("data_policy","standard"))[:80],now()))
-    return {"id":model_id,"provider":provider,"model_name":model_name,"status":"disabled","note":"Model is disabled until an approved price version is configured and separately enabled."}
+        conn.execute("INSERT INTO model_catalog(id,provider,model_name,model_tier,status,data_policy,max_input_tokens,created_at) VALUES(?,?,?,?, 'disabled',?,?,?)",
+            (model_id,provider,model_name,tier,str(body.get("data_policy","standard"))[:80],max_input_tokens,now()))
+    return {"id":model_id,"provider":provider,"model_name":model_name,"max_input_tokens":max_input_tokens,"status":"disabled","note":"Model is disabled until a current price version is configured and separately enabled."}
 
 @app.post("/api/admin/ai/models/{model_id}/prices")
 def admin_add_ai_model_price(model_id: str, body: dict, _operator=Depends(require_finance_operator)):
