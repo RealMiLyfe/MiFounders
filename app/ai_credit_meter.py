@@ -259,8 +259,19 @@ def capture_credits(conn, *, request_id: str, actual_micro_usd: int) -> dict:
     else:
         # Backward compatibility for reservations created before source-lot migration.
         if release:
+            legacy_lot_id = _uid()
+            legacy_source = "pre-lot-reservation-release:" + request_id
+            conn.execute(
+                "INSERT INTO ai_credit_lots(id,workspace_id,user_id,source_type,source_id,granted_units,remaining_units,expires_at,created_at) "
+                "VALUES(?,?,?,'legacy',?,?,?,NULL,?)",
+                (legacy_lot_id, reservation["workspace_id"], reservation["user_id"], legacy_source, release, release, stamp),
+            )
             conn.execute("UPDATE ai_credit_accounts SET balance_units=balance_units+?,updated_at=? WHERE id=?",
                          (release, stamp, account["id"]))
+            balance_after_release = int(conn.execute("SELECT balance_units FROM ai_credit_accounts WHERE id=?", (account["id"],)).fetchone()["balance_units"])
+            _lot_event(conn, lot_id=legacy_lot_id, workspace_id=reservation["workspace_id"], user_id=reservation["user_id"],
+                       event_type="release", units=release, balance=balance_after_release, source_id=legacy_source,
+                       idempotency_key="legacy-release:" + request_id)
         released = release
     balance = int(conn.execute("SELECT balance_units FROM ai_credit_accounts WHERE id=?", (account["id"],)).fetchone()["balance_units"])
     if allocations:
