@@ -86,3 +86,24 @@ def reverse_journal_entry(conn, *, workspace_id, actor_id, entry_id, idempotency
     if changed.rowcount!=1: raise LedgerError("Entry was reversed concurrently; transaction must be rolled back")
     _audit(conn,workspace_id,actor_id,"finance.journal.reversed",{"entry_id":entry_id,"reversal_entry_id":reversal_id,"reason":reason[:500]})
     return reversal_id
+
+
+def post_ai_provider_expense(conn, *, workspace_id, actor_id, request_id, actual_micro_usd):
+    """Post provider cost to the GL in USD cents; the usage subsidiary ledger keeps exact micro-USD."""
+    if isinstance(actual_micro_usd,bool) or not isinstance(actual_micro_usd,int) or actual_micro_usd<0:
+        raise LedgerError("AI provider cost must be a non-negative integer micro-USD amount")
+    # Nearest cent, half-up. Sub-half-cent amounts remain exact in ai_usage_settlements
+    # and are not inflated into a minimum one-cent expense.
+    amount_minor=(actual_micro_usd+5000)//10000
+    if amount_minor==0:
+        return None
+    def account(code,name,kind):
+        row=conn.execute("SELECT id FROM finance_accounts WHERE workspace_id=? AND code=? AND currency='USD'",(workspace_id,code)).fetchone()
+        if row: return row["id"]
+        return create_account(conn,workspace_id=workspace_id,actor_id=actor_id,code=code,name=name,account_type=kind,currency="USD",is_system=True)
+    expense=account("5100","AI model inference expense","expense")
+    payable=account("2100","Accrued AI provider payable","liability")
+    return post_journal_entry(conn,workspace_id=workspace_id,actor_id=actor_id,source_type="ai_provider_usage",source_id=request_id,
+        idempotency_key="ai-provider-cost:"+request_id,description="Metered AI provider expense "+request_id,currency="USD",
+        lines=[{"account_id":expense,"debit_minor":amount_minor,"credit_minor":0,"memo":"Provider inference cost, rounded to nearest cent"},
+               {"account_id":payable,"debit_minor":0,"credit_minor":amount_minor,"memo":"Accrued provider payable"}])
