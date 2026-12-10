@@ -2241,19 +2241,25 @@ def _process_whop_event(conn, event):
                 payout_minor=_minor_units(raw_amount,amount_currency,amount_decimals)
             fee_minor=payout_minor_field("fee_amount")
             markup_fee_minor=payout_minor_field("markup_fee")
-            # Whop's withdrawal contract defines fee_type, not fee_paid_by/net_amount.
-            # Inclusive fees reduce the recipient's deposit; exclusive fees are added
-            # on top, so the recipient receives the full requested withdrawal amount.
+            provider_net_minor=payout_minor_field("net_amount")
             fee_type=data.get("fee_type") if data.get("fee_type") in {"inclusive","exclusive"} else None
-            fee_paid_by=None  # Retained as a legacy nullable column; not a Whop contract field.
-            net_minor=None
+            fee_paid_by=data.get("fee_paid_by") if data.get("fee_paid_by") in {"self","platform"} else None
+            derived_net=None
             if payout_minor is not None and fee_minor is not None and markup_fee_minor is not None:
-                if fee_type=="inclusive":
-                    net_minor=payout_minor-fee_minor-markup_fee_minor
-                elif fee_type=="exclusive":
-                    net_minor=payout_minor
-                elif fee_minor==0 and markup_fee_minor==0:
-                    net_minor=payout_minor
+                fees=fee_minor+markup_fee_minor
+                if fee_type=="inclusive" or fee_paid_by=="self":
+                    derived_net=payout_minor-fees
+                elif fee_type=="exclusive" or fee_paid_by=="platform":
+                    derived_net=payout_minor
+                elif fees==0:
+                    derived_net=payout_minor
+            # Prefer Whop's explicit net_amount when supplied, but reject contradictory
+            # fee semantics rather than silently reconciling an inconsistent payload.
+            net_minor=provider_net_minor if provider_net_minor is not None else derived_net
+            if provider_net_minor is not None and derived_net is not None and provider_net_minor!=derived_net:
+                raise ValueError("Whop payout net conflicts with fee fields")
+            if fee_type=="inclusive" and fee_paid_by=="platform" or fee_type=="exclusive" and fee_paid_by=="self":
+                raise ValueError("Whop payout fee fields conflict")
             if net_minor is not None and net_minor<0:
                 raise ValueError("negative payout net")
             payout_currency="USD" if amount_currency=="USD" else amount_currency
@@ -2328,7 +2334,7 @@ async def whop_webhook(request: Request):
     except WhopBillingError as exc: raise HTTPException(401,str(exc)) from exc
     delivery_id=request.headers.get("webhook-id") or event["id"]
     if not isinstance(delivery_id,str) or not delivery_id: raise HTTPException(400,"Missing Whop delivery ID.")
-    safe_data={k:event["data"].get(k) for k in ("id","payment_id","membership_id","amount","currency","decimals","status","renewal_period_start","renewal_period_end","created_at","cancel_at") if k in event["data"]}
+    safe_data={k:event["data"].get(k) for k in ("id","payment_id","membership_id","amount","currency","decimals","status","renewal_period_start","renewal_period_end","created_at","cancel_at","fee_amount","markup_fee","fee_type","fee_paid_by","net_amount","payout_request_id","trace_code","status_detail") if k in event["data"]}
     event_metadata=event["data"].get("metadata")
     if isinstance(event_metadata,dict):
         safe_data["metadata"]={k:event_metadata[k] for k in ("mifounders_order_id","mifounders_user_id") if k in event_metadata}
