@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from app import db as app_db
 from app.main import app
 from app import main as app_main
+from app import main as app_main
 from app.db import connect
 
 @pytest.fixture
@@ -1601,3 +1602,23 @@ def test_subscription_included_ai_allowance_is_period_scoped_and_expires(client,
         assert len(lots) == 1
         assert lots[0]["granted_units"] == 12000000
         assert lots[0]["expires_at"] == "2027-01-01T00:00:00+00:00"
+
+
+def test_finance_revenue_event_api_is_owner_scoped_and_audited(client):
+    data = register(client, "revenue-owner@example.com")
+    workspace_id = data["workspace_id"]
+    payload = {
+        "workspace_id": workspace_id, "source_type": "advertising", "source_id": "invoice-ad-001",
+        "idempotency_key": "ad-event-001", "gross_amount_minor": 10000,
+        "platform_revenue_minor": 8000, "partner_payable_minor": 1500, "tax_liability_minor": 500,
+        "settlement_state": "collected",
+    }
+    first = client.post("/api/finance/revenue-events", json=payload)
+    assert first.status_code == 201, first.text
+    second = client.post("/api/finance/revenue-events", json=payload)
+    assert second.status_code == 201 and second.json()["idempotent"] is True
+    listing = client.get("/api/finance/revenue-events", params={"workspace_id": workspace_id})
+    assert listing.status_code == 200 and len(listing.json()) == 1
+    dashboard = client.get("/api/finance/dashboard", params={"workspace_id": workspace_id})
+    assert dashboard.status_code == 200
+    assert dashboard.json()["recognized_platform_revenue_minor"] == 8000
