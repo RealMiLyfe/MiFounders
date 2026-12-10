@@ -50,7 +50,7 @@ def register(c, email="founder@example.com"):
 
 def test_health_and_auth_workspace(client):
     assert client.get('/health').json()['version']=='0.9.0-dev'
-    ready=client.get('/ready'); assert ready.status_code==200 and ready.json()['status']=='ready' and ready.json()['migrations_applied']==28
+    ready=client.get('/ready'); assert ready.status_code==200 and ready.json()['status']=='ready' and ready.json()['migrations_applied']==29
     data=register(client)
     me=client.get('/api/auth/me').json()
     assert me['user']['email']=='founder@example.com'
@@ -419,7 +419,7 @@ def test_migrations_are_versioned(client):
     from app.db import connect, many, DATABASE_URL
     with connect() as db:
         versions=many(db,'SELECT version FROM schema_migrations ORDER BY version')
-        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps','0023_whop_payout_fee_and_net_fields','0024_whop_withdrawal_fee_type','0025_whop_payout_workspace_allocations','0026_ai_credit_usage_reservations','0027_verified_provider_model_ids_and_prices','0028_ai_credit_lots_and_allowances']
+        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps','0023_whop_payout_fee_and_net_fields','0024_whop_withdrawal_fee_type','0025_whop_payout_workspace_allocations','0026_ai_credit_usage_reservations','0027_verified_provider_model_ids_and_prices','0028_ai_credit_lots_and_allowances','0029_monetization_revenue_events']
         if DATABASE_URL.startswith(("postgresql://", "postgres://")):
             table= db.execute("SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='auth_rate_limits'").fetchone()
         else:
@@ -1127,7 +1127,7 @@ def test_migrations_are_idempotent_and_add_pending_invitation_index(client):
         else:
             index_row=db.execute("SELECT name FROM sqlite_master WHERE type='index' AND name='uq_org_invitations_pending_email'").fetchone()
         assert index_row is not None
-        assert len(versions)==len(set(versions)) and versions[-1]=='0028_ai_credit_lots_and_allowances'
+        assert len(versions)==len(set(versions)) and versions[-1]=='0029_monetization_revenue_events'
         organization_id=db.execute('SELECT organization_id FROM workspaces WHERE id=?',(workspace_id,)).fetchone()['organization_id']
         owner_id=db.execute("SELECT id FROM users WHERE email='founder@example.com'").fetchone()['id']
         stamp='2026-12-09T00:00:00+00:00'
@@ -1601,3 +1601,30 @@ def test_subscription_included_ai_allowance_is_period_scoped_and_expires(client,
         assert len(lots) == 1
         assert lots[0]["granted_units"] == 12000000
         assert lots[0]["expires_at"] == "2027-01-01T00:00:00+00:00"
+
+
+def test_finance_revenue_event_api_is_owner_scoped_and_audited(client):
+    data = register(client, "revenue-owner@example.com")
+    workspace_id = data["workspace_id"]
+    payload = {
+        "workspace_id": workspace_id, "source_type": "advertising", "source_id": "invoice-ad-001",
+        "idempotency_key": "ad-event-001", "gross_amount_minor": 10000,
+        "platform_revenue_minor": 8000, "partner_payable_minor": 1500, "tax_liability_minor": 500,
+        "settlement_state": "collected",
+    }
+    first = client.post("/api/finance/revenue-events", json=payload)
+    assert first.status_code == 201, first.text
+    second = client.post("/api/finance/revenue-events", json=payload)
+    assert second.status_code == 201 and second.json()["idempotent"] is True
+    listing = client.get("/api/finance/revenue-events", params={"workspace_id": workspace_id})
+    assert listing.status_code == 200 and len(listing.json()) == 1
+    dashboard = client.get("/api/finance/dashboard", params={"workspace_id": workspace_id})
+    assert dashboard.status_code == 200
+    assert dashboard.json()["recognized_platform_revenue_minor"] == 8000
+    event_id = listing.json()[0]["journal_entry_id"]
+    reversed_entry = client.post(f"/api/finance/journal-entries/{event_id}/reverse",
+        json={"workspace_id": workspace_id, "idempotency_key": "reverse-ad-event-001", "reason": "QA reversal"})
+    assert reversed_entry.status_code == 200, reversed_entry.text
+    after_reversal = client.get("/api/finance/dashboard", params={"workspace_id": workspace_id})
+    assert after_reversal.json()["recognized_platform_revenue_minor"] == 0
+    assert client.get("/api/finance/revenue-events", params={"workspace_id": workspace_id}).json()[0]["journal_status"] == "reversed"
