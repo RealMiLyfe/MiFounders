@@ -2182,6 +2182,20 @@ def _process_whop_event(conn, event):
         if isinstance(order_id,str):
             conn.execute("UPDATE billing_orders SET status='failed',updated_at=? WHERE id=? AND status IN ('pending','checkout_created')",(now(),order_id))
             return "processed"
+    if event_type in {"payout.created","payout.updated","payout.reversed"}:
+        payout_id=data.get("id")
+        if not isinstance(payout_id,str): return "ignored"
+        payout_amount=data.get("amount") if isinstance(data.get("amount"),dict) else {"amount":data.get("amount"),"currency":data.get("currency","usd"),"decimals":data.get("decimals",2)}
+        try:
+            payout_minor=_minor_units(payout_amount.get("amount"),payout_amount.get("currency",""),int(payout_amount.get("decimals",2)))
+            payout_currency="USD"
+            recon_status="awaiting_bank_match" if str(data.get("status","")).lower() in {"succeeded","paid","completed"} and event_type!="payout.reversed" else "pending"
+        except (ValueError,InvalidOperation,TypeError):
+            payout_minor=None; payout_currency=str(payout_amount.get("currency","unknown")).upper()[:3]; recon_status="reconciliation_required"
+        payout_status="reversed" if event_type=="payout.reversed" else str(data.get("status","pending")).lower()
+        conn.execute("INSERT INTO billing_payouts(id,whop_payout_id,amount_minor,currency,status,reconciliation_status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(whop_payout_id) DO UPDATE SET amount_minor=excluded.amount_minor,currency=excluded.currency,status=excluded.status,reconciliation_status=CASE WHEN billing_payouts.reconciliation_status='matched' THEN 'matched' ELSE excluded.reconciliation_status END,updated_at=excluded.updated_at",
+            (uid(),payout_id,payout_minor,payout_currency,payout_status,recon_status,now(),now()))
+        return "processed"
     return "ignored"
 
 @app.get("/api/billing/status")
@@ -2303,4 +2317,28 @@ def admin_billing_reconciliation(_operator=Depends(require_finance_operator)):
     with connect() as conn:
         orders=many(conn,"SELECT id,workspace_id,user_id,order_type,product_key,amount_minor,currency,status,whop_payment_id,whop_membership_id,updated_at FROM billing_orders WHERE status IN ('reconciliation_required','disputed') ORDER BY updated_at DESC LIMIT 250")
         events=many(conn,"SELECT provider_event_id,event_type,processing_status,received_at,processed_at,error_code FROM billing_provider_events WHERE processing_status IN ('failed','received') ORDER BY received_at DESC LIMIT 250")
-        return {"orders":orders,"events":events,"note":"Exceptions require source evidence and an authorized finance decision; do not auto-balance them."}
+        payouts=many(conn,"SELECT whop_payout_id,amount_minor,currency,status,reconciliation_status,bank_reference,bank_amount_minor,bank_currency,updated_at FROM billing_payouts WHERE reconciliation_status<>'matched' ORDER BY updated_at DESC LIMIT 250")
+        return {"orders":orders,"events":events,"payouts":payouts,"note":"Payouts are account-level and may aggregate many workspaces; match to bank evidence before allocating them to workspace ledgers."}
+
+
+@app.post("/api/admin/billing/payouts/{payout_id}/reconcile")
+def admin_reconcile_whop_payout(payout_id: str, body: dict, _operator=Depends(require_finance_operator)):
+    bank_reference=str(body.get("bank_reference","")).strip()
+    currency=str(body.get("currency","USD")).upper()
+    try: bank_amount=int(body.get("bank_amount_minor"))
+    except (TypeError,ValueError): raise HTTPException(422,"bank_amount_minor must be a positive integer.")
+    if len(bank_reference)<5 or len(bank_reference)>120 or currency!="USD" or bank_amount<0:
+        raise HTTPException(422,"A bank reference and non-negative USD amount are required.")
+    with connect() as conn:
+        payout=one(conn,"SELECT * FROM billing_payouts WHERE whop_payout_id=?",(payout_id,))
+        if not payout: raise HTTPException(404,"Whop payout not found.")
+        if payout["amount_minor"] is None or payout["currency"]!="USD":
+            raise HTTPException(409,"Payout currency/amount requires manual review; it cannot be auto-matched.")
+        if payout["amount_minor"]!=bank_amount:
+            conn.execute("UPDATE billing_payouts SET reconciliation_status='mismatch',bank_reference=?,bank_amount_minor=?,bank_currency=?,reconciled_by='finance_operator',reconciled_at=?,updated_at=? WHERE whop_payout_id=?",
+                (bank_reference,bank_amount,currency,now(),now(),payout_id))
+            raise HTTPException(409,"Bank amount does not match Whop payout amount; exception recorded.")
+        conn.execute("UPDATE billing_payouts SET reconciliation_status='matched',bank_reference=?,bank_amount_minor=?,bank_currency=?,reconciled_by='finance_operator',reconciled_at=?,updated_at=? WHERE whop_payout_id=?",
+            (bank_reference,bank_amount,currency,now(),now(),payout_id))
+        return {"whop_payout_id":payout_id,"reconciliation_status":"matched","bank_reference":bank_reference,
+                "note":"Matched to operator-supplied bank evidence; payout is not allocated to workspace ledgers by this action."}
