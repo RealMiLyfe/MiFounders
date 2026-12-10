@@ -2184,11 +2184,15 @@ def _process_whop_event(conn, event):
             already_reversed=int(previous_events["units"] or 0)
             units_to_reverse=target_reversed-already_reversed
             credit=one(conn,"SELECT * FROM ai_credit_accounts WHERE workspace_id=? AND user_id=?",(order["workspace_id"],order["user_id"]))
-            if units_to_reverse>0 and credit and credit["balance_units"]>=units_to_reverse:
-                balance=credit["balance_units"]-units_to_reverse
-                conn.execute("UPDATE ai_credit_accounts SET balance_units=?,updated_at=? WHERE id=?",(balance,now(),credit["id"]))
-                conn.execute("INSERT INTO ai_credit_events(id,workspace_id,user_id,event_type,units,balance_after,order_id,idempotency_key,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
-                    (uid(),order["workspace_id"],order["user_id"],"refund_reversal",units_to_reverse,balance,order["id"],"whop-credit-refund:"+refund_id,now()))
+            if units_to_reverse>0 and credit:
+                units_deducted=min(int(credit["balance_units"]),units_to_reverse)
+                if units_deducted>0:
+                    balance=credit["balance_units"]-units_deducted
+                    conn.execute("UPDATE ai_credit_accounts SET balance_units=?,updated_at=? WHERE id=?",(balance,now(),credit["id"]))
+                    conn.execute("INSERT INTO ai_credit_events(id,workspace_id,user_id,event_type,units,balance_after,order_id,idempotency_key,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                        (uid(),order["workspace_id"],order["user_id"],"refund_reversal",units_deducted,balance,order["id"],"whop-credit-refund:"+refund_id,now()))
+                if units_deducted<units_to_reverse:
+                    credit_reconciliation=True
             elif units_to_reverse>0:
                 credit_reconciliation=True
 
