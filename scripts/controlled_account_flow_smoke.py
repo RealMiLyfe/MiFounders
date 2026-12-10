@@ -141,9 +141,9 @@ def main():
             page.on("requestfailed", lambda request: failed_requests.append(f"{request.method} {request.url}"))
             page.goto(base, wait_until="networkidle")
             try:
-                page.wait_for_function("document.querySelector('#auth-form') && document.querySelector('#auth-form').querySelectorAll('input').length >= 2", timeout=10000)
+                page.locator("#auth-form input").first.wait_for(state="attached", timeout=10000)
             except Exception as exc:
-                diagnostic=page.evaluate("({title:document.title,body:(document.body?.innerText||'').slice(0,1200),authForm:!!document.querySelector('#auth-form'),authScreen:!!document.querySelector('#auth-screen'),scripts:[...document.scripts].map(x=>x.src)})")
+                diagnostic={"url":page.url,"html":page.content()[:5000],"body":page.locator("body").inner_text()[:1200]}
                 raise RuntimeError(f"Authentication UI did not render: {diagnostic}; page_errors={page_errors}; console={console_messages}; failed_requests={failed_requests}") from exc
             page.locator("#auth-name").fill("QA Founder")
             page.locator("#auth-org").fill("Local QA Studio")
