@@ -2467,7 +2467,10 @@ def finance_dashboard(workspace_id: str, user=Depends(get_user)):
             "cash_contribution_before_tax_and_revenue_recognition_usd":round((venture_revenue_map.get(key,0)-venture_refund_map.get(key,0)-venture_payout_fee_map.get(key,0))/100-venture_cost_map.get(key,0)/1000000,6)} for key in venture_keys]
         return {"workspace_id":workspace_id,"currency":"USD","gross_cash_receipts_minor":revenue["gross_minor"],"refunds_minor":refunds["refunded_minor"],
             "net_cash_receipts_minor":revenue["gross_minor"]-refunds["refunded_minor"],"paid_orders":revenue["paid_orders"],
-            "processor_payout_fees_minor":payout_fees["total"],"recognized_monetization_gross_minor":monetization["gross_minor"],\n            "recognized_platform_revenue_minor":monetization["platform_revenue_minor"],"monetization_partner_payables_minor":monetization["partner_payable_minor"],\n            "monetization_tax_liability_minor":monetization["tax_liability_minor"],"monetization_events":monetization["events"],"monetization_by_source":monetization_by_source,\n            "ai_provider_cost_micro_usd":ai["ai_cost_micro_usd"],"ai_provider_cost_usd":round(ai["ai_cost_micro_usd"]/1000000,6),
+            "processor_payout_fees_minor":payout_fees["total"],"recognized_monetization_gross_minor":monetization["gross_minor"],
+            "recognized_platform_revenue_minor":monetization["platform_revenue_minor"],"monetization_partner_payables_minor":monetization["partner_payable_minor"],
+            "monetization_tax_liability_minor":monetization["tax_liability_minor"],"monetization_events":monetization["events"],"monetization_by_source":monetization_by_source,
+            "ai_provider_cost_micro_usd":ai["ai_cost_micro_usd"],"ai_provider_cost_usd":round(ai["ai_cost_micro_usd"]/1000000,6),
             "cash_contribution_before_tax_and_revenue_recognition_usd":round((revenue["gross_minor"]-refunds["refunded_minor"]-payout_fees["total"])/100-ai["ai_cost_micro_usd"]/1000000,6),
             "settled_ai_requests":ai["settled_requests"],"ai_cost_by_agent":by_agent,"ai_cost_by_venture":by_venture,"venture_profitability":venture_profitability,
             "budgets":budgets,"subscriptions":subs,"outstanding_ai_credit_units":credits["outstanding_credit_units"],"orders_by_type_and_status":order_rows,
