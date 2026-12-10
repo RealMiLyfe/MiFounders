@@ -1497,8 +1497,8 @@ def command(body:CommandIn,idempotency_key: Optional[str] = Header(default=None,
     """Create a short-lived planning preview; AI is an optional, explicit, server-configured path."""
     cfg=planning_gateway_settings(); use_ai=body.use_ai
     if use_ai and not body.data_consent: raise HTTPException(422,"Explicit consent is required before sending the objective to the configured model provider")
-    if use_ai and not idempotency_key: raise HTTPException(422,"Idempotency-Key is required for AI planning requests")
     if use_ai and not cfg["enabled"]: raise HTTPException(503,"AI planning is disabled or not fully configured")
+    if use_ai and not idempotency_key: raise HTTPException(422,"Idempotency-Key is required for AI planning requests")
     objective=body.objective.strip(); model_name=None
     with connect() as conn:
         ws=member_workspace(conn,user["id"],body.workspace_id); owner_required(ws)
