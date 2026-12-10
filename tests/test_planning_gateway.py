@@ -66,6 +66,7 @@ def db(monkeypatch):
     conn.execute("INSERT INTO users(id,email,name,password_hash,created_at) VALUES('u','u@example.com','U','x','2026-01-01')")
     conn.execute("INSERT INTO workspaces(id,organization_id,name,created_at) VALUES('ws','org','Workspace','2026-01-01')")
     conn.execute("INSERT INTO ai_credit_accounts(id,workspace_id,user_id,balance_units,updated_at) VALUES('credit','ws','u',10000000,'2026-01-01')")
+    conn.execute("INSERT INTO ai_credit_lots(id,workspace_id,user_id,source_type,source_id,granted_units,remaining_units,created_at) VALUES('seed-lot','ws','u','legacy','test-seed',10000000,10000000,'2026-01-01')")
     conn.execute("INSERT INTO model_catalog(id,provider,model_name,model_tier,status,created_at) VALUES('m','litellm','planning-model','economy','enabled','2026-01-01')")
     conn.execute("INSERT INTO model_price_versions(id,model_id,input_micro_usd_per_million,output_micro_usd_per_million,cached_input_micro_usd_per_million,effective_from,created_at) VALUES('p','m',1000000,1000000,100000,'2020-01-01','2020-01-01')")
     today = datetime.now(timezone.utc).date()
@@ -153,6 +154,7 @@ def test_provider_aliases_map_to_verified_model_ids_and_versioned_prices(db):
 def test_insufficient_prepaid_credits_prevents_provider_dispatch(monkeypatch,db):
     configured(monkeypatch)
     db.execute("UPDATE ai_credit_accounts SET balance_units=0 WHERE id='credit'")
+    db.execute("UPDATE ai_credit_lots SET remaining_units=0 WHERE id='seed-lot'")
     db.commit()
     with pytest.raises(gateway.GatewayUnavailable,match="Prepaid AI credit reservation failed"):
         gateway.generate_plan("Plan a local service",workspace_id="ws",user_id="u",idempotency_key="no-credit")
