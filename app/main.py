@@ -2425,9 +2425,9 @@ def finance_list_revenue_events(workspace_id: str, user=Depends(get_user)):
     with connect() as conn:
         ws=member_workspace(conn,user["id"],workspace_id)
         owner_required(ws)
-        return many(conn,"SELECT id,venture_id,source_type,source_id,currency,gross_amount_minor,platform_revenue_minor,"
-                    "partner_payable_minor,tax_liability_minor,settlement_state,approval_reference,journal_entry_id,created_at "
-                    "FROM monetization_revenue_events WHERE workspace_id=? ORDER BY created_at DESC LIMIT 250",(workspace_id,))
+        return many(conn,"SELECT m.id,m.venture_id,m.source_type,m.source_id,m.currency,m.gross_amount_minor,m.platform_revenue_minor,"
+                    "m.partner_payable_minor,m.tax_liability_minor,m.settlement_state,m.approval_reference,m.journal_entry_id,e.status AS journal_status,m.created_at "
+                    "FROM monetization_revenue_events m JOIN finance_journal_entries e ON e.id=m.journal_entry_id WHERE m.workspace_id=? ORDER BY m.created_at DESC LIMIT 250",(workspace_id,))
 
 
 @app.get("/api/finance/dashboard")
@@ -2449,12 +2449,12 @@ def finance_dashboard(workspace_id: str, user=Depends(get_user)):
             "COALESCE(SUM(platform_revenue_minor),0) AS platform_revenue_minor,"
             "COALESCE(SUM(partner_payable_minor),0) AS partner_payable_minor,"
             "COALESCE(SUM(tax_liability_minor),0) AS tax_liability_minor,COUNT(*) AS events "
-            "FROM monetization_revenue_events WHERE workspace_id=?",(workspace_id,))
+            "FROM monetization_revenue_events m JOIN finance_journal_entries e ON e.id=m.journal_entry_id WHERE m.workspace_id=? AND e.status='posted'",(workspace_id,))
         monetization_by_source=many(conn,"SELECT source_type,COUNT(*) AS events,COALESCE(SUM(gross_amount_minor),0) AS gross_minor,"
             "COALESCE(SUM(platform_revenue_minor),0) AS platform_revenue_minor,"
             "COALESCE(SUM(partner_payable_minor),0) AS partner_payable_minor,"
             "COALESCE(SUM(tax_liability_minor),0) AS tax_liability_minor "
-            "FROM monetization_revenue_events WHERE workspace_id=? GROUP BY source_type ORDER BY source_type",(workspace_id,))
+            "FROM monetization_revenue_events m JOIN finance_journal_entries e ON e.id=m.journal_entry_id WHERE m.workspace_id=? AND e.status='posted' GROUP BY source_type ORDER BY source_type",(workspace_id,))
         payout_fees_by_venture=many(conn,"SELECT COALESCE(o.venture_id,'unassigned') AS venture_id,COALESCE(SUM(a.fee_minor+a.markup_fee_minor),0) AS fees_minor FROM billing_payout_allocations a JOIN billing_orders o ON o.id=a.order_id WHERE a.workspace_id=? GROUP BY o.venture_id",(workspace_id,))
         order_rows=many(conn,"SELECT order_type,status,COUNT(*) AS count,COALESCE(SUM(amount_minor),0) AS amount_minor FROM billing_orders WHERE workspace_id=? GROUP BY order_type,status",(workspace_id,))
         venture_cost_map={row["venture_id"]:row["cost_micro_usd"] for row in by_venture}
