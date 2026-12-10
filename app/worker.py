@@ -62,7 +62,7 @@ def main():
     if args.max_jobs<0: raise SystemExit("--max-jobs cannot be negative.")
     logging.basicConfig(level=os.getenv("LOG_LEVEL","INFO").upper(),format="%(asctime)s %(levelname)s %(name)s %(message)s")
     signal.signal(signal.SIGTERM,_stop); signal.signal(signal.SIGINT,_stop)
-    initialize(); record_worker_heartbeat(worker_id=worker_id,status='idle'); processed=0
+    initialize(); record_worker_heartbeat(worker_id=worker_id,status='idle',new_process=True); processed=0
     while not _STOP:
         worked=run_once(worker_id=worker_id)
         if worked: processed+=1
