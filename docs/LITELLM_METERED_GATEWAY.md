@@ -25,7 +25,7 @@ Migrations 0027–0028 add concrete provider API model IDs to each stable MiFoun
 | OpenAI | Standard | `gpt-6.1-sol` | $1.00 / $5.00 | $0.05 |
 | OpenAI | Premium | `gpt-6-astra` | $5.00 / $25.00 | $0.50 |
 | Anthropic | Economy | `claude-haiku-4-5-20251001` | $1.00 / $5.00 | $0.10 |
-| Anthropic | Standard | `claude-sonnet-5-5` | $2.00 / $10.00 | $0.20 |
+| Anthropic | Standard | `claude-sonnet-5-5` | $2.00 / $10.00 | $0.10 |
 | Anthropic | Premium | `claude-opus-5-5` | $4.00 / $20.00 | $0.20 |
 | Google | Economy | `gemini-3.5-flash-lite` | $0.30 / $2.50 | $0.03 |
 | Google | Standard | `gemini-3.8-flash` | $0.75 / $3.75 through 2026-12-31; $1.50 / $7.50 from 2027-01-01 | $0.075 / $0.15 |
