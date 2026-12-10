@@ -2446,11 +2446,11 @@ def finance_dashboard(workspace_id: str, user=Depends(get_user)):
         credits=one(conn,"SELECT COALESCE(SUM(balance_units),0) AS outstanding_credit_units FROM ai_credit_accounts WHERE workspace_id=?",(workspace_id,))
         payout_fees=one(conn,"SELECT COALESCE(SUM(fee_minor+markup_fee_minor),0) AS total FROM billing_payout_allocations WHERE workspace_id=?",(workspace_id,))
         monetization=one(conn,"SELECT COALESCE(SUM(gross_amount_minor),0) AS gross_minor,"
-            "COALESCE(SUM(platform_revenue_minor),0) AS platform_revenue_minor,"
-            "COALESCE(SUM(partner_payable_minor),0) AS partner_payable_minor,"
+            "COALESCE(SUM(m.platform_revenue_minor),0) AS platform_revenue_minor,"
+            "COALESCE(SUM(m.partner_payable_minor),0) AS partner_payable_minor,"
             "COALESCE(SUM(tax_liability_minor),0) AS tax_liability_minor,COUNT(*) AS events "
             "FROM monetization_revenue_events m JOIN finance_journal_entries e ON e.id=m.journal_entry_id WHERE m.workspace_id=? AND e.status='posted'",(workspace_id,))
-        monetization_by_source=many(conn,"SELECT source_type,COUNT(*) AS events,COALESCE(SUM(gross_amount_minor),0) AS gross_minor,"
+        monetization_by_source=many(conn,"SELECT m.source_type,COUNT(*) AS events,COALESCE(SUM(m.gross_amount_minor),0) AS gross_minor,"
             "COALESCE(SUM(platform_revenue_minor),0) AS platform_revenue_minor,"
             "COALESCE(SUM(partner_payable_minor),0) AS partner_payable_minor,"
             "COALESCE(SUM(tax_liability_minor),0) AS tax_liability_minor "
