@@ -430,10 +430,12 @@ def test_approved_agent_output_uses_meter_settlement_ledger_and_one_provider_dis
     assert first["summary"].startswith("The target segment")
     assert len(FakeClient.calls)==1
     assert FakeClient.calls[0][0]=="https://litellm.internal/v1/chat/completions"
-    request=db.execute("SELECT id,status,actual_micro_usd,provider_receipt_id FROM ai_model_requests WHERE idempotency_key=?",
+    request=db.execute("SELECT id,status,actual_micro_usd FROM ai_model_requests WHERE idempotency_key=?",
                        ("agent-job:"+job["id"],)).fetchone()
-    assert request["status"]=="settled" and request["actual_micro_usd"]>0
-    assert request["provider_receipt_id"]=="agent-litellm-receipt"
+    receipt=db.execute("SELECT provider_receipt_id FROM ai_usage_settlements WHERE request_id=?",
+                       (request["id"],)).fetchone()
+    assert request["status"]=="succeeded" and request["actual_micro_usd"]>0
+    assert receipt["provider_receipt_id"]=="agent-litellm-receipt"
     assert len(ledger_posts)==1 and ledger_posts[0]["request_id"]==request["id"]
     output=db.execute("SELECT status,output_sha256 FROM ai_agent_model_outputs WHERE job_id=?",(job["id"],)).fetchone()
     assert output["status"]=="succeeded" and len(output["output_sha256"])==64
