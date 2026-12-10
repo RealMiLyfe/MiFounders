@@ -62,11 +62,11 @@ def record_revenue_event(conn, *, workspace_id: str, actor_id: str, source_type:
     if source_type in {"venture_management_fee", "venture_participation_share"}:
         if not venture_id or not approval_reference or len(approval_reference) > 200:
             raise LedgerError("Venture revenue requires a venture ID and an approved agreement or statement reference")
-        if partner:
-            raise LedgerError("Venture fee/share recognition cannot create an uncontracted publisher payable")
         venture = conn.execute("SELECT id FROM businesses WHERE id=? AND workspace_id=?", (venture_id, workspace_id)).fetchone()
         if not venture:
             raise LedgerError("Venture must belong to the same workspace")
+        if partner:
+            raise LedgerError("Venture fee/share recognition cannot create an uncontracted publisher payable")
     elif venture_id:
         venture = conn.execute("SELECT id FROM businesses WHERE id=? AND workspace_id=?", (venture_id, workspace_id)).fetchone()
         if not venture:
