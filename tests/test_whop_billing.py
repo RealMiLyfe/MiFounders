@@ -60,3 +60,13 @@ def test_whop_webhook_rejects_missing_secret(monkeypatch):
     monkeypatch.delenv("WHOP_WEBHOOK_SECRET",raising=False)
     with pytest.raises(whop_billing.WhopBillingError,match="not configured"):
         whop_billing.verify_webhook(b"{}",{})
+
+
+def test_whop_adapter_refuses_production_even_with_credentials(monkeypatch):
+    monkeypatch.setenv("WHOP_ENVIRONMENT","production")
+    monkeypatch.setenv("WHOP_API_KEY","production-key")
+    monkeypatch.setenv("WHOP_ACCOUNT_ID","biz_production")
+    monkeypatch.setenv("WHOP_WEBHOOK_SECRET","ws_production")
+    with pytest.raises(whop_billing.WhopBillingError,match="sandbox-only"):
+        whop_billing.create_checkout(variant_id="plan_production",order_id="o",user_id="u",
+            redirect_url="https://app.example/return",idempotency_key="k")
