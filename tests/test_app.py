@@ -10,6 +10,7 @@ os.environ["MIFOUNDERS_DB_PATH"] = DB_FILE
 from fastapi.testclient import TestClient
 from app import db as app_db
 from app.main import app
+from app import main as app_main
 from app.db import connect
 
 @pytest.fixture
@@ -49,7 +50,7 @@ def register(c, email="founder@example.com"):
 
 def test_health_and_auth_workspace(client):
     assert client.get('/health').json()['version']=='0.9.0-dev'
-    ready=client.get('/ready'); assert ready.status_code==200 and ready.json()['status']=='ready' and ready.json()['migrations_applied']==27
+    ready=client.get('/ready'); assert ready.status_code==200 and ready.json()['status']=='ready' and ready.json()['migrations_applied']==28
     data=register(client)
     me=client.get('/api/auth/me').json()
     assert me['user']['email']=='founder@example.com'
@@ -418,7 +419,7 @@ def test_migrations_are_versioned(client):
     from app.db import connect, many, DATABASE_URL
     with connect() as db:
         versions=many(db,'SELECT version FROM schema_migrations ORDER BY version')
-        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps','0023_whop_payout_fee_and_net_fields','0024_whop_withdrawal_fee_type','0025_whop_payout_workspace_allocations','0026_ai_credit_usage_reservations','0027_verified_provider_model_ids_and_prices']
+        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps','0023_whop_payout_fee_and_net_fields','0024_whop_withdrawal_fee_type','0025_whop_payout_workspace_allocations','0026_ai_credit_usage_reservations','0027_verified_provider_model_ids_and_prices','0028_ai_credit_lots_and_allowances']
         if DATABASE_URL.startswith(("postgresql://", "postgres://")):
             table= db.execute("SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='auth_rate_limits'").fetchone()
         else:
@@ -1126,7 +1127,7 @@ def test_migrations_are_idempotent_and_add_pending_invitation_index(client):
         else:
             index_row=db.execute("SELECT name FROM sqlite_master WHERE type='index' AND name='uq_org_invitations_pending_email'").fetchone()
         assert index_row is not None
-        assert len(versions)==len(set(versions)) and versions[-1]=='0027_verified_provider_model_ids_and_prices'
+        assert len(versions)==len(set(versions)) and versions[-1]=='0028_ai_credit_lots_and_allowances'
         organization_id=db.execute('SELECT organization_id FROM workspaces WHERE id=?',(workspace_id,)).fetchone()['organization_id']
         owner_id=db.execute("SELECT id FROM users WHERE email='founder@example.com'").fetchone()['id']
         stamp='2026-12-09T00:00:00+00:00'
@@ -1570,3 +1571,33 @@ def test_whop_partial_ai_credit_refunds_reverse_proportional_units(client,monkey
         reversed_units=conn.execute("SELECT SUM(units) AS units FROM ai_credit_events WHERE order_id=? AND event_type='refund_reversal'",(order_id,)).fetchone()["units"]
     assert order["status"]=="refunded" and reversed_units==5000
 
+
+
+def test_subscription_included_ai_allowance_is_period_scoped_and_expires(client, monkeypatch):
+    from app.db import connect, one
+    data = register(client, "allowance@example.com")
+    me = client.get("/api/auth/me").json()
+    user_id = me["user"]["id"]
+    workspace_id = me["workspaces"][0]["id"]
+    monkeypatch.setenv("MIFOUNDERS_ALLOWANCE_FOUNDER_MONTHLY_UNITS", "12000000")
+    with connect() as conn:
+        order_id = str(uuid.uuid4())
+        stamp = "2026-12-10T00:00:00+00:00"
+        conn.execute(
+            "INSERT INTO billing_orders(id,workspace_id,user_id,order_type,product_key,amount_minor,currency,credit_units,status,idempotency_key,metadata_json,created_at,updated_at) "
+            "VALUES(?,?,?,'subscription','founder_monthly',1900,'USD',0,'paid',?,'{}',?,?)",
+            (order_id, workspace_id, user_id, "allowance-order-" + order_id, stamp, stamp),
+        )
+        event = {"type": "membership.activated", "data": {
+            "id": "mem_allowance_1", "metadata": {"mifounders_order_id": order_id}, "status": "active",
+            "renewal_period_start": "2026-12-01T00:00:00+00:00",
+            "renewal_period_end": "2027-01-01T00:00:00+00:00", "created_at": stamp,
+        }}
+        assert app_main._process_whop_event(conn, event) == "processed"
+        assert app_main._process_whop_event(conn, event) == "processed"
+        account = one(conn, "SELECT balance_units FROM ai_credit_accounts WHERE workspace_id=? AND user_id=?", (workspace_id, user_id))
+        lots = conn.execute("SELECT * FROM ai_credit_lots WHERE workspace_id=? AND user_id=? AND source_type='subscription_allowance'", (workspace_id, user_id)).fetchall()
+        assert account["balance_units"] == 12000000
+        assert len(lots) == 1
+        assert lots[0]["granted_units"] == 12000000
+        assert lots[0]["expires_at"] == "2027-01-01T00:00:00+00:00"

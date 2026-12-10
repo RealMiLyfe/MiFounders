@@ -14,9 +14,9 @@ def db():
     conn.row_factory=sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")
     conn.executescript((ROOT/"migrations/0001_initial.sql").read_text())
-    conn.executescript((ROOT/"migrations/0016_financial_ledger_and_ai_cost_metering.sql").read_text())
-    conn.executescript((ROOT/"migrations/0019_cached_input_usage_settlement.sql").read_text())
-    conn.executescript((ROOT/"migrations/0020_model_price_input_tier_caps.sql").read_text())
+    for version in range(16, 29):
+        migration = next(ROOT.glob(f"migrations/{version:04d}_*.sql"))
+        conn.executescript(migration.read_text())
     conn.execute("INSERT INTO organizations(id,name,created_at) VALUES('org','Org','2026-01-01')")
     conn.execute("INSERT INTO users(id,email,name,password_hash,created_at) VALUES('u','u@example.com','U','x','2026-01-01')")
     conn.execute("INSERT INTO workspaces(id,organization_id,name,created_at) VALUES('ws','org','Workspace','2026-01-01')")

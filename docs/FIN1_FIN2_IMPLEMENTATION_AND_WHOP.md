@@ -13,7 +13,7 @@
 
 ## What has been added
 
-### Database migrations 0016–0027
+### Database migrations 0016–0028
 
 - Workspace-scoped chart of accounts, journal entries, journal lines, and finance audit chain.
 - Model catalog and effective-dated model price versions.
@@ -31,6 +31,7 @@
 - Migration 0025 adds immutable source-order payout allocations and workspace ledger allocation metadata.
 - Migration 0026 adds request-level prepaid AI credit reservations and append-only reserve/capture/release/held events.
 - Migration 0027 adds concrete provider API model IDs behind the nine stable LiteLLM aliases, conservative input caps, current versioned standard/cached-input prices, and a scheduled Gemini 3.8 Flash price change for 2027-01-01.
+- Migration 0028 adds source-attributed credit lots, deterministic reservation-to-lot allocations and append-only lot events. Existing pooled available balances are preserved in legacy lots.
 
 All financial amounts in the cost meter use integer micro-USD. General-ledger journal amounts use integer currency minor units. Do not mix these denominations; aggregate sub-cent AI expenses before posting to a conventional cent-denominated GL.
 
@@ -60,10 +61,10 @@ The planning gateway is now wired through a LiteLLM Proxy adapter. It reserves a
 ### FIN-3 prepaid AI credit controls
 
 - One credit unit equals one micro-USD; balances are service-use entitlements, not cash or transferable stored value.
-- app/ai_credit_meter.py reserves the conservative estimated cost before dispatch, captures the exact settled cost, releases the unused reservation, and records an append-only event for each transition.
+- app/ai_credit_meter.py reserves the conservative estimated cost against expiring lots (earliest expiry first) before dispatch, captures the exact settled cost against the same source lots, restores unused reservation to the original unexpired lots, expires unreserved allowances, and records append-only lot/reservation events.
 - If provider outcome or usage is uncertain, the credit reservation is held for reconciliation and cannot be silently refunded.
 - GET /api/ai/credits/balance exposes the authenticated user's available balance and request reservations.
-- Insufficient prepaid credits block model dispatch. Subscription-included allowance issuance, credit lots/expiry and refund-after-spend policy remain open; keep bundle amounts zero until price/margin/tax policy is approved.
+- Insufficient prepaid credits block model dispatch. Verified membership events can issue idempotent per-period included allowance lots, with period-end expiry; all plan amounts default to zero until pricing/margin/tax policy is approved. Purchase refunds only reverse credits remaining in the original purchase lot; spent/reserved balances require manual reconciliation.
 
 ### Whop payout allocation
 
@@ -126,4 +127,4 @@ Still not implemented or validated:
 - Chart-of-accounts seed/close process, formal accountant review, legal/tax review, and independent audit archive.
 - Automated CI result for migration 0025 and the new payout allocation suite at the final implementation head.
 
-No provider or Whop credentials were requested or committed. No live model call, sandbox checkout, production payment, or money movement was performed. Keep all models disabled and production billing locked until staging credentials, live sandbox drills, account-specific pricing, and formal acceptance gates pass.
+No provider or Whop credentials were requested or committed. No live model call, sandbox checkout, production payment, or money movement was performed. Keep all models disabled and production billing locked until staging credentials, live sandbox drills, account-specific pricing, and formal acceptance gates pass.\n\nSee `AI_CREDIT_LOTS_AND_SUBSCRIPTION_ALLOWANCES.md` for the source attribution, expiry, refund and allowance policy.\n
