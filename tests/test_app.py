@@ -1622,3 +1622,10 @@ def test_finance_revenue_event_api_is_owner_scoped_and_audited(client):
     dashboard = client.get("/api/finance/dashboard", params={"workspace_id": workspace_id})
     assert dashboard.status_code == 200
     assert dashboard.json()["recognized_platform_revenue_minor"] == 8000
+    event_id = listing.json()[0]["journal_entry_id"]
+    reversed_entry = client.post(f"/api/finance/journal-entries/{event_id}/reverse",
+        json={"workspace_id": workspace_id, "idempotency_key": "reverse-ad-event-001", "reason": "QA reversal"})
+    assert reversed_entry.status_code == 200, reversed_entry.text
+    after_reversal = client.get("/api/finance/dashboard", params={"workspace_id": workspace_id})
+    assert after_reversal.json()["recognized_platform_revenue_minor"] == 0
+    assert client.get("/api/finance/revenue-events", params={"workspace_id": workspace_id}).json()[0]["journal_status"] == "reversed"
