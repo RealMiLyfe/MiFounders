@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS billing_orders (
  credit_units INTEGER NOT NULL DEFAULT 0 CHECK(credit_units>=0),
  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','checkout_created','paid','failed','refunded','disputed','checkout_failed','reconciliation_required')),
  whop_checkout_id TEXT,
+ whop_purchase_url TEXT,
  whop_payment_id TEXT UNIQUE,
  whop_membership_id TEXT,
  idempotency_key TEXT NOT NULL,
