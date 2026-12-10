@@ -2400,7 +2400,7 @@ def admin_billing_reconciliation(_operator=Depends(require_finance_operator)):
     with connect() as conn:
         orders=many(conn,"SELECT id,workspace_id,user_id,order_type,product_key,amount_minor,currency,status,whop_payment_id,whop_membership_id,updated_at FROM billing_orders WHERE status IN ('reconciliation_required','disputed') ORDER BY updated_at DESC LIMIT 250")
         events=many(conn,"SELECT provider_event_id,event_type,processing_status,received_at,processed_at,error_code FROM billing_provider_events WHERE processing_status IN ('failed','received') ORDER BY received_at DESC LIMIT 250")
-        payouts=many(conn,"SELECT whop_payout_id,amount_minor,currency,status,reconciliation_status,bank_reference,bank_amount_minor,bank_currency,updated_at FROM billing_payouts WHERE reconciliation_status<>'matched' ORDER BY updated_at DESC LIMIT 250")
+        payouts=many(conn,"SELECT whop_payout_id,amount_minor,fee_minor,markup_fee_minor,net_amount_minor,fee_paid_by,currency,status,status_detail,payout_request_id,trace_code,reconciliation_status,bank_reference,bank_amount_minor,bank_currency,updated_at FROM billing_payouts WHERE reconciliation_status<>'matched' ORDER BY updated_at DESC LIMIT 250")
         refunds=many(conn,"SELECT r.provider_refund_id,r.order_id,r.amount_minor,r.currency,r.status,r.created_at,o.workspace_id,o.user_id,o.product_key FROM billing_refunds r JOIN billing_orders o ON o.id=r.order_id WHERE r.status<>'succeeded' ORDER BY r.created_at DESC LIMIT 250")
         return {"orders":orders,"events":events,"payouts":payouts,"refunds":refunds,"note":"Payouts are account-level and may aggregate many workspaces; match to bank evidence before allocating them to workspace ledgers."}
 
@@ -2417,11 +2417,13 @@ def admin_reconcile_whop_payout(payout_id: str, body: dict, _operator=Depends(re
     with connect() as conn:
         payout=one(conn,"SELECT * FROM billing_payouts WHERE whop_payout_id=?",(payout_id,))
         if not payout: raise HTTPException(404,"Whop payout not found.")
-        if payout["amount_minor"] is None or payout["currency"]!="USD":
-            raise HTTPException(409,"Payout currency/amount requires manual review; it cannot be auto-matched.")
-        mismatch=payout["amount_minor"]!=bank_amount
+        if payout["net_amount_minor"] is None or payout["currency"]!="USD":
+            raise HTTPException(409,"Payout net deposit/currency requires manual review; it cannot be auto-matched.")
+        mismatch=payout["net_amount_minor"]!=bank_amount
         conn.execute("UPDATE billing_payouts SET reconciliation_status=?,bank_reference=?,bank_amount_minor=?,bank_currency=?,reconciled_by='finance_operator',reconciled_at=?,updated_at=? WHERE whop_payout_id=?",
             ("mismatch" if mismatch else "matched",bank_reference,bank_amount,currency,now(),now(),payout_id))
     if mismatch: raise HTTPException(409,"Bank amount does not match Whop payout amount; exception recorded.")
     return {"whop_payout_id":payout_id,"reconciliation_status":"matched","bank_reference":bank_reference,
-            "note":"Matched to operator-supplied bank evidence; payout is not allocated to workspace ledgers by this action."}
+            "gross_amount_minor":payout["amount_minor"],"fee_minor":payout["fee_minor"],
+            "markup_fee_minor":payout["markup_fee_minor"],"net_amount_minor":payout["net_amount_minor"],
+            "note":"Matched the net payout deposit to operator-supplied bank evidence; workspace allocation and ledger cash transfers remain separate controls."}
