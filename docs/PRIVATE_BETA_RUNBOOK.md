@@ -6,7 +6,7 @@
 
 Do not invite participants until all applicable gates have named owners, test evidence, and approval:
 
-- [ ] PostgreSQL 0001–0028 clean install and supported upgrade under a least-privilege app role; migration matrix, transaction/rollback/concurrency tests. (The exact supported range must match the release candidate.)
+- [ ] PostgreSQL 0001–0027 clean install and supported upgrade under a least-privilege app role; verify the exact candidate migration chain, transaction/rollback/concurrency tests.
 - [ ] CI run on the actual repository; reproducible build/deploy/rollback on an isolated staging environment. Run the hardened `app.staging_preflight` and retain its redacted result.
 - [ ] HTTPS, trusted proxy/header configuration, secure cookies, CSP, same-origin checks, SMTP sandbox, recovery and invitation links validated in staging.
 - [ ] Independent security/privacy review. No open critical/high findings. Document data classes, retention/deletion, incident response, support contact, and vulnerability disclosure.
