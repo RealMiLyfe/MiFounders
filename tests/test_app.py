@@ -1351,8 +1351,9 @@ def test_whop_payout_event_is_tracked_and_reconciled_against_bank_evidence(clien
     bad=client.post("/api/admin/billing/payouts/po_sandbox_1/reconcile",json={"bank_reference":"BANK-REF-001","bank_amount_minor":4200},headers={"X-Mifounders-Finance-Admin":"a"*48})
     assert bad.status_code==409
     with connect() as conn:
-        payout=conn.execute("SELECT reconciliation_status,bank_amount_minor FROM billing_payouts WHERE whop_payout_id='po_sandbox_1'").fetchone()
+        payout=conn.execute("SELECT reconciliation_status,bank_amount_minor,amount_minor,fee_minor,markup_fee_minor,net_amount_minor,fee_paid_by,payout_request_id,trace_code FROM billing_payouts WHERE whop_payout_id='po_sandbox_1'").fetchone()
     assert payout["reconciliation_status"]=="mismatch" and payout["bank_amount_minor"]==4200
+    assert (payout["amount_minor"],payout["fee_minor"],payout["markup_fee_minor"],payout["net_amount_minor"],payout["fee_paid_by"],payout["payout_request_id"],payout["trace_code"])==(4250,25,5,4220,"self","cofr_sandbox_1","021000021234567")
     good=client.post("/api/admin/billing/payouts/po_sandbox_1/reconcile",json={"bank_reference":"BANK-REF-002","bank_amount_minor":4220},headers={"X-Mifounders-Finance-Admin":"a"*48})
     assert good.status_code==200 and good.json()["reconciliation_status"]=="matched"
 
