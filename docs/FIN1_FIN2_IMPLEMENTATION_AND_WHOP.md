@@ -96,12 +96,12 @@ Implemented in the feature branch:
 
 Implemented after the original FIN-1/FIN-2 foundation:
 - LiteLLM planning dispatch now reserves budgets before the provider call, settles normalized token usage after the call, and posts provider expense to the double-entry ledger in USD cents while retaining exact micro-USD in the usage meter.
-- Whop sandbox checkout creation, official SDK signature verification, webhook deduplication, payment receipt postings, membership entitlement sync, full successful refund reversal, dispute suspension, and reconciliation exception APIs.
+- Whop sandbox checkout creation, official SDK signature verification, webhook deduplication, payment receipt postings, membership entitlement sync, idempotent full and partial refund ledger postings, proportional AI-credit refund reversals, dispute suspension, and reconciliation exception APIs.
 - Financial Command dashboard/API with revenue receipts, refunds, AI costs, budgets, agent/venture cost attribution, subscriptions, and credit balances.
 
 Still not implemented or validated:
 - Live provider test against a deployed private LiteLLM Proxy and provider accounts.
-- Live Whop sandbox checkout/webhook drill, payout/deposit and processor-fee reconciliation, partial-refund automation, and credit consumption/reservation/settlement.
+- Live Whop sandbox checkout/webhook drill, payout/deposit and processor-fee reconciliation, and AI-credit consumption/reservation/settlement.
 - Production Whop checkout, formal accountant/legal review, and independent audit archive.
 - Chart-of-accounts seed/close process, formal accountant review, legal/tax review, and independent audit archive.
 - Automated CI result for the new migration and test suite at this commit.
