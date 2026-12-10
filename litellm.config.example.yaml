@@ -42,7 +42,7 @@ model_list:
       api_key: os.environ/GEMINI_API_KEY
   - model_name: mifounders-gemini-premium
     litellm_params:
-      model: gemini/gemini-4-argon
+      model: gemini/gemini-4-carbon
       api_key: os.environ/GEMINI_API_KEY
 
 litellm_settings:
