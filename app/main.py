@@ -497,8 +497,7 @@ def readiness():
 def register(body: RegisterIn, request: Request, response: Response, background_tasks: BackgroundTasks):
     if os.getenv("MIFOUNDERS_REQUIRE_VERIFIED_EMAIL", "false").lower() == "true" and not email_delivery_configured():
         raise HTTPException(503, "Email verification is required but transactional email is not configured")
-    user_id, org_id, workspace_id = uid(), uid(), uid()
-    verification_token = None
+    user_id, org_id, workspace_id = uid(), uid(), uid()    verification_token = None
     with connect() as conn:
         if one(conn, "SELECT id FROM users WHERE email=?", (body.email.lower(),)):
             raise HTTPException(409, "An account with this email already exists")
@@ -997,8 +996,7 @@ def rename_workspace(workspace_id: str, body: WorkspaceRenameIn, user=Depends(ge
         if previous == name:
             return {"id": workspace_id, "name": name, "organization_id": ws["organization_id"], "unchanged": True}
         conn.execute("UPDATE workspaces SET name=? WHERE id=? AND organization_id=?", (name, workspace_id, ws["organization_id"]))
-        audit(conn, user["id"], ws["organization_id"], workspace_id, "workspace.renamed", {"previous_name": previous, "name": name})
-        return {"id": workspace_id, "name": name, "organization_id": ws["organization_id"]}
+        audit(conn, user["id"], ws["organization_id"], workspace_id, "workspace.renamed", {"previous_name": previous, "name": name})        return {"id": workspace_id, "name": name, "organization_id": ws["organization_id"]}
 
 @app.post("/api/workspaces")
 def create_workspace(body: WorkspaceIn, user=Depends(get_user)):
@@ -1493,12 +1491,11 @@ def planning_capabilities(user=Depends(get_user)):
     return {"ai_preview_enabled":cfg["enabled"],"model":cfg["model"],"daily_limit":cfg["daily_limit"],"note":"AI planning is optional and server-configured. When enabled, the user objective alone is sent to the configured provider only after explicit per-request consent; workspace records and tools are not supplied."}
 
 @app.post("/api/command")
-def command(body:CommandIn,user=Depends(get_user)):
+def command(body:CommandIn,idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),user=Depends(get_user)):
     """Create a short-lived planning preview; AI is an optional, explicit, server-configured path."""
     cfg=planning_gateway_settings(); use_ai=body.use_ai
     if use_ai and not body.data_consent: raise HTTPException(422,"Explicit consent is required before sending the objective to the configured model provider")
-    if use_ai and not cfg["enabled"]: raise HTTPException(503,"AI planning is disabled or not fully configured")
-    objective=body.objective.strip(); model_name=None
+    if use_ai and not cfg["enabled"]: raise HTTPException(503,"AI planning is disabled or not fully configured")    objective=body.objective.strip(); model_name=None
     with connect() as conn:
         ws=member_workspace(conn,user["id"],body.workspace_id); owner_required(ws)
         stamp=datetime.now(timezone.utc); stamp_text=stamp.isoformat()
@@ -1513,7 +1510,7 @@ def command(body:CommandIn,user=Depends(get_user)):
             model_name=cfg["model"]
             audit(conn,user["id"],ws["organization_id"],body.workspace_id,"planning.model_call_started",{"model":model_name,"objective_characters":len(objective),"workspace_records_sent":0})
     if use_ai:
-        try: suggestions,model_name=generate_ai_plan(objective)
+        try: suggestions,model_name=generate_ai_plan(objective,workspace_id=body.workspace_id,user_id=user["id"],idempotency_key=idempotency_key or ("planning:"+uid()))
         except GatewayUnavailable as exc:
             with connect() as conn:
                 ws=member_workspace(conn,user["id"],body.workspace_id)
@@ -1997,8 +1994,7 @@ def admin_enable_ai_model(model_id: str, _operator=Depends(require_finance_opera
         if changed.rowcount!=1: raise HTTPException(404,"Disabled model not found")
     return {"id":model_id,"status":"enabled","price_version_id":current["id"]}
 
-@app.post("/api/admin/ai/platform-budgets")
-def admin_create_platform_ai_budget(body: dict, _operator=Depends(require_finance_operator)):
+@app.post("/api/admin/ai/platform-budgets")def admin_create_platform_ai_budget(body: dict, _operator=Depends(require_finance_operator)):
     try:
         limit=int(body.get("limit_micro_usd")); period_type=str(body.get("period_type","monthly")); period_start=str(body.get("period_start",""))
     except (TypeError,ValueError): raise HTTPException(422,"Invalid platform budget")
