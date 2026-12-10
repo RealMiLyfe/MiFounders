@@ -89,21 +89,46 @@ def reverse_journal_entry(conn, *, workspace_id, actor_id, entry_id, idempotency
 
 
 def post_ai_provider_expense(conn, *, workspace_id, actor_id, request_id, actual_micro_usd):
-    """Post provider cost to the GL in USD cents; the usage subsidiary ledger keeps exact micro-USD."""
+    """Accrue exact workspace AI usage and post only the incremental rounded USD cents."""
     if isinstance(actual_micro_usd,bool) or not isinstance(actual_micro_usd,int) or actual_micro_usd<0:
         raise LedgerError("AI provider cost must be a non-negative integer micro-USD amount")
-    # Nearest cent, half-up. Sub-half-cent amounts remain exact in ai_usage_settlements
-    # and are not inflated into a minimum one-cent expense.
-    amount_minor=(actual_micro_usd+5000)//10000
-    if amount_minor==0:
-        return None
+
+    # The meter settlement is authoritative. Aggregate exact micro-USD across the
+    # workspace before rounding so many sub-cent requests are not silently omitted.
+    settled=conn.execute(
+        "SELECT COALESCE(SUM(s.actual_micro_usd),0) AS total FROM ai_usage_settlements s "
+        "JOIN ai_model_requests r ON r.id=s.request_id WHERE r.workspace_id=?",
+        (workspace_id,),
+    ).fetchone()
+    total_micro=int(settled["total"] or 0)
+    # Preserve direct service compatibility for callers/tests without a meter row;
+    # the production gateway always creates the settlement before calling this.
+    has_request=conn.execute("SELECT 1 FROM ai_usage_settlements s JOIN ai_model_requests r ON r.id=s.request_id WHERE r.id=? AND r.workspace_id=?",
+        (request_id,workspace_id)).fetchone()
+    if not has_request:
+        total_micro=actual_micro_usd
+
     def account(code,name,kind):
         row=conn.execute("SELECT id FROM finance_accounts WHERE workspace_id=? AND code=? AND currency='USD'",(workspace_id,code)).fetchone()
         if row: return row["id"]
         return create_account(conn,workspace_id=workspace_id,actor_id=actor_id,code=code,name=name,account_type=kind,currency="USD",is_system=True)
+
     expense=account("5100","AI model inference expense","expense")
     payable=account("2100","Accrued AI provider payable","liability")
+    # Serialize workspace-level accrual calculation on PostgreSQL. SQLite's
+    # write transaction already serializes writers.
+    if getattr(conn,"is_postgres",False):
+        conn.execute("SELECT id FROM workspaces WHERE id=? FOR UPDATE",(workspace_id,)).fetchone()
+    posted=conn.execute(
+        "SELECT COALESCE(SUM(l.debit_minor-l.credit_minor),0) AS total FROM finance_journal_lines l "
+        "JOIN finance_journal_entries e ON e.id=l.entry_id WHERE l.workspace_id=? AND l.account_id=?",
+        (workspace_id,expense),
+    ).fetchone()
+    desired_minor=(total_micro+5000)//10000
+    delta_minor=desired_minor-int(posted["total"] or 0)
+    if delta_minor<=0:
+        return None
     return post_journal_entry(conn,workspace_id=workspace_id,actor_id=actor_id,source_type="ai_provider_usage",source_id=request_id,
-        idempotency_key="ai-provider-cost:"+request_id,description="Metered AI provider expense "+request_id,currency="USD",
-        lines=[{"account_id":expense,"debit_minor":amount_minor,"credit_minor":0,"memo":"Provider inference cost, rounded to nearest cent"},
-               {"account_id":payable,"debit_minor":0,"credit_minor":amount_minor,"memo":"Accrued provider payable"}])
+        idempotency_key="ai-provider-cost:"+request_id,description="Aggregated metered AI provider expense through "+request_id,currency="USD",
+        lines=[{"account_id":expense,"debit_minor":delta_minor,"credit_minor":0,"memo":"Cumulative provider inference cost, rounded half-up from exact micro-USD"},
+               {"account_id":payable,"debit_minor":0,"credit_minor":delta_minor,"memo":"Accrued provider payable"}])
