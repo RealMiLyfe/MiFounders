@@ -22,6 +22,20 @@ def validate(*,worker=False):
         errors.append("MIFOUNDERS_ENV must be staging or production.")
     if environment=="staging" and os.getenv("MIFOUNDERS_BETA_INVITE_ONLY","").lower()!="true":
         errors.append("Staging must keep MIFOUNDERS_BETA_INVITE_ONLY=true until controlled-beta admission is explicitly approved.")
+    if environment=="staging":
+        if os.getenv("MIFOUNDERS_REQUIRE_VERIFIED_EMAIL","").lower()!="true":
+            errors.append("Staging must require verified email before account access.")
+        if not os.getenv("MIFOUNDERS_SMTP_HOST","").strip() or not os.getenv("MIFOUNDERS_SMTP_FROM","").strip():
+            errors.append("Staging requires configured transactional email host and sender.")
+        try:
+            smtp_port=int(os.getenv("MIFOUNDERS_SMTP_PORT","587"))
+            if not 1<=smtp_port<=65535: raise ValueError()
+        except ValueError:
+            errors.append("MIFOUNDERS_SMTP_PORT must be a valid TCP port.")
+        if bool(os.getenv("MIFOUNDERS_SMTP_USERNAME")) != bool(os.getenv("MIFOUNDERS_SMTP_PASSWORD")):
+            errors.append("SMTP username and password must be configured together.")
+        if os.getenv("MIFOUNDERS_SMTP_STARTTLS","true").lower()!="true":
+            errors.append("Staging SMTP must use STARTTLS.")
     whop_values=[os.getenv(k,"").strip() for k in ("WHOP_API_KEY","WHOP_WEBHOOK_SECRET","WHOP_ACCOUNT_ID")]
     if any(whop_values) and not all(whop_values):
         errors.append("Whop requires WHOP_API_KEY, WHOP_WEBHOOK_SECRET, and WHOP_ACCOUNT_ID together.")
