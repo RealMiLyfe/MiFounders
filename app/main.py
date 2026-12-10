@@ -2352,6 +2352,18 @@ async def whop_webhook(request: Request):
             (status,now(),None if status=="processed" else outcome,delivery_id))
     return {"received":True,"outcome":outcome}
 
+@app.get("/api/ai/credits/balance")
+def ai_credit_balance(workspace_id: str, user=Depends(get_user)):
+    with connect() as conn:
+        member_workspace(conn,user["id"],workspace_id)
+        account=one(conn,"SELECT balance_units,updated_at FROM ai_credit_accounts WHERE workspace_id=? AND user_id=?",(workspace_id,user["id"]))
+        reservations=many(conn,"SELECT request_id,reserved_micro_usd,captured_micro_usd,released_micro_usd,status,created_at,settled_at FROM ai_credit_reservations WHERE workspace_id=? AND user_id=? ORDER BY created_at DESC LIMIT 50",(workspace_id,user["id"]))
+        return {"workspace_id":workspace_id,"available_micro_usd":int(account["balance_units"]) if account else 0,
+                "credit_unit":"1 unit = 1 micro-USD","currency":"USD","updated_at":account["updated_at"] if account else None,
+                "reservations":reservations,
+                "note":"Prepaid credits are service-use entitlements, not cash, stored value, or transferable balances. Uncertain provider outcomes remain held for reconciliation."}
+
+
 @app.get("/api/billing/entitlements")
 def billing_entitlements(workspace_id: str, user=Depends(get_user)):
     with connect() as conn:
