@@ -9,7 +9,7 @@ MiFounders calls a separately operated LiteLLM Proxy over HTTPS. LiteLLM normali
 
 - MiFounders app/planning_gateway.py validates the enabled catalog alias and current price version.
 - Before dispatch, it reserves the estimated maximum cost against every active current-period workspace and global platform budget through app/ai_cost_meter.py.
-- It commits the reservation before making the network request.
+- It commits the reservation and atomically claims a one-time dispatch marker before making the network request. A retry cannot redispatch a request after that marker exists, even if the process crashed before it could record the outcome.
 - It sends the request to the configured LiteLLM Proxy alias using a scoped proxy key, never a provider key or LiteLLM master key.
 - It requires provider-reported prompt and completion token usage and settles the FIN-2 request from the stored MiFounders price version.
 - If the call outcome or usage is uncertain, it marks the request unreconciled and leaves the reservation held. It never releases a reservation after dispatch may have reached the provider.
@@ -42,7 +42,7 @@ LiteLLM's model cost map is useful for diagnostics, but it is not authoritative 
 
 ## Token cap and failure behavior
 
-The planning endpoint has a bounded 2,000-character objective and a fixed 900-token output cap. To avoid under-reserving across different tokenizers, the adapter reserves input capacity using the UTF-8 byte count of the system and user messages plus framing headroom. This is intentionally conservative; it can over-reserve, but cannot be used as an under-reserving estimate. Provider-reported usage settles the reservation after a successful response.
+Migration 0017 adds dispatch_started_at so a process crash between provider dispatch and settlement cannot turn a retry into a duplicate paid call. A reservation with no dispatch marker may be safely claimed; a marked request cannot be dispatched again.\n\nThe planning endpoint has a bounded 2,000-character objective and a fixed 900-token output cap. To avoid under-reserving across different tokenizers, the adapter reserves input capacity using the UTF-8 byte count of the system and user messages plus framing headroom. This is intentionally conservative; it can over-reserve, but cannot be used as an under-reserving estimate. Provider-reported usage settles the reservation after a successful response.
 
 Timeouts, transport errors, HTTP errors, missing usage, malformed usage, and settlement mismatches after dispatch are treated as uncertain outcomes. Their reservation remains held for manual/provider reconciliation. A retry using the same idempotency key is not dispatched again. This can temporarily tie up budget; that is preferable to silently releasing money that may have been charged.
 
