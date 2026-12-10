@@ -1,6 +1,6 @@
 # MiFounders LiteLLM Metered Gateway
 
-**Status:** metered adapter, seeded provider catalog, cached-input settlement, and per-model price-tier caps passed CI run #195 (73 SQLite tests, 73 PostgreSQL 17 tests, Docker build). The new input-cap migration is awaiting its own CI run. Live provider validation remains outstanding.  
+**Status:** metered adapter, seeded provider catalog, cached-input settlement, and per-model price-tier caps passed CI run #208 (74 SQLite tests, 74 PostgreSQL 17 tests, Docker build). Live provider validation remains outstanding.  
 **Scope:** MiFounders only.
 
 ## Selected architecture
