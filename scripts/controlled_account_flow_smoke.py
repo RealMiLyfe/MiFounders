@@ -337,7 +337,7 @@ def main():
             page.locator('#mf-contact').select_option(label='Casey QA Contact')
             page.locator('#mf-value').fill('1250.00')
             page.locator('#modal-submit').click()
-            page.get_by_text('QA pilot engagement').wait_for()
+            page.get_by_text('QA pilot engagement', exact=True).wait_for()
             page.locator('[data-opportunity-stage]').select_option('proposal')
             wait_for(lambda: page.locator('[data-opportunity-stage]').input_value()=='proposal', 'pipeline stage update')
             page.once("dialog", lambda dialog: dialog.accept())
