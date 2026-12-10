@@ -28,3 +28,7 @@
 .plain-list{margin:0;padding-left:18px;display:grid;gap:6px}
 @media(max-width:560px){.detail-list>div{grid-template-columns:1fr;gap:2px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important;scroll-behavior:auto!important}}
+.brand-wordmark{display:flex;align-items:center;gap:10px;color:#e6f0f0;font-size:14px;letter-spacing:-.03em}
+.brand-wordmark .mi-mark,.auth-logo .mi-mark{flex:0 0 auto}
+.auth-logo{display:flex;align-items:center;gap:12px;color:#f4fbf8;font-size:18px;letter-spacing:-.03em;position:relative;z-index:1}
+.auth-logo .mi-mark{height:34px;width:34px;border-radius:10px;background:rgba(176,239,221,.16);color:#a9f0d7;font-size:12px}
