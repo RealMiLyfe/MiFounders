@@ -58,9 +58,12 @@ def db(monkeypatch):
     conn.executescript((ROOT / "migrations/0018_seed_initial_model_catalog.sql").read_text())
     conn.executescript((ROOT / "migrations/0019_cached_input_usage_settlement.sql").read_text())
     conn.executescript((ROOT / "migrations/0020_model_price_input_tier_caps.sql").read_text())
+    conn.executescript((ROOT / "migrations/0021_whop_billing_entitlements_and_credits.sql").read_text())
+    conn.executescript((ROOT / "migrations/0026_ai_credit_usage_reservations.sql").read_text())
     conn.execute("INSERT INTO organizations(id,name,created_at) VALUES('org','Org','2026-01-01')")
     conn.execute("INSERT INTO users(id,email,name,password_hash,created_at) VALUES('u','u@example.com','U','x','2026-01-01')")
     conn.execute("INSERT INTO workspaces(id,organization_id,name,created_at) VALUES('ws','org','Workspace','2026-01-01')")
+    conn.execute("INSERT INTO ai_credit_accounts(id,workspace_id,user_id,balance_units,updated_at) VALUES('credit','ws','u',10000000,'2026-01-01')")
     conn.execute("INSERT INTO model_catalog(id,provider,model_name,model_tier,status,created_at) VALUES('m','litellm','planning-model','economy','enabled','2026-01-01')")
     conn.execute("INSERT INTO model_price_versions(id,model_id,input_micro_usd_per_million,output_micro_usd_per_million,cached_input_micro_usd_per_million,effective_from,created_at) VALUES('p','m',1000000,1000000,100000,'2020-01-01','2020-01-01')")
     today = datetime.now(timezone.utc).date()
@@ -114,7 +117,21 @@ def test_metered_litellm_success_reserves_then_settles_and_attributes(monkeypatc
     assert db.execute("SELECT reserved_micro_usd FROM ai_cost_budgets WHERE id='w'").fetchone()[0] == 0
     settlement = db.execute("SELECT cached_input_tokens,actual_micro_usd FROM ai_usage_settlements").fetchone()
     assert settlement["cached_input_tokens"] == 40 and settlement["actual_micro_usd"] == 114
+    assert db.execute("SELECT balance_units FROM ai_credit_accounts WHERE id='credit'").fetchone()[0] == 10000000-114
+    credit_reservation=db.execute("SELECT reserved_micro_usd,captured_micro_usd,released_micro_usd,status FROM ai_credit_reservations WHERE request_id=(SELECT id FROM ai_model_requests WHERE idempotency_key='plan-1')").fetchone()
+    assert credit_reservation["status"]=="captured" and credit_reservation["captured_micro_usd"]==114
+    assert credit_reservation["released_micro_usd"]==credit_reservation["reserved_micro_usd"]-114
+    assert db.execute("SELECT COUNT(*) FROM ai_credit_events WHERE event_type='usage_capture'").fetchone()[0]==1
 
+
+
+def test_insufficient_prepaid_credits_prevents_provider_dispatch(monkeypatch,db):
+    configured(monkeypatch)
+    db.execute("UPDATE ai_credit_accounts SET balance_units=0 WHERE id='credit'")
+    with pytest.raises(gateway.GatewayUnavailable,match="Prepaid AI credit reservation failed"):
+        gateway.generate_plan("Plan a local service",workspace_id="ws",user_id="u",idempotency_key="no-credit")
+    assert FakeClient.calls==[]
+    assert db.execute("SELECT COUNT(*) FROM ai_model_requests WHERE idempotency_key='no-credit'").fetchone()[0]==0
 
 def test_budget_or_catalog_failure_prevents_provider_dispatch(monkeypatch, db):
     configured(monkeypatch)
@@ -139,6 +156,9 @@ def test_uncertain_provider_failure_keeps_reservation_for_reconciliation(monkeyp
     assert row["error_code"] == "provider_outcome_uncertain"
     assert db.execute("SELECT reserved_micro_usd FROM ai_cost_budgets WHERE id='w'").fetchone()[0] > 0
     assert db.execute("SELECT spent_micro_usd FROM ai_cost_budgets WHERE id='w'").fetchone()[0] == 0
+    credit_reservation=db.execute("SELECT status FROM ai_credit_reservations WHERE request_id=(SELECT id FROM ai_model_requests WHERE idempotency_key='uncertain')").fetchone()
+    assert credit_reservation["status"]=="unreconciled"
+    assert db.execute("SELECT COUNT(*) FROM ai_credit_reservation_events WHERE event_type='held'").fetchone()[0]==1
 
 
 def test_missing_usage_is_not_silently_released(monkeypatch, db):
@@ -152,6 +172,8 @@ def test_missing_usage_is_not_silently_released(monkeypatch, db):
     row = db.execute("SELECT status FROM ai_model_requests WHERE idempotency_key='no-usage'").fetchone()
     assert row["status"] == "unreconciled"
     assert db.execute("SELECT reserved_micro_usd FROM ai_cost_budgets WHERE id='w'").fetchone()[0] > 0
+    credit_reservation=db.execute("SELECT status FROM ai_credit_reservations WHERE request_id=(SELECT id FROM ai_model_requests WHERE idempotency_key='no-usage')").fetchone()
+    assert credit_reservation["status"]=="unreconciled"
 
 
 def test_unsafe_endpoint_missing_meter_config_and_idempotent_retry_are_blocked(monkeypatch, db):
