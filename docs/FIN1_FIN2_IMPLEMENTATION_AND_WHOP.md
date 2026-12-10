@@ -13,7 +13,7 @@
 
 ## What has been added
 
-### Database migrations 0016–0023
+### Database migrations 0016–0027
 
 - Workspace-scoped chart of accounts, journal entries, journal lines, and finance audit chain.
 - Model catalog and effective-dated model price versions.
@@ -26,8 +26,11 @@
 - Migration 0019 records cached_input_tokens in usage settlements so cache reads can be priced separately.
 - Migration 0020 adds model-specific max_input_tokens limits to prevent requests from crossing into higher-priced context tiers without a matching price version.
 - Migration 0021 adds Whop billing orders, subscriptions, entitlements, AI credit balances/events, refunds, and account-level payout reconciliation records.
-- Migration 0022 corrects GPT-6 Luna input/output/cache reference rates and restores Gemini 4 caps to the published 1M context window.
-- Migration 0023 adds Whop payout gross/fee/markup/net amounts, payout request ID, trace code, and status detail; migration 0024 adds the documented Whop withdrawal `fee_type` so bank matching derives inclusive/exclusive fee treatment without relying on non-contract fields.
+- Migration 0022 corrects GPT-6 Luna input/output/cache reference rates.
+- Migration 0023 adds Whop payout gross/fee/markup/net amounts, payout request ID, trace code, and status detail; migration 0024 adds the documented Whop withdrawal `fee_type`.
+- Migration 0025 adds immutable source-order payout allocations and workspace ledger allocation metadata.
+- Migration 0026 adds request-level prepaid AI credit reservations and append-only reserve/capture/release/held events.
+- Migration 0027 adds concrete provider API model IDs behind the nine stable LiteLLM aliases, conservative input caps, current versioned standard/cached-input prices, and a scheduled Gemini 3.8 Flash price change for 2027-01-01.
 
 All financial amounts in the cost meter use integer micro-USD. General-ledger journal amounts use integer currency minor units. Do not mix these denominations; aggregate sub-cent AI expenses before posting to a conventional cent-denominated GL.
 
@@ -52,7 +55,23 @@ Posted journal lines are not edited or deleted through the service. Corrections 
 - Workspace owner/admin APIs: POST /api/ai/budgets, GET /api/ai/budgets, GET /api/ai/usage. Members see only their own request records.
 - Operator-only APIs, disabled unless MIFOUNDERS_FINANCE_ADMIN_KEY is configured with a high-entropy secret: POST /api/admin/ai/models (new models start disabled); POST /api/admin/ai/models/{model_id}/prices; POST /api/admin/ai/models/{model_id}/enable (requires a current price version); POST /api/admin/ai/platform-budgets.
 
-The planning gateway is now wired through a LiteLLM Proxy adapter. It reserves active current-period workspace and platform budgets through reserve_request before dispatch, requires provider-reported prompt/completion usage and cached-token details when available, and settles through settle_request using the stored MiFounders price version and cached-input rate. If the provider omits cached-token details, all input is conservatively charged at the normal input rate. Uncertain outcomes are marked unreconciled and keep the reservation held. The planning endpoint supplies workspace/user attribution and accepts an Idempotency-Key. See docs/LITELLM_METERED_GATEWAY.md.
+The planning gateway is now wired through a LiteLLM Proxy adapter. It reserves active current-period workspace and platform budgets through reserve_request before dispatch, requires provider-reported prompt/completion usage and cached-token details when available, and settles through settle_request using the stored MiFounders price version and cached-input rate. If the provider omits cached-token details, all input is conservatively charged at the normal input rate. Uncertain outcomes are marked unreconciled and keep the reservation held. The planning endpoint supplies workspace/user attribution and accepts an Idempotency-Key. See docs/LITELLM_METERED_GATEWAY.md. FIN-3 also reserves the same estimated micro-USD amount from the user's prepaid balance before dispatch, captures exact settled cost, releases unused credits, and holds credits for uncertain outcomes. One credit unit equals one micro-USD. See docs/LITELLM_METERED_GATEWAY.md.
+
+### FIN-3 prepaid AI credit controls
+
+- One credit unit equals one micro-USD; balances are service-use entitlements, not cash or transferable stored value.
+- app/ai_credit_meter.py reserves the conservative estimated cost before dispatch, captures the exact settled cost, releases the unused reservation, and records an append-only event for each transition.
+- If provider outcome or usage is uncertain, the credit reservation is held for reconciliation and cannot be silently refunded.
+- GET /api/ai/credits/balance exposes the authenticated user's available balance and request reservations.
+- Insufficient prepaid credits block model dispatch. Subscription-included allowance issuance, credit lots/expiry and refund-after-spend policy remain open; keep bundle amounts zero until price/margin/tax policy is approved.
+
+### Whop payout allocation
+
+- Bank matching remains an explicit finance-operator evidence step.
+- After a completed USD payout is matched, POST /api/admin/billing/payouts/{payout_id}/allocate accepts source order IDs and exact gross/fee/markup shares.
+- The API validates unrefunded/unallocated source payments, payout gross/fees, matched bank net and workspace processor-clearing balances before posting balanced bank-cash, clearing and fee-expense entries.
+- Allocation records are immutable and idempotent; conflicting reallocation is rejected. The finance admin must have both MIFOUNDERS_FINANCE_ADMIN_KEY and MIFOUNDERS_FINANCE_ADMIN_USER_ID configured so journal entries have an accountable user actor.
+- This is an operator-provided mapping, not an automatic import of Whop's internal ledger statement. Payout reversal accounting and automated bank-statement ingestion remain open.
 
 ## Whop integration contract
 
