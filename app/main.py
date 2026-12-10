@@ -496,6 +496,10 @@ def readiness():
 
 @app.post("/api/auth/register")
 def register(body: RegisterIn, request: Request, response: Response, background_tasks: BackgroundTasks):
+    if os.getenv("MIFOUNDERS_BETA_INVITE_ONLY", "false").lower() == "true":
+        allowed_emails={value.strip().lower() for value in os.getenv("MIFOUNDERS_BETA_ALLOWED_EMAILS","").split(",") if value.strip()}
+        if body.email.strip().lower() not in allowed_emails:
+            raise HTTPException(403, "MiFounders beta access is invite-only")
     if os.getenv("MIFOUNDERS_REQUIRE_VERIFIED_EMAIL", "false").lower() == "true" and not email_delivery_configured():
         raise HTTPException(503, "Email verification is required but transactional email is not configured")
     user_id, org_id, workspace_id = uid(), uid(), uid()
