@@ -19,10 +19,12 @@ CREATE TABLE IF NOT EXISTS ai_credit_reservation_lot_allocations (
  reservation_id TEXT NOT NULL REFERENCES ai_credit_reservations(id),
  lot_id TEXT NOT NULL REFERENCES ai_credit_lots(id),
  allocated_units INTEGER NOT NULL CHECK(allocated_units>0),
+ allocation_order INTEGER NOT NULL CHECK(allocation_order>=0),
  captured_units INTEGER NOT NULL DEFAULT 0 CHECK(captured_units>=0),
  released_units INTEGER NOT NULL DEFAULT 0 CHECK(released_units>=0),
  created_at TEXT NOT NULL,
  UNIQUE(reservation_id,lot_id),
+ UNIQUE(reservation_id,allocation_order),
  CHECK(captured_units+released_units<=allocated_units)
 );
 CREATE INDEX IF NOT EXISTS ix_ai_credit_allocations_reservation
