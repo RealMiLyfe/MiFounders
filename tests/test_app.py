@@ -49,7 +49,7 @@ def register(c, email="founder@example.com"):
 
 def test_health_and_auth_workspace(client):
     assert client.get('/health').json()['version']=='0.9.0-dev'
-    ready=client.get('/ready'); assert ready.status_code==200 and ready.json()['status']=='ready' and ready.json()['migrations_applied']==17
+    ready=client.get('/ready'); assert ready.status_code==200 and ready.json()['status']=='ready' and ready.json()['migrations_applied']==18
     data=register(client)
     me=client.get('/api/auth/me').json()
     assert me['user']['email']=='founder@example.com'
@@ -418,7 +418,7 @@ def test_migrations_are_versioned(client):
     from app.db import connect, many, DATABASE_URL
     with connect() as db:
         versions=many(db,'SELECT version FROM schema_migrations ORDER BY version')
-        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim']
+        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog']
         if DATABASE_URL.startswith(("postgresql://", "postgres://")):
             table= db.execute("SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='auth_rate_limits'").fetchone()
         else:
@@ -1126,7 +1126,7 @@ def test_migrations_are_idempotent_and_add_pending_invitation_index(client):
         else:
             index_row=db.execute("SELECT name FROM sqlite_master WHERE type='index' AND name='uq_org_invitations_pending_email'").fetchone()
         assert index_row is not None
-        assert len(versions)==len(set(versions)) and versions[-1]=='0017_ai_dispatch_claim'
+        assert len(versions)==len(set(versions)) and versions[-1]=='0018_seed_initial_model_catalog'
         organization_id=db.execute('SELECT organization_id FROM workspaces WHERE id=?',(workspace_id,)).fetchone()['organization_id']
         owner_id=db.execute("SELECT id FROM users WHERE email='founder@example.com'").fetchone()['id']
         stamp='2026-12-09T00:00:00+00:00'
@@ -1198,3 +1198,16 @@ def test_project_edit_validation_and_history_is_not_duplicated(client):
     assert client.patch(f"/api/projects/{project['id']}",json={'status':'active'}).status_code==200
     assert client.patch(f"/api/projects/{project['id']}",json={'status':'unknown'}).status_code==422
     assert client.patch(f"/api/projects/{project['id']}",json={'name':' '}).status_code==422
+
+
+def test_initial_provider_catalog_is_seeded_disabled_and_unapproved(client):
+    with connect() as conn:
+        models = conn.execute("SELECT provider,model_name,model_tier,status FROM model_catalog ORDER BY provider,model_tier").fetchall()
+        prices = conn.execute("SELECT p.approved_by,p.source_url,p.input_micro_usd_per_million,p.output_micro_usd_per_million FROM model_price_versions p").fetchall()
+    assert len(models) == 9
+    assert len(prices) == 9
+    assert {row["provider"] for row in models} == {"openai", "anthropic", "google"}
+    assert {row["model_tier"] for row in models} == {"economy", "standard", "advanced"}
+    assert all(row["status"] == "disabled" for row in models)
+    assert all(row["approved_by"] is None and row["source_url"].startswith("https://") for row in prices)
+    assert all(row["input_micro_usd_per_million"] > 0 and row["output_micro_usd_per_million"] > 0 for row in prices)
