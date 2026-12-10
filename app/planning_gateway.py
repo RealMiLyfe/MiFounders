@@ -81,22 +81,19 @@ def _response_usage(envelope: dict) -> tuple[int, int, str | None]:
         raise ValueError("provider usage is invalid")
     details = usage.get("prompt_tokens_details")
     cached = details.get("cached_tokens", 0) if isinstance(details, dict) else 0
-    anthropic_cache_read = usage.get("cache_read_input_tokens")
     cache_write = usage.get("cache_creation_input_tokens", 0)
-    if not cache_write and isinstance(details, dict):
-        cache_write = details.get("cache_write_tokens", details.get("cache_creation_tokens", 0))
+    input_details = usage.get("input_tokens_details")
+    write_details = input_details.get("cache_write_tokens_details") if isinstance(input_details, dict) else None
+    if isinstance(write_details, dict):
+        for value in write_details.values():
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError("provider cache-write usage is invalid")
+            cache_write += value
     if isinstance(cache_write, bool) or not isinstance(cache_write, int) or cache_write < 0:
         raise ValueError("provider cache-write usage is invalid")
     if cache_write:
         raise ValueError("provider cache-write usage requires an approved cache-write price before settlement")
-    if anthropic_cache_read is not None:
-        cached = anthropic_cache_read
-        total_input = prompt + cached
-    else:
-        if not cached:
-            cached = usage.get("cached_content_token_count", 0)
-        total_input = prompt
-    if isinstance(cached, bool) or not isinstance(cached, int) or cached < 0 or cached > total_input:
+    if isinstance(cached, bool) or not isinstance(cached, int) or cached < 0 or cached > prompt:
         raise ValueError("provider cached-input usage is invalid")
     receipt = envelope.get("id")
     return total_input, completion, receipt if isinstance(receipt, str) else None, cached
