@@ -51,7 +51,7 @@ def test_reversal_creates_opposite_entry_and_audit_verifies(db):
         lines=[{"account_id":cash,"debit_minor":1000},{"account_id":income,"credit_minor":1000}])
     reversal=reverse_journal_entry(db,workspace_id="ws",actor_id="u",entry_id=entry,idempotency_key="reverse-x",reason="refund")
     lines=db.execute("SELECT debit_minor,credit_minor FROM finance_journal_lines WHERE entry_id=?",(reversal,)).fetchall()
-    assert [(r["debit_minor"],r["credit_minor"]) for r in lines]==[(0,1000),(1000,0)]
+    assert sorted((r["debit_minor"],r["credit_minor"]) for r in lines)==[(0,1000),(1000,0)]
     assert verify_audit_chain(db,"ws")["valid"] is True
 
 def test_cost_estimate_and_budget_reservation_settlement(db):
