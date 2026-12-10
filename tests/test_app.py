@@ -1404,3 +1404,20 @@ def test_corrected_provider_price_versions_are_seeded_and_models_stay_disabled(c
     assert (price["input_micro_usd_per_million"],price["output_micro_usd_per_million"],price["cached_input_micro_usd_per_million"])==(50000,250000,5000)
     assert price["effective_to"] is None and price["status"]=="disabled"
     assert old["effective_to"] is not None
+
+
+def test_whop_requires_action_and_failed_events_update_order_state(client,monkeypatch):
+    from app import main as main_module
+    registered=register(client,"billing-recovery@example.com")
+    wid=registered["workspace_id"]
+    with connect() as conn: uid=conn.execute("SELECT id FROM users WHERE email='billing-recovery@example.com'").fetchone()["id"]
+    order_id=str(uuid.uuid4())
+    with connect() as conn:
+        conn.execute("INSERT INTO billing_orders(id,workspace_id,user_id,order_type,product_key,amount_minor,currency,credit_units,status,idempotency_key,metadata_json,created_at,updated_at) VALUES(?,?,?,?,?,0,'USD',0,'checkout_created',?,'{}','2026-12-10','2026-12-10')",
+            (order_id,wid,uid,"subscription","founder_monthly","recovery-order"))
+    event={"id":"msg_requires_action","type":"payment.requires_action","data":{"id":"pay_recovery","decline_code":"authentication_required","metadata":{"mifounders_order_id":order_id}}}
+    monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers:event)
+    assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":"msg_requires_action"}).json()["outcome"]=="processed"
+    with connect() as conn:
+        row=conn.execute("SELECT status,failure_code FROM billing_orders WHERE id=?",(order_id,)).fetchone()
+    assert row["status"]=="requires_action" and row["failure_code"]=="authentication_required"
