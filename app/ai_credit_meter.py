@@ -183,8 +183,8 @@ def reserve_credits(conn, *, request_id: str, workspace_id: str, user_id: str, a
         if changed.rowcount != 1:
             raise CreditError("Credit lot changed concurrently; retry the transaction")
         conn.execute(
-            "INSERT INTO ai_credit_reservation_lot_allocations(id,reservation_id,lot_id,allocated_units,created_at) VALUES(?,?,?,?,?)",
-            (_uid(), reservation_id, lot["id"], take, stamp),
+            "INSERT INTO ai_credit_reservation_lot_allocations(id,reservation_id,lot_id,allocated_units,allocation_order,created_at) VALUES(?,?,?,?,?,?)",
+            (_uid(), reservation_id, lot["id"], take, amount_micro_usd - remaining, stamp),
         )
         remaining -= take
         if not remaining:
@@ -222,7 +222,7 @@ def capture_credits(conn, *, request_id: str, actual_micro_usd: int) -> dict:
         raise CreditError("Actual AI usage exceeds reserved prepaid credits")
     allocations = conn.execute(
         "SELECT a.*,l.expires_at,l.source_id FROM ai_credit_reservation_lot_allocations a "
-        "JOIN ai_credit_lots l ON l.id=a.lot_id WHERE a.reservation_id=? ORDER BY a.created_at,a.id",
+        "JOIN ai_credit_lots l ON l.id=a.lot_id WHERE a.reservation_id=? ORDER BY a.allocation_order",
         (reservation["id"],),
     ).fetchall()
     release = reservation["reserved_micro_usd"] - actual_micro_usd
