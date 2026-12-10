@@ -6,14 +6,14 @@
 
 Do not invite participants until all applicable gates have named owners, test evidence, and approval:
 
-- [ ] PostgreSQL 0001–0012 clean install and supported upgrade (0012 adds a partial unique expression index and is SQLite-verified only), least-privilege app role, transaction/rollback/concurrency tests.
-- [ ] CI run on the actual repository; reproducible build/deploy/rollback on an isolated staging environment.
+- [ ] PostgreSQL 0001–0027 clean install and supported upgrade under a least-privilege app role; verify the exact candidate migration chain, transaction/rollback/concurrency tests.
+- [ ] CI run on the actual repository; reproducible build/deploy/rollback on an isolated staging environment. Run the hardened `app.staging_preflight` and retain its redacted result.
 - [ ] HTTPS, trusted proxy/header configuration, secure cookies, CSP, same-origin checks, SMTP sandbox, recovery and invitation links validated in staging.
 - [ ] Independent security/privacy review. No open critical/high findings. Document data classes, retention/deletion, incident response, support contact, and vulnerability disclosure.
 - [ ] Backup/PITR configured and a restore drill passed. Metrics/alerts, redacted logs, access review, and an operator kill/rollback path are in place.
 - [ ] Cross-browser and accessibility pass for critical onboarding, workspace, task, sales, governance, export and account flows; critical usability defects resolved.
 - [ ] Beta terms and privacy notice reviewed by an authorized person; consent, cohort size, feedback channel, support coverage, and incident escalation are explicitly approved.
-- [ ] AI provider remains disabled unless separately reviewed and approved. No tools or external action execution in this build.
+- [ ] AI provider remains disabled unless separately reviewed and approved. If enabled, the preflight requires a private HTTPS LiteLLM endpoint, scoped virtual key, recorded provider/privacy review, approved data notice and configured budgets. No model or external action execution is authorized by the preflight alone.
 
 ## Safe cohort operations (only after go approval)
 
@@ -31,4 +31,4 @@ Do not invite participants until all applicable gates have named owners, test ev
 - Workspace JSON export exists; complete account/workspace deletion, retention schedules, and the operational data-subject request process remain open.
 - PostgreSQL migration/test validation for 0005–0012, actual CI, staging deployment, production SMTP, accessibility audit, security review, operations drills, and cohort support are not completed. No browser was available for this run, so the accessibility and keyboard changes were reviewed by reading the markup and scripts, not by observation.
 
-**Go/no-go: NO-GO** until required gates are closed by an authorized operator and the exact candidate artifact has been validated.
+**Go/no-go: NO-GO** until required gates are closed by an authorized operator and the exact candidate artifact has been validated.\n\n## Additional staging security evidence\n\nSee `STAGING_SECURITY_PREFLIGHT.md` for the strengthened fail-closed environment checks and dedicated test coverage. Passing these checks is configuration evidence only, not a substitute for DNS/TLS, database reachability, secret-manager, privacy, security, or operational review.\n
