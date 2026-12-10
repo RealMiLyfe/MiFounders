@@ -73,3 +73,22 @@ CREATE TABLE IF NOT EXISTS billing_refunds (
  status TEXT NOT NULL,
  created_at TEXT NOT NULL
 );
+
+
+-- Account-level Whop payouts are tracked separately because they aggregate multiple workspace payments.
+-- They are not posted to a workspace ledger until their component payments can be allocated.
+CREATE TABLE IF NOT EXISTS billing_payouts (
+ id TEXT PRIMARY KEY,
+ whop_payout_id TEXT NOT NULL UNIQUE,
+ amount_minor INTEGER,
+ currency TEXT NOT NULL DEFAULT 'USD',
+ status TEXT NOT NULL,
+ reconciliation_status TEXT NOT NULL DEFAULT 'pending' CHECK(reconciliation_status IN ('pending','awaiting_bank_match','matched','mismatch','reconciliation_required')),
+ bank_reference TEXT,
+ bank_amount_minor INTEGER,
+ bank_currency TEXT,
+ reconciled_by TEXT,
+ reconciled_at TEXT,
+ created_at TEXT NOT NULL,
+ updated_at TEXT NOT NULL
+);
