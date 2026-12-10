@@ -12,6 +12,12 @@ from app.tool_executor import execute_approved_job, ToolExecutionError
 LOG=logging.getLogger("mifounders.worker")
 _STOP=False
 
+def _heartbeat(**kwargs):
+    try:
+        record_worker_heartbeat(**kwargs)
+    except Exception:
+        LOG.exception("could not persist worker heartbeat")
+
 def _stop(_signum,_frame):
     global _STOP
     _STOP=True
@@ -19,25 +25,25 @@ def _stop(_signum,_frame):
 def run_once(*,worker_id,lease_seconds=120):
     job=claim_next_job(worker_id=worker_id,lease_seconds=lease_seconds)
     if not job:
-        record_worker_heartbeat(worker_id=worker_id,status="idle")
+        _heartbeat(worker_id=worker_id,status="idle")
         return False
     workspace_id=job["workspace_id"]; job_id=job["id"]
-    record_worker_heartbeat(worker_id=worker_id,status="busy",current_job_id=job_id)
+    _heartbeat(worker_id=worker_id,status="busy",current_job_id=job_id)
     LOG.info("claimed job_id=%s action=%s attempt=%s",job_id,job["action"],job["attempt"])
     try:
         result=execute_approved_job(workspace_id,job_id,worker_id=worker_id)
         complete_job(workspace_id,job_id,worker_id=worker_id,result=result)
-        record_worker_heartbeat(worker_id=worker_id,status="idle",completed_delta=1)
+        _heartbeat(worker_id=worker_id,status="idle",completed_delta=1)
         LOG.info("completed job_id=%s",job_id)
     except ToolExecutionError as exc:
         try: fail_job(workspace_id,job_id,worker_id=worker_id,error_code=exc.code,retryable=exc.retryable)
         except JobStoreError: LOG.exception("could not persist tool failure job_id=%s",job_id)
-        record_worker_heartbeat(worker_id=worker_id,status="idle",failed_delta=1,error_code=exc.code)
+        _heartbeat(worker_id=worker_id,status="idle",failed_delta=1,error_code=exc.code)
         LOG.warning("tool rejected job_id=%s code=%s",job_id,exc.code)
     except Exception:
         try: fail_job(workspace_id,job_id,worker_id=worker_id,error_code="worker_internal_error",retryable=True)
         except JobStoreError: LOG.exception("could not persist worker failure job_id=%s",job_id)
-        record_worker_heartbeat(worker_id=worker_id,status="idle",failed_delta=1,error_code="worker_internal_error")
+        _heartbeat(worker_id=worker_id,status="idle",failed_delta=1,error_code="worker_internal_error")
         LOG.exception("worker execution failed job_id=%s",job_id)
     return True
 
