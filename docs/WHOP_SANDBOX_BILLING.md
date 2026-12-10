@@ -80,6 +80,25 @@ Whop requires a publicly reachable HTTPS endpoint. It retries failed deliveries 
 - Provider usage remains exact in the FIN-2 micro-USD subsidiary meter. Settled provider cost posts to the double-entry GL by aggregating exact workspace usage and rounding the cumulative total half-up to cents; each new settlement posts only the incremental difference. This prevents many sub-cent requests from disappearing from the GL while avoiding a one-cent minimum per request. The workspace row is locked during the PostgreSQL accrual calculation.
 - Dashboard contribution is explicitly a management estimate, not GAAP profit. It excludes processor fees, taxes, hosting, support, other operating costs, and deferred revenue recognition.
 
+## Operator payout allocation API
+
+After a completed payout is matched through `POST /api/admin/billing/payouts/{payout_id}/reconcile`, the finance operator can allocate it through `POST /api/admin/billing/payouts/{payout_id}/allocate` using the finance-admin header:
+
+```json
+{
+  "allocations": [
+    {
+      "order_id": "<confirmed MiFounders billing order ID>",
+      "gross_amount_minor": 10000,
+      "fee_minor": 250,
+      "markup_fee_minor": 50
+    }
+  ]
+}
+```
+
+The amounts above are illustrative integer USD cents. The sum of gross allocations must equal the payout gross. For workspace-borne fees, fee and markup shares must sum to the provider totals. For platform-paid fees, workspace fee allocations must be zero. The sum of calculated net deposits must equal the already matched bank amount. Each order must be a confirmed USD payment with sufficient unrefunded and previously unallocated processor-clearing balance. A payout may span multiple workspaces; submit one allocation per source order. Successful allocation writes immutable journal entries and cannot be edited. An identical retry is idempotent; a changed retry is rejected. Reconcile and verify the underlying Whop payout, bank statement, and source payment report before submitting. Do not use this endpoint to distribute venture proceeds or user balances.
+
 ## Sandbox acceptance checklist
 
 1. Add sandbox secrets and variant IDs to the deployment secret manager.
