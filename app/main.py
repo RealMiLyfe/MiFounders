@@ -2125,6 +2125,9 @@ def _process_whop_event(conn, event):
         conn.execute("INSERT INTO billing_refunds(id,provider_refund_id,order_id,amount_minor,currency,status,created_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(provider_refund_id) DO NOTHING",
             (uid(),refund_id,order["id"],refund_minor,"USD","succeeded",now()))
         conn.execute("UPDATE billing_orders SET status='refunded',updated_at=? WHERE id=?",(now(),order["id"]))
+        if order["order_type"]=="subscription" and order["whop_membership_id"]:
+            conn.execute("UPDATE billing_entitlements SET status='inactive',updated_at=? WHERE source_membership_id=?",(now(),order["whop_membership_id"]))
+            conn.execute("UPDATE billing_subscriptions SET status='cancelled',updated_at=? WHERE membership_id=?",(now(),order["whop_membership_id"]))
         if order["order_type"]=="ai_credits":
             credit=one(conn,"SELECT * FROM ai_credit_accounts WHERE workspace_id=? AND user_id=?",(order["workspace_id"],order["user_id"]))
             if credit and credit["balance_units"]>=order["credit_units"]:
