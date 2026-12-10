@@ -92,6 +92,10 @@ def post_ai_provider_expense(conn, *, workspace_id, actor_id, request_id, actual
     """Accrue exact workspace AI usage and post only the incremental rounded USD cents."""
     if isinstance(actual_micro_usd,bool) or not isinstance(actual_micro_usd,int) or actual_micro_usd<0:
         raise LedgerError("AI provider cost must be a non-negative integer micro-USD amount")
+    prior=conn.execute("SELECT id FROM finance_journal_entries WHERE workspace_id=? AND idempotency_key=?",
+        (workspace_id,"ai-provider-cost:"+request_id)).fetchone()
+    if prior:
+        return prior["id"]
 
     # The meter settlement is authoritative. Aggregate exact micro-USD across the
     # workspace before rounding so many sub-cent requests are not silently omitted.
