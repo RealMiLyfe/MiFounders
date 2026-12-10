@@ -397,7 +397,9 @@ The exact dollar amounts and credits per plan are intentionally TBD until provid
 
 **Adopted:** ads-supported free entry; hybrid AI allowances and credits; fee plus negotiated venture participation; hybrid model infrastructure.
 
-**Specified but not implemented:** advertising stack, payment processor, subscriptions, customer credits, financial ledgers, multi-provider gateway routing, self-hosted inference orchestration, venture agreements/accounting, marketplace commissions, and finance dashboards.
+**Implemented in the MiFounders development branch, not yet live-validated:** FIN-1/FIN-2 ledger and metering, LiteLLM reserve/dispatch/settle with provider expense postings, Whop sandbox checkout/webhooks and payment ledger postings, subscription entitlements, full-refund reversal, dispute/payout exception tracking, and Financial Command dashboard/API.
+
+**Still gated or unimplemented:** production Whop, live provider calls, credit consumption and pricing, partial-refund automation, payout-to-workspace allocation and processor-fee posting, bank-statement evidence ingestion, advertising stack, self-hosted inference deployment, venture agreements/accounting, marketplace commissions, and accountant/legal review.
 
 **Existing baseline:** the optional planning model adapter is disabled by default, makes no real provider calls, accepts objective-only data with explicit per-request consent, and has a basic request-count quota. The worker currently executes two allowlisted internal tools; it does not call external models or process payments.
 
