@@ -1,6 +1,6 @@
 # FIN-1 / FIN-2 Implementation Notes and Whop Payment Integration
 
-**Version:** 1.0.0  
+**Version:** 1.1.0  
 **Date:** 2026-12-10  
 **Repository:** RealMiLyfe/MiFounders  
 **Branch:** mifounders/ai-workforce-runtime-v1
