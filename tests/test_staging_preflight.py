@@ -12,6 +12,10 @@ def configure_staging(monkeypatch):
     monkeypatch.setenv("MIFOUNDERS_COOKIE_SECURE", "true")
     monkeypatch.setenv("MIFOUNDERS_ENV", "staging")
     monkeypatch.setenv("MIFOUNDERS_BETA_INVITE_ONLY", "true")
+    monkeypatch.setenv("MIFOUNDERS_REQUIRE_VERIFIED_EMAIL","true")
+    monkeypatch.setenv("MIFOUNDERS_SMTP_HOST","smtp.example.test")
+    monkeypatch.setenv("MIFOUNDERS_SMTP_FROM","MiFounders <noreply@example.test>")
+    monkeypatch.setenv("MIFOUNDERS_SMTP_STARTTLS","true")
     monkeypatch.setenv("MIFOUNDERS_WORKER_ENABLED", "true")
     monkeypatch.setenv("MIFOUNDERS_WORKER_ID", "staging-worker-1")
     monkeypatch.setenv("WHOP_ENVIRONMENT", "sandbox")
@@ -56,4 +60,11 @@ def test_staging_preflight_requires_invite_only_signup(monkeypatch):
     configure_staging(monkeypatch)
     monkeypatch.setenv("MIFOUNDERS_BETA_INVITE_ONLY","false")
     with pytest.raises(SystemExit,match="MIFOUNDERS_BETA_INVITE_ONLY"):
+        staging_preflight.validate()
+
+
+def test_staging_preflight_rejects_missing_transactional_email(monkeypatch):
+    configure_staging(monkeypatch)
+    monkeypatch.delenv("MIFOUNDERS_SMTP_HOST",raising=False)
+    with pytest.raises(SystemExit,match="transactional email"):
         staging_preflight.validate()
