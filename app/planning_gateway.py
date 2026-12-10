@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from .ai_cost_meter import MeterError, reserve_request, settle_request
+from .finance_ledger import post_ai_provider_expense
 from .db import connect, many, one
 from .divisions import DIVISIONS
 
