@@ -7,6 +7,10 @@ on:
     branches: [main, mifounders/swarm-wave-1]
   workflow_dispatch:
 
+concurrency:
+  group: mifounders-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
