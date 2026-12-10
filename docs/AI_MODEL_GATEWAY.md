@@ -1,6 +1,6 @@
 # Optional planning model gateway
 
-**Status:** LiteLLM is selected as the single gateway for OpenAI, Anthropic and Google. Nine stable aliases have concrete provider API IDs and dated reference prices, but all catalog rows and the gateway remain disabled by default. No live provider call or private LiteLLM deployment has been validated. Provider selection is not a release approval or a finding that provider terms are acceptable.
+**Status:** LiteLLM is selected as the single gateway for OpenAI, Anthropic and Google. Nine stable aliases have concrete provider API IDs and dated reference prices, with Anthropic Sonnet 5.5 and Opus 5.5 pinned by migration 0028, but all catalog rows and the gateway remain disabled by default. No live provider call or private LiteLLM deployment has been validated. Provider selection is not a release approval or a finding that provider terms are acceptable.
 
 ## Operator configuration (all server-side)
 
