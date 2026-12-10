@@ -9,6 +9,7 @@ def test_whop_checkout_uses_sandbox_and_server_metadata(monkeypatch):
     monkeypatch.setenv("WHOP_ENVIRONMENT","sandbox")
     monkeypatch.setenv("WHOP_API_KEY","sandbox-secret")
     monkeypatch.setenv("WHOP_ACCOUNT_ID","biz_test_account")
+    monkeypatch.setenv("WHOP_WEBHOOK_SECRET","ws_test_secret")
     captured={}
     class Response:
         def raise_for_status(self): pass
