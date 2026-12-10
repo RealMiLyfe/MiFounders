@@ -1,6 +1,6 @@
 # MiLyfe: MiFounders — product roadmap to v1.0
 
-**Roadmap baseline:** 2026-12-08 (America/New_York)
+**Roadmap baseline:** 2026-12-10 (America/New_York)
 **Current working-tree target:** `0.9.0-dev` (unreleased, not beta-ready). The released v0.2.0 artifacts are unchanged; milestones v0.2–v0.9 have a mix of partial implementation and external validation gates.
 **Source of truth:** the current working tree plus [`IMPLEMENTATION_LEDGER.md`](IMPLEMENTATION_LEDGER.md).
 **Release caution:** the v0.2 archive/bundle are the earlier `bb8c2d9` snapshot. Email-flow changes and this roadmap are working-tree changes, not a new release. No future dates or completion claims are implied below.
@@ -31,7 +31,7 @@ Build MiFounders as an independent, useful founder operations product, presented
 
 ### Important product gaps
 
-The current working tree now has ownership transfer/self-service leave, browser session rotation/revocation, workspace JSON export, due-date/assignee task fields and audited task notes, business profile fields, manual contact/opportunity records with owner/admin audited deletion, and search across approvals and saved plans. Still open: PostgreSQL RLS decision, richer project/SOP/CRM capabilities (including merge/bulk lifecycle), external integrations, live provider and Whop sandbox validation, credit consumption, payout-to-workspace allocation, production operations, complete deletion/retention processes, and an authorized public-beta support lifecycle. These increments do not close the version exit criteria by themselves.
+The current unreleased branch now includes the persisted 12-agent workforce job system, independent approval flow, bounded worker queue/recovery, allowlisted internal tool execution and audit hash chains; LiteLLM metering with three hosted provider families, versioned prices, hierarchical budget reservation, cached-input settlement and prepaid micro-USD credit reserve/capture/release; Whop sandbox checkout/webhooks, refunds/disputes/entitlements, bank-evidence payout matching and operator-driven source-order allocation into workspace ledgers. Latest verified GitHub Actions run 48618111485 passed SQLite, PostgreSQL 17 and the application/worker container build on implementation commit 7f51afb. Still open: live provider and Whop sandbox drills, subscription-included AI allowance issuance, credit lot/expiry and refund-after-spend policy, payout reversal accounting, automated bank-statement ingestion, ads/marketplace/venture financial modules, dedicated staging, independent security/accounting/legal review, complete deletion/retention, and authorized beta operations. These increments do not close the version exit criteria by themselves.
 
 ---
 
@@ -90,7 +90,7 @@ End-to-end workflows work through UI and API; foreign-tenant access is denied; u
 Spec changes are auditable and versioned; authorization is enforced server-side independently of model output; paused/retired roles cannot run; tests prove that a description or prompt cannot expand permissions. No execution claim in the product UI.
 
 ## v0.5 — Controlled AI planning and model gateway
-**Status: Partial — deterministic planning, an opt-in provider-neutral server-side adapter, per-request consent, bounded output validation, and quota controls are implemented. The adapter remains disabled until provider/data-governance decisions and deployment configuration are approved; no real provider has been tested.**
+**Status: Partial — LiteLLM is the selected gateway with nine disabled model aliases across OpenAI, Anthropic and Google; FIN-2 reserves workspace/platform budgets, protects dispatch idempotency, settles normalized/cached token usage, and posts provider expense. FIN-3 requires prepaid micro-USD credits and reserves/captures/releases them around metered calls. No live provider call or production LiteLLM deployment has been validated; automatic cross-provider task routing/failover and open-weight serving remain later gates.**
 
 ### Decide before implementation
 - Select model provider(s), data-processing locations/terms, retention and training settings, allowed data classes, budget/quotas, timeouts, and provider failover policy.
@@ -109,7 +109,7 @@ Spec changes are auditable and versioned; authorization is enforced server-side 
 Provider calls are observable and budget-limited; data use is documented and authorized; offline/failure cases are safe; evaluation suite passes for supported use cases; suggestions are visibly distinct from saved records and executed actions. **Partial evidence:** planning preview/commit and disabled-by-default gateway controls are covered by API/mocked-transport and Chromium tests. Provider selection/terms, real request verification, cost monitoring, privacy policy, and provider-specific model evaluations remain open; v0.5 is not complete.
 
 ## v0.6 — Durable workflow and safe execution foundation
-**Status: Partial — durable confirmed-plan records, idempotency, payload hashing, expiry-bound review records, and cancellation are implemented; no dispatch or side effects exist.**
+**Status: Partial — persisted workspace-scoped agent jobs, approval-bound payload hashes, separate worker process, lease-based claims, expired-lease recovery, bounded retries/backoff, dead-letter handling, allowlisted deterministic internal tools, idempotent task receipts and hash-chained job audit are implemented. Only internal workflow draft/task creation is executable; external APIs, LLM tool calls, email, CRM outreach, publishing and financial actions remain disabled. Staging and operational acceptance are outstanding.**
 
 ### Design and build
 - [x] Wrote [`WORKFLOW_REQUIREMENTS.md`](WORKFLOW_REQUIREMENTS.md) with operational unknowns, required semantics, comparison criteria, and verification gate. Workload/SLO/deployment inputs are still unknown, so technology selection remains blocked; do not treat Temporal or another candidate as already selected.
@@ -139,7 +139,7 @@ Failure/retry/cancel/replay tests prove no duplicate side effects; approvals bin
 Representative founders can complete supported tasks end-to-end on desktop and mobile; accessibility and browser tests pass; all controls map to working backend behavior; there are no fake records/metrics or misleading agent/automation claims.
 
 ## v0.8 — Production hardening and operations
-**Status: Partial foundations only — session inventory/rotation/revoke-others, workspace JSON export, DB/migration readiness probe, CSP/security headers, and existing auth/audit controls are in the working tree. No deployment-grade operations evidence exists.**
+**Status: Partial foundations only — session inventory/rotation/revoke-others, workspace JSON export, DB/migration readiness probe, CSP/security headers, least-privilege PostgreSQL CI, SQLite/PostgreSQL 17 test matrix, and application/worker Docker build are present. No dedicated staging deployment, backup/restore drill, load test, external provider validation, or independent security review exists.**
 
 - [x] Added browser-cookie session inventory, explicit current-session rotation, and revoke-other-sessions endpoints/controls; API tests cover lifecycle semantics.
 - [x] Added membership-scoped workspace JSON export with records/audit history and no credential/session/token hashes; API test verifies tenant scoping and excludes secret material.
