@@ -2067,11 +2067,26 @@ def _post_billing_receipt(conn, order, payment, amount_minor):
 def _process_whop_event(conn, event):
     event_type=event["type"]; data=event["data"]; metadata=data.get("metadata") if isinstance(data.get("metadata"),dict) else {}
     if event_type=="payment.succeeded":
+        payment_id=data.get("id")
+        if not isinstance(payment_id,str): return "ignored"
+        existing_payment=one(conn,"SELECT id FROM billing_orders WHERE whop_payment_id=?",(payment_id,))
+        if existing_payment: return "already_processed"
         order_id=metadata.get("mifounders_order_id")
-        if not isinstance(order_id,str): return "ignored"
-        order=one(conn,"SELECT * FROM billing_orders WHERE id=?",(order_id,))
+        order=one(conn,"SELECT * FROM billing_orders WHERE id=?",(order_id,)) if isinstance(order_id,str) else None
+        if not order and data.get("membership_id"):
+            sub=one(conn,"SELECT * FROM billing_subscriptions WHERE membership_id=?",(data.get("membership_id"),))
+            if sub:
+                renewal_id=uid()
+                conn.execute("INSERT INTO billing_orders(id,workspace_id,user_id,order_type,product_key,amount_minor,currency,credit_units,status,idempotency_key,metadata_json,created_at,updated_at) VALUES(?,?,?,'subscription',?,0,'USD',0,'pending',?,'{}',?,?)",
+                    (renewal_id,sub["workspace_id"],sub["user_id"],sub["product_key"],"whop-renewal:"+payment_id,now(),now()))
+                order=one(conn,"SELECT * FROM billing_orders WHERE id=?",(renewal_id,))
         if not order: return "ignored"
-        if order["status"]=="paid": return "already_processed"
+        if order["status"]=="paid":
+            if order["order_type"]!="subscription": return "already_processed"
+            renewal_id=uid()
+            conn.execute("INSERT INTO billing_orders(id,workspace_id,user_id,order_type,product_key,amount_minor,currency,credit_units,status,whop_membership_id,idempotency_key,metadata_json,created_at,updated_at) VALUES(?,?,?,'subscription',?,0,'USD',0,'pending',?,?,?, ?,?)",
+                (renewal_id,order["workspace_id"],order["user_id"],order["product_key"],data.get("membership_id") or order.get("whop_membership_id"),"whop-renewal:"+payment_id,json.dumps({"renewal_of":order["id"]}),now(),now()))
+            order=one(conn,"SELECT * FROM billing_orders WHERE id=?",(renewal_id,))
         try: amount_minor=_minor_units(data.get("amount"),data.get("currency",""),int(data.get("decimals",2)))
         except (ValueError,InvalidOperation,TypeError): 
             conn.execute("UPDATE billing_orders SET status='reconciliation_required',updated_at=? WHERE id=?",(now(),order_id)); return "reconciliation_required"
