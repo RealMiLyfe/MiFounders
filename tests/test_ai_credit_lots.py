@@ -99,6 +99,22 @@ def test_purchase_refund_never_consumes_unrelated_credit_lots(db):
     assert db.execute("SELECT balance_units FROM ai_credit_accounts").fetchone()[0] == 600
 
 
+def test_pre_migration_reservation_release_is_restored_as_legacy_lot(db):
+    grant_credit_lot(db, workspace_id="ws", user_id="u", source_type="manual", source_id="pre-migration-credit", units=1_000)
+    _request(db, "legacy-request")
+    lot = db.execute("SELECT id FROM ai_credit_lots WHERE source_id='pre-migration-credit'").fetchone()
+    db.execute("UPDATE ai_credit_lots SET remaining_units=500 WHERE id=?", (lot["id"],))
+    db.execute("UPDATE ai_credit_accounts SET balance_units=500 WHERE workspace_id='ws' AND user_id='u'")
+    db.execute(
+        "INSERT INTO ai_credit_reservations(id,request_id,workspace_id,user_id,reserved_micro_usd,status,created_at) "
+        "VALUES('legacy-res','legacy-request','ws','u',500,'reserved','2026-01-01')"
+    )
+    result = capture_credits(db, request_id="legacy-request", actual_micro_usd=300)
+    assert result["released_micro_usd"] == 200
+    assert db.execute("SELECT balance_units FROM ai_credit_accounts").fetchone()[0] == 700
+    assert db.execute("SELECT SUM(remaining_units) FROM ai_credit_lots").fetchone()[0] == 700
+
+
 def test_insufficient_lots_block_reservation_without_changing_balance(db):
     grant_credit_lot(db, workspace_id="ws", user_id="u", source_type="manual",
                      source_id="small", units=100)
