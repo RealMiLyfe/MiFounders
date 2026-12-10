@@ -31,7 +31,7 @@ Build MiFounders as an independent, useful founder operations product, presented
 
 ### Important product gaps
 
-The current working tree now has ownership transfer/self-service leave, browser session rotation/revocation, workspace JSON export, due-date/assignee task fields and audited task notes, business profile fields, manual contact/opportunity records with owner/admin audited deletion, and search across approvals and saved plans. Still open: PostgreSQL RLS decision, richer project/SOP/finance/CRM capabilities (including merge/bulk lifecycle), external integrations, real-provider validation, any agent/tool execution, durable workflow dispatch, production operations, complete deletion/retention processes, and an authorized public-beta support lifecycle. These increments do not close the version exit criteria by themselves.
+The current working tree now has ownership transfer/self-service leave, browser session rotation/revocation, workspace JSON export, due-date/assignee task fields and audited task notes, business profile fields, manual contact/opportunity records with owner/admin audited deletion, and search across approvals and saved plans. Still open: PostgreSQL RLS decision, richer project/SOP/CRM capabilities (including merge/bulk lifecycle), external integrations, live provider and Whop sandbox validation, credit consumption, payout-to-workspace allocation, production operations, complete deletion/retention processes, and an authorized public-beta support lifecycle. These increments do not close the version exit criteria by themselves.
 
 ---
 
@@ -183,7 +183,7 @@ Beta participants can understand limitations and manage their data; support/inci
 | Identity & account security | Password auth, sessions, CSRF, login limit; email flows in unreleased tree | Validate mail and browser flows; MFA/SSO decision; email change; recovery; session lifecycle; invite/member UX; abuse controls |
 | Organizations & tenancy | Organization/workspace records, server-side checks, basic member roster, role change/removal controls, invitation races handled by a partial unique index | Invitation create/acceptance, ownership transfer, self-service leave, tenant export and workspace rename are implemented; PostgreSQL validation of 0012, deeper tenant tests, RLS/defense-in-depth decision, and tenant deletion remain open |
 | Business operations | Business/task records and planning scaffold | Real founder workflows, richer tasks/projects, customers/contacts/opportunities, SOPs/docs, ownership, activity and lifecycle |
-| Finance | No accounting source or financial record system | Data model, manual/verified imports, reconciliation and source attribution, permissions, safe calculations; no payment initiation without a later explicit authorization design |
+| Finance | FIN-1/FIN-2 double-entry ledger and metering; Whop sandbox checkout/webhook adapter; financial dashboard API/UI; payout exception tracking | Live sandbox acceptance, credit consumption, partial refunds, payout-to-workspace allocation, fees/tax, bank-feed evidence, close controls, accountant/legal review |
 | Marketing & sales | Navigation areas only; no connected channels or CRM | Campaign/content/pipeline records, review workflow, CRM/channel integrations only after permission/security design; no publish/send claims until verified |
 | People & legal | Basic navigation and generic approvals | Team/member lifecycle, roles, onboarding, policy/contract records as appropriate, privacy boundaries; no legal advice/compliance certification claims |
 | AI workforce | Founding templates, versioned workspace specs/review/publish, reviewed capability catalog, registry lifecycle records | Evaluations, explicit runtime identities and grants, model gateway/provider policy, then carefully scoped execution only after governance gates |
@@ -221,3 +221,16 @@ Only two internal actions can execute after independent owner/admin approval: de
 The checked-in Compose stack and staging preflight prepare a PostgreSQL/API/worker deployment, but they are not proof that staging is deployed. Staging still requires a dedicated MiFounders database and container host, HTTPS/proxy and secret configuration, migration/backup/restore verification, account email tests, browser/load tests, independent security review, and an approved support/incident plan. Beta remains NO-GO until those gates pass.
 
 See [WORKER_QUEUE_AND_CONTROLLED_BETA.md](WORKER_QUEUE_AND_CONTROLLED_BETA.md) and [DEPLOYMENT.md](DEPLOYMENT.md).
+
+
+## December 10 implementation update — metered gateway, Whop sandbox billing, and Financial Command
+
+The branch now connects the planning provider adapter to the existing MiFounders meter and ledger: budget reservation occurs before LiteLLM dispatch, provider usage is settled against the exact price version, and provider expense is posted to the double-entry GL in USD cents while exact micro-USD remains in the usage subsidiary meter. Uncertain calls remain held for reconciliation. Provider catalog models remain disabled pending deployment and live validation.
+
+Whop sandbox billing now has server-created idempotent checkouts, official SDK signature verification, a deduplicated webhook inbox, confirmed payment receipts, recurring subscription payment records, membership entitlement synchronization, full successful refund reversals, dispute holds, and payout event tracking with operator bank-match reconciliation. Partial refunds, payout allocation across workspaces, processor fees, and credit consumption remain gated. Production checkout is hard-locked.
+
+Financial Command displays actual recorded receipts/refunds, metered AI expenses, budgets, costs by agent/venture, subscriptions, credit balances, and reconciliation exceptions. Its contribution figure is a management estimate, not GAAP profit.
+
+The Whop adapter and gateway are covered by repository tests, but there has not yet been a live sandbox checkout/webhook drill or live provider request. Sandbox credentials, Whop account/variant IDs, public HTTPS staging URL, private LiteLLM deployment, and provider keys still need to be configured in the staging secret manager. The branch's latest CI result is the authority for the current test count; staging and beta remain NO-GO until those external checks and the security/accounting review pass.
+
+See [LITELLM_METERED_GATEWAY.md](LITELLM_METERED_GATEWAY.md), [WHOP_SANDBOX_BILLING.md](WHOP_SANDBOX_BILLING.md), and [DEPLOYMENT.md](DEPLOYMENT.md).
