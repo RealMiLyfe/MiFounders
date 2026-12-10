@@ -134,8 +134,17 @@ def main():
             browser = playwright.chromium.launch(headless=True)
             page = browser.new_page()
             page_errors=[]
+            console_messages=[]
+            failed_requests=[]
             page.on("pageerror", lambda error: page_errors.append(str(error)))
+            page.on("console", lambda message: console_messages.append(f"{message.type}: {message.text}") if message.type == "error" else None)
+            page.on("requestfailed", lambda request: failed_requests.append(f"{request.method} {request.url}"))
             page.goto(base, wait_until="networkidle")
+            try:
+                page.wait_for_function("document.querySelector('#auth-form') && document.querySelector('#auth-form').querySelectorAll('input').length >= 2", timeout=10000)
+            except Exception as exc:
+                diagnostic=page.evaluate("({title:document.title,body:(document.body?.innerText||'').slice(0,1200),authForm:!!document.querySelector('#auth-form'),authScreen:!!document.querySelector('#auth-screen'),scripts:[...document.scripts].map(x=>x.src)})")
+                raise RuntimeError(f"Authentication UI did not render: {diagnostic}; page_errors={page_errors}; console={console_messages}; failed_requests={failed_requests}") from exc
             page.locator("#auth-name").fill("QA Founder")
             page.locator("#auth-org").fill("Local QA Studio")
             page.locator("#auth-email").fill("qa-founder@example.invalid")
