@@ -11,6 +11,7 @@ def configure_staging(monkeypatch):
     monkeypatch.setenv("MIFOUNDERS_PUBLIC_BASE_URL", "https://staging.mifounders.example")
     monkeypatch.setenv("MIFOUNDERS_COOKIE_SECURE", "true")
     monkeypatch.setenv("MIFOUNDERS_ENV", "staging")
+    monkeypatch.setenv("MIFOUNDERS_BETA_INVITE_ONLY", "true")
     monkeypatch.setenv("MIFOUNDERS_WORKER_ENABLED", "true")
     monkeypatch.setenv("MIFOUNDERS_WORKER_ID", "staging-worker-1")
     monkeypatch.setenv("WHOP_ENVIRONMENT", "sandbox")
@@ -48,4 +49,11 @@ def test_staging_preflight_rejects_production_whop_environment(monkeypatch):
     monkeypatch.setenv("WHOP_ACCOUNT_ID", "acct_sandbox")
     monkeypatch.setenv("WHOP_ENVIRONMENT", "production")
     with pytest.raises(SystemExit, match="sandbox"):
+        staging_preflight.validate()
+
+
+def test_staging_preflight_requires_invite_only_signup(monkeypatch):
+    configure_staging(monkeypatch)
+    monkeypatch.setenv("MIFOUNDERS_BETA_INVITE_ONLY","false")
+    with pytest.raises(SystemExit,match="MIFOUNDERS_BETA_INVITE_ONLY"):
         staging_preflight.validate()
