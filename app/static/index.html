@@ -81,11 +81,11 @@
     <form id="modal-form" method="dialog">
       <div class="modal-head">
         <div><div id="modal-kicker" class="eyebrow">WORKSPACE</div><h2 id="modal-title">Create record</h2></div>
-        <button class="icon-button" type="button" onclick="document.querySelector('#modal').close()" aria-label="Close dialog">×</button>
+        <button class="icon-button" type="button" data-modal-close aria-label="Close dialog">×</button>
       </div>
       <div id="modal-fields" class="modal-fields"></div>
       <div class="modal-actions">
-        <button class="button ghost" type="button" onclick="document.querySelector('#modal').close()">Cancel</button>
+        <button class="button ghost" type="button" data-modal-close>Cancel</button>
         <button id="modal-submit" class="button primary" type="submit">Save</button>
       </div>
     </form>
