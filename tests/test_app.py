@@ -10,6 +10,7 @@ os.environ["MIFOUNDERS_DB_PATH"] = DB_FILE
 from fastapi.testclient import TestClient
 from app import db as app_db
 from app.main import app
+from app import main as app_main
 from app.db import connect
 
 @pytest.fixture
@@ -49,7 +50,7 @@ def register(c, email="founder@example.com"):
 
 def test_health_and_auth_workspace(client):
     assert client.get('/health').json()['version']=='0.9.0-dev'
-    ready=client.get('/ready'); assert ready.status_code==200 and ready.json()['status']=='ready' and ready.json()['migrations_applied']==27
+    ready=client.get('/ready'); assert ready.status_code==200 and ready.json()['status']=='ready' and ready.json()['migrations_applied']==28
     data=register(client)
     me=client.get('/api/auth/me').json()
     assert me['user']['email']=='founder@example.com'
@@ -1570,3 +1571,33 @@ def test_whop_partial_ai_credit_refunds_reverse_proportional_units(client,monkey
         reversed_units=conn.execute("SELECT SUM(units) AS units FROM ai_credit_events WHERE order_id=? AND event_type='refund_reversal'",(order_id,)).fetchone()["units"]
     assert order["status"]=="refunded" and reversed_units==5000
 
+
+
+def test_subscription_included_ai_allowance_is_period_scoped_and_expires(client, monkeypatch):
+    from app.db import connect, one
+    data = register(client, "allowance@example.com")
+    me = client.get("/api/auth/me").json()
+    user_id = me["user"]["id"]
+    workspace_id = me["workspaces"][0]["id"]
+    monkeypatch.setenv("MIFOUNDERS_ALLOWANCE_FOUNDER_MONTHLY_UNITS", "12000000")
+    with connect() as conn:
+        order_id = str(uuid.uuid4())
+        stamp = "2026-12-10T00:00:00+00:00"
+        conn.execute(
+            "INSERT INTO billing_orders(id,workspace_id,user_id,order_type,product_key,amount_minor,currency,credit_units,status,idempotency_key,metadata_json,created_at,updated_at) "
+            "VALUES(?,?,?,'subscription','founder_monthly',1900,'USD',0,'paid',?,'{}',?,?)",
+            (order_id, workspace_id, user_id, "allowance-order-" + order_id, stamp, stamp),
+        )
+        event = {"type": "membership.activated", "data": {
+            "id": "mem_allowance_1", "metadata": {"mifounders_order_id": order_id}, "status": "active",
+            "renewal_period_start": "2026-12-01T00:00:00+00:00",
+            "renewal_period_end": "2027-01-01T00:00:00+00:00", "created_at": stamp,
+        }}
+        assert app_main._process_whop_event(conn, event) == "processed"
+        assert app_main._process_whop_event(conn, event) == "processed"
+        account = one(conn, "SELECT balance_units FROM ai_credit_accounts WHERE workspace_id=? AND user_id=?", (workspace_id, user_id))
+        lots = conn.execute("SELECT * FROM ai_credit_lots WHERE workspace_id=? AND user_id=? AND source_type='subscription_allowance'", (workspace_id, user_id)).fetchall()
+        assert account["balance_units"] == 12000000
+        assert len(lots) == 1
+        assert lots[0]["granted_units"] == 12000000
+        assert lots[0]["expires_at"] == "2027-01-01T00:00:00+00:00"
