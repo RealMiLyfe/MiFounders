@@ -1364,6 +1364,27 @@ def test_whop_payout_event_is_tracked_and_reconciled_against_bank_evidence(clien
     assert good.status_code==200 and good.json()["reconciliation_status"]=="matched"
 
 
+
+def test_whop_payout_fee_type_derives_only_documented_net_cases(client,monkeypatch):
+    from app import main as main_module
+    from app.db import connect
+    cases=[
+        ("exclusive","po_exclusive",1000,"awaiting_bank_match"),
+        ("unknown","po_unknown",None,"reconciliation_required"),
+    ]
+    for fee_type,payout_id,expected_net,expected_status in cases:
+        event={"id":"msg_"+payout_id,"type":"payout.updated","data":{
+            "id":payout_id,"status":"completed","amount":"10.00","currency":"usd",
+            "fee_amount":"0.25","markup_fee":"0.05","fee_type":fee_type}}
+        monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers,event=event:event)
+        response=client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":event["id"]})
+        assert response.status_code==200
+        with connect() as conn:
+            payout=conn.execute("SELECT net_amount_minor,reconciliation_status FROM billing_payouts WHERE whop_payout_id=?",(payout_id,)).fetchone()
+        assert payout["net_amount_minor"]==expected_net
+        assert payout["reconciliation_status"]==expected_status
+
+
 def test_whop_receipts_roll_up_by_venture_in_financial_dashboard(client,monkeypatch):
     from app import main as main_module
     registered=register(client,"venture-billing@example.com")
