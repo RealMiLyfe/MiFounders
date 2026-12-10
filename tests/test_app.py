@@ -11,7 +11,6 @@ from fastapi.testclient import TestClient
 from app import db as app_db
 from app.main import app
 from app import main as app_main
-from app import main as app_main
 from app.db import connect
 
 @pytest.fixture
