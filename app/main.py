@@ -1512,7 +1512,7 @@ def command(body:CommandIn,idempotency_key: Optional[str] = Header(default=None,
             reserved=one(conn,"INSERT INTO ai_planning_usage(user_id,workspace_id,utc_day,request_count,updated_at) VALUES(?,?,?,1,?) ON CONFLICT(user_id,workspace_id,utc_day) DO UPDATE SET request_count=ai_planning_usage.request_count+1,updated_at=excluded.updated_at WHERE ai_planning_usage.request_count<? RETURNING request_count",(user["id"],body.workspace_id,utc_day,stamp_text,cfg["daily_limit"]))
             if not reserved: raise HTTPException(429,"Daily AI planning limit reached for this workspace user")
             model_name=cfg["model"]
-            audit(conn,user["id"],ws["organization_id"],body.workspace_id,"planning.model_call_started",{"model":model_name,"objective_characters":len(objective),"workspace_records_sent":0})
+            audit(conn,user["id"],ws["organization_id"],body.workspace_id,"planning.model_call_requested",{"model":model_name,"objective_characters":len(objective),"workspace_records_sent":0})
     if use_ai:
         try: suggestions,model_name=generate_ai_plan(objective,workspace_id=body.workspace_id,user_id=user["id"],idempotency_key=idempotency_key)
         except GatewayUnavailable as exc:
