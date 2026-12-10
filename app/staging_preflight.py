@@ -17,8 +17,11 @@ def validate(*,worker=False):
         errors.append("MIFOUNDERS_PUBLIC_BASE_URL must be the exact HTTPS origin (no path, query, or fragment).")
     if os.getenv("MIFOUNDERS_COOKIE_SECURE","").lower()!="true":
         errors.append("MIFOUNDERS_COOKIE_SECURE must be true outside local development.")
-    if os.getenv("MIFOUNDERS_ENV","").lower() not in {"staging","production"}:
+    environment=os.getenv("MIFOUNDERS_ENV","").lower()
+    if environment not in {"staging","production"}:
         errors.append("MIFOUNDERS_ENV must be staging or production.")
+    if environment=="staging" and os.getenv("MIFOUNDERS_BETA_INVITE_ONLY","").lower()!="true":
+        errors.append("Staging must keep MIFOUNDERS_BETA_INVITE_ONLY=true until controlled-beta admission is explicitly approved.")
     whop_values=[os.getenv(k,"").strip() for k in ("WHOP_API_KEY","WHOP_WEBHOOK_SECRET","WHOP_ACCOUNT_ID")]
     if any(whop_values) and not all(whop_values):
         errors.append("Whop requires WHOP_API_KEY, WHOP_WEBHOOK_SECRET, and WHOP_ACCOUNT_ID together.")
