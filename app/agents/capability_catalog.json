@@ -3,40 +3,150 @@
     "id": "workspace.summary.read",
     "name": "Read workspace summary",
     "description": "Read explicitly selected high-level workspace context.",
-    "allowed_data_scopes": ["workspace_summary"],
-    "allowed_actions": ["read_workspace_summary"],
+    "allowed_data_scopes": [
+      "workspace_summary"
+    ],
+    "allowed_actions": [
+      "read_workspace_summary"
+    ],
     "human_review_required_actions": []
   },
   {
     "id": "business.context.read",
     "name": "Read business context",
     "description": "Read business records selected for an assignment.",
-    "allowed_data_scopes": ["business_records"],
-    "allowed_actions": ["read_business_context"],
+    "allowed_data_scopes": [
+      "business_records"
+    ],
+    "allowed_actions": [
+      "read_business_context"
+    ],
     "human_review_required_actions": []
   },
   {
     "id": "task.suggestions.draft",
     "name": "Draft task suggestions",
     "description": "Propose task drafts for a human to inspect; this capability does not write tasks or run workflows.",
-    "allowed_data_scopes": ["task_context"],
-    "allowed_actions": ["draft_task_suggestions"],
-    "human_review_required_actions": ["draft_task_suggestions"]
+    "allowed_data_scopes": [
+      "task_context"
+    ],
+    "allowed_actions": [
+      "draft_task_suggestions"
+    ],
+    "human_review_required_actions": [
+      "draft_task_suggestions"
+    ]
   },
   {
     "id": "financial.analysis.draft",
     "name": "Draft financial analysis",
     "description": "Prepare an analysis draft using explicitly selected financial records; it cannot move money or file taxes.",
-    "allowed_data_scopes": ["financial_records"],
-    "allowed_actions": ["draft_financial_analysis"],
-    "human_review_required_actions": ["draft_financial_analysis"]
+    "allowed_data_scopes": [
+      "financial_records"
+    ],
+    "allowed_actions": [
+      "draft_financial_analysis"
+    ],
+    "human_review_required_actions": [
+      "draft_financial_analysis"
+    ]
   },
   {
     "id": "governance.risk.draft",
     "name": "Draft governance risk notes",
     "description": "Prepare risk or policy notes for human review; it cannot change permissions or approve itself.",
-    "allowed_data_scopes": ["governance_records"],
-    "allowed_actions": ["draft_governance_notes"],
-    "human_review_required_actions": ["draft_governance_notes"]
+    "allowed_data_scopes": [
+      "governance_records"
+    ],
+    "allowed_actions": [
+      "draft_governance_notes"
+    ],
+    "human_review_required_actions": [
+      "draft_governance_notes"
+    ]
+  },
+  {
+    "id": "division.workflow.draft",
+    "name": "Draft division workflow",
+    "description": "Create a structured, auditable workflow job for a selected division. This is a draft-only capability and cannot execute external actions.",
+    "allowed_data_scopes": [
+      "workspace_summary"
+    ],
+    "allowed_actions": [
+      "draft_division_workflow"
+    ],
+    "human_review_required_actions": [
+      "draft_division_workflow"
+    ]
+  },
+  {
+    "id": "workspace.task.create",
+    "name": "Create workspace task",
+    "description": "Propose a task creation inside the current workspace. Requires independent owner/admin approval before the worker can write the task.",
+    "allowed_data_scopes": [
+      "task_context"
+    ],
+    "allowed_actions": [
+      "create_task"
+    ],
+    "human_review_required_actions": [
+      "create_task"
+    ]
+  },
+  {
+    "id": "agent.model.execute",
+    "name": "Execute metered agent model",
+    "description": "Call the approved LiteLLM model gateway for a bounded, non-executing agent response; all usage is budget-reserved and settled.",
+    "allowed_data_scopes": [
+      "workspace_summary"
+    ],
+    "allowed_actions": [
+      "generate_model_output"
+    ],
+    "human_review_required_actions": [
+      "generate_model_output"
+    ]
+  },
+  {
+    "id": "workspace.tasks.read",
+    "name": "Read workspace tasks",
+    "description": "Read bounded task metadata in the assigned workspace.",
+    "allowed_data_scopes": [
+      "task_context"
+    ],
+    "allowed_actions": [
+      "list_tasks"
+    ],
+    "human_review_required_actions": [
+      "list_tasks"
+    ]
+  },
+  {
+    "id": "workspace.projects.read",
+    "name": "Read workspace projects",
+    "description": "Read bounded project summaries in the assigned workspace.",
+    "allowed_data_scopes": [
+      "workspace_summary"
+    ],
+    "allowed_actions": [
+      "list_projects"
+    ],
+    "human_review_required_actions": [
+      "list_projects"
+    ]
+  },
+  {
+    "id": "workspace.sops.read",
+    "name": "Read workspace SOP index",
+    "description": "Read SOP titles, status, and version metadata without exposing SOP contents.",
+    "allowed_data_scopes": [
+      "workspace_summary"
+    ],
+    "allowed_actions": [
+      "list_sops"
+    ],
+    "human_review_required_actions": [
+      "list_sops"
+    ]
   }
 ]

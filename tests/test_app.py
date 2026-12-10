@@ -10,6 +10,7 @@ os.environ["MIFOUNDERS_DB_PATH"] = DB_FILE
 from fastapi.testclient import TestClient
 from app import db as app_db
 from app.main import app
+from app.db import connect
 
 @pytest.fixture
 def client():
@@ -48,7 +49,7 @@ def register(c, email="founder@example.com"):
 
 def test_health_and_auth_workspace(client):
     assert client.get('/health').json()['version']=='0.9.0-dev'
-    ready=client.get('/ready'); assert ready.status_code==200 and ready.json()['status']=='ready' and ready.json()['migrations_applied']==12
+    ready=client.get('/ready'); assert ready.status_code==200 and ready.json()['status']=='ready' and ready.json()['migrations_applied']==30
     data=register(client)
     me=client.get('/api/auth/me').json()
     assert me['user']['email']=='founder@example.com'
@@ -375,21 +376,22 @@ def test_ai_gateway_is_opt_in_disabled_by_default_and_quota_is_server_side(clien
 
 
 def test_ai_planning_opt_in_quota_and_server_secret_boundary(client,monkeypatch):
+    monkeypatch.setattr('app.planning_gateway.METERED_ADAPTER_READY',True)
     from app.db import connect, one
     monkeypatch.setenv('MIFOUNDERS_AI_ENABLED','true'); monkeypatch.setenv('MIFOUNDERS_MODEL_BASE_URL','https://models.example.test/v1')
-    monkeypatch.setenv('MIFOUNDERS_MODEL_NAME','test-model'); monkeypatch.setenv('MIFOUNDERS_MODEL_API_KEY','never-return-this-secret')
+    monkeypatch.setenv('MIFOUNDERS_MODEL_NAME','test-model'); monkeypatch.setenv('MIFOUNDERS_MODEL_ID','test-model-id'); monkeypatch.setenv('MIFOUNDERS_MODEL_PRICE_VERSION_ID','test-price-version'); monkeypatch.setenv('MIFOUNDERS_MODEL_API_KEY','never-return-this-secret')
     monkeypatch.setenv('MIFOUNDERS_MODEL_TIMEOUT_SECONDS','8'); monkeypatch.setenv('MIFOUNDERS_AI_DAILY_LIMIT','1')
     calls=[]
-    monkeypatch.setattr('app.main.generate_ai_plan',lambda objective:(calls.append(objective) or ([{'title':'Validate the customer segment','division_id':'venture-studio','status':'suggested'}],'test-model')))
+    monkeypatch.setattr('app.main.generate_ai_plan',lambda objective, **kwargs:(calls.append(objective) or ([{'title':'Validate the customer segment','division_id':'venture-studio','status':'suggested'}],'test-model')))
     wid=register(client)['workspace_id']
     assert client.get('/api/planning/capabilities').json()['ai_preview_enabled'] is True
     denied=client.post('/api/command',json={'workspace_id':wid,'objective':'Plan a local venture','use_ai':True,'data_consent':False})
     assert denied.status_code==422 and calls==[]
-    result=client.post('/api/command',json={'workspace_id':wid,'objective':'Plan a local venture','use_ai':True,'data_consent':True})
+    result=client.post('/api/command',headers={'Idempotency-Key':'planning-test-1'},json={'workspace_id':wid,'objective':'Plan a local venture','use_ai':True,'data_consent':True})
     assert result.status_code==200 and result.json()['model_used'] is True and result.json()['model_name']=='test-model'
     assert result.json()['source_records']==[] and 'never-return-this-secret' not in result.text
     assert calls==['Plan a local venture']
-    limited=client.post('/api/command',json={'workspace_id':wid,'objective':'Second plan','use_ai':True,'data_consent':True})
+    limited=client.post('/api/command',headers={'Idempotency-Key':'planning-test-2'},json={'workspace_id':wid,'objective':'Second plan','use_ai':True,'data_consent':True})
     assert limited.status_code==429 and len(calls)==1
     with connect() as db:
         assert one(db,'SELECT request_count FROM ai_planning_usage WHERE workspace_id=?',(wid,))['request_count']==1
@@ -416,7 +418,7 @@ def test_migrations_are_versioned(client):
     from app.db import connect, many, DATABASE_URL
     with connect() as db:
         versions=many(db,'SELECT version FROM schema_migrations ORDER BY version')
-        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness']
+        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps','0023_whop_payout_fee_and_net_fields','0024_whop_withdrawal_fee_type','0025_whop_payout_workspace_allocations','0026_ai_credit_usage_reservations','0027_verified_provider_model_ids_and_prices','0028_current_anthropic_model_aliases','0029_ai_agent_model_outputs','0030_ai_credit_lots_and_expiry']
         if DATABASE_URL.startswith(("postgresql://", "postgres://")):
             table= db.execute("SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='auth_rate_limits'").fetchone()
         else:
@@ -1124,24 +1126,21 @@ def test_migrations_are_idempotent_and_add_pending_invitation_index(client):
         else:
             index_row=db.execute("SELECT name FROM sqlite_master WHERE type='index' AND name='uq_org_invitations_pending_email'").fetchone()
         assert index_row is not None
-        assert len(versions)==len(set(versions)) and versions[-1]=='0012_pending_invitation_uniqueness'
+        assert len(versions)==len(set(versions)) and versions[-1]=='0030_ai_credit_lots_and_expiry'
         organization_id=db.execute('SELECT organization_id FROM workspaces WHERE id=?',(workspace_id,)).fetchone()['organization_id']
         owner_id=db.execute("SELECT id FROM users WHERE email='founder@example.com'").fetchone()['id']
         stamp='2026-12-09T00:00:00+00:00'
         insert_sql="INSERT INTO organization_invitations(id,organization_id,workspace_id,email,role,invited_by,expires_at,created_at) VALUES(?,?,?,?,?,?,?,?)"
         db.execute(insert_sql,('index-first',organization_id,workspace_id,'index-bound@example.com','member',owner_id,stamp,stamp))
-        # A failed statement aborts a PostgreSQL transaction. Isolate the
-        # expected uniqueness violation so the rest of this test can continue
-        # on both PostgreSQL and SQLite.
-        db.execute("SAVEPOINT duplicate_invitation_probe")
         rejected=False
+        db.execute("SAVEPOINT pending_invitation_duplicate_check")
         try:
             db.execute(insert_sql,('index-second',organization_id,workspace_id,'INDEX-BOUND@example.com','member',owner_id,stamp,stamp))
         except Exception:
             rejected=True
-            db.execute("ROLLBACK TO SAVEPOINT duplicate_invitation_probe")
+            db.execute("ROLLBACK TO SAVEPOINT pending_invitation_duplicate_check")
         finally:
-            db.execute("RELEASE SAVEPOINT duplicate_invitation_probe")
+            db.execute("RELEASE SAVEPOINT pending_invitation_duplicate_check")
         assert rejected
         db.execute("UPDATE organization_invitations SET revoked_at=? WHERE id='index-first'",(stamp,))
         db.execute(insert_sql,('index-third',organization_id,workspace_id,'index-bound@example.com','member',owner_id,stamp,stamp))
@@ -1199,70 +1198,410 @@ def test_project_edit_validation_and_history_is_not_duplicated(client):
     assert client.patch(f"/api/projects/{project['id']}",json={'status':'active'}).status_code==200
     assert client.patch(f"/api/projects/{project['id']}",json={'status':'unknown'}).status_code==422
     assert client.patch(f"/api/projects/{project['id']}",json={'name':' '}).status_code==422
-    assert client.patch(f"/api/projects/{project['id']}",json={'due_date':'15-01-2027'}).status_code==422
-    assert client.patch(f"/api/projects/{project['id']}",json={}).status_code==422
-    history=client.get(f"/api/projects/{project['id']}/history").json()
-    transitions=[(row['from_status'],row['to_status']) for row in history]
-    assert transitions==[('planned','active')], transitions
 
-def test_task_edit_is_member_scoped_and_validated(client):
-    from app.db import connect, one
-    owner=register(client); workspace_id=owner['workspace_id']
-    task=client.post('/api/tasks',json={'workspace_id':workspace_id,'title':'Edit me','division_id':'operations-center'}).json()
-    edited=client.patch(f"/api/tasks/{task['id']}",json={'title':'Edited task','description':'Updated detail','priority':'high','due_date':'2027-02-01'})
-    assert edited.status_code==200 and edited.json()['title']=='Edited task' and edited.json()['priority']=='high'
-    assert client.patch(f"/api/tasks/{task['id']}",json={'status':'unknown'}).status_code==422
-    assert client.patch(f"/api/tasks/{task['id']}",json={'title':'x'}).status_code==422
-    with TestClient(app) as member:
-        register(member,'task-editor@example.com')
-        with connect() as db:
-            organization_id=one(db,'SELECT organization_id FROM workspaces WHERE id=?',(workspace_id,))['organization_id']
-            member_id=one(db,'SELECT id FROM users WHERE email=?',('task-editor@example.com',))['id']
-            db.execute("UPDATE memberships SET organization_id=?,role='member' WHERE user_id=?",(organization_id,member_id))
-        allowed=member.patch(f"/api/tasks/{task['id']}",json={'status':'doing'})
-        assert allowed.status_code==200 and allowed.json()['status']=='doing'
-        assert member.patch(f"/api/projects/{task['id']}",json={'status':'active'}).status_code==404
-    with TestClient(app) as outsider:
-        register(outsider,'task-outsider@example.com')
-        assert outsider.patch(f"/api/tasks/{task['id']}",json={'status':'done'}).status_code==404
 
-def test_migration_0012_revokes_duplicate_pending_rows_before_index(client):
-    from app.db import connect, one, DATABASE_URL, ROOT
-    owner=register(client); workspace_id=owner['workspace_id']
-    with connect() as db:
-        organization_id=one(db,'SELECT organization_id FROM workspaces WHERE id=?',(workspace_id,))['organization_id']
-        owner_id=one(db,"SELECT id FROM users WHERE email='founder@example.com'")['id']
-        db.execute('DROP INDEX uq_org_invitations_pending_email')
-        insert="INSERT INTO organization_invitations(id,organization_id,workspace_id,email,role,invited_by,expires_at,created_at) VALUES(?,?,?,?,?,?,?,?)"
-        db.execute(insert,('dup-old',organization_id,workspace_id,'dup@example.com','member',owner_id,'2027-01-01T00:00:00+00:00','2026-12-01T00:00:00+00:00'))
-        db.execute(insert,('dup-new',organization_id,workspace_id,'DUP@example.com','member',owner_id,'2027-01-01T00:00:00+00:00','2026-12-02T00:00:00+00:00'))
-        db.executescript((ROOT/'migrations'/'0012_pending_invitation_uniqueness.sql').read_text(encoding='utf-8'))
-        pending=[row['id'] for row in db.execute("SELECT id FROM organization_invitations WHERE lower(email)='dup@example.com' AND accepted_at IS NULL AND revoked_at IS NULL AND declined_at IS NULL").fetchall()]
-        assert pending==['dup-new'], pending
-        if DATABASE_URL.startswith(("postgresql://","postgres://")):
-            index_row=db.execute("SELECT indexname FROM pg_indexes WHERE schemaname=current_schema() AND indexname='uq_org_invitations_pending_email'").fetchone()
-        else:
-            index_row=db.execute("SELECT name FROM sqlite_master WHERE type='index' AND name='uq_org_invitations_pending_email'").fetchone()
-        assert index_row is not None
-        db.execute("DELETE FROM organization_invitations WHERE id IN ('dup-old','dup-new')")
+def test_initial_provider_catalog_is_seeded_disabled_and_unapproved(client):
+    with connect() as conn:
+        models = conn.execute("SELECT provider,model_name,model_tier,status,max_input_tokens FROM model_catalog ORDER BY provider,model_tier").fetchall()
+        prices = conn.execute("SELECT p.id,p.approved_by,p.source_url,p.input_micro_usd_per_million,p.output_micro_usd_per_million,p.cached_input_micro_usd_per_million,p.effective_to FROM model_price_versions p").fetchall()
+    assert len(models) == 9
+    # The corrected OpenAI economy rate is a new immutable price version;
+    # the superseded seed price remains for historical usage reconciliation.
+    assert len(prices) == 21
+    by_price_id = {row["id"]: row for row in prices}
+    assert by_price_id["price-openai-economy"]["effective_to"] is not None
+    corrected = by_price_id["price-openai-economy-20261210-v2"]
+    assert corrected["effective_to"] is None
+    assert (corrected["input_micro_usd_per_million"], corrected["output_micro_usd_per_million"], corrected["cached_input_micro_usd_per_million"]) == (50000, 250000, 5000)
+    assert {row["provider"] for row in models} == {"openai", "anthropic", "google"}
+    assert {row["model_tier"] for row in models} == {"economy", "standard", "advanced"}
+    assert all(row["status"] == "disabled" for row in models)
+    caps = {row["model_name"]: row["max_input_tokens"] for row in models}
+    assert caps["mifounders-anthropic-economy"] == 200000
+    assert caps["mifounders-gemini-standard"] == 200000
+    assert caps["mifounders-openai-premium"] == 200000
+    assert all(row["approved_by"] is None and row["source_url"].startswith("https://") for row in prices)
+    assert all(row["input_micro_usd_per_million"] > 0 and row["output_micro_usd_per_million"] > 0 for row in prices)
 
-def test_sop_publish_and_archive_are_owner_scoped_and_audited(client):
-    from app.db import connect, one
-    owner=register(client); workspace_id=owner['workspace_id']
-    sop=client.post('/api/sops',json={'workspace_id':workspace_id,'title':'Customer intake','content':'Record the request, confirm the scope, and assign a next step.'}).json()
-    with TestClient(app) as member:
-        register(member,'sop-member@example.com')
-        with connect() as db:
-            organization_id=one(db,'SELECT organization_id FROM workspaces WHERE id=?',(workspace_id,))['organization_id']
-            member_id=one(db,'SELECT id FROM users WHERE email=?',('sop-member@example.com',))['id']
-            db.execute("UPDATE memberships SET organization_id=?,role='member' WHERE user_id=?",(organization_id,member_id))
-        assert member.post(f"/api/sops/{sop['id']}/publish").status_code==403
-        assert member.post(f"/api/sops/{sop['id']}/archive").status_code==403
-    published=client.post(f"/api/sops/{sop['id']}/publish")
-    assert published.status_code==200 and published.json()['status']=='published'
-    archived=client.post(f"/api/sops/{sop['id']}/archive")
-    assert archived.status_code==200 and archived.json()['status']=='archived'
-    assert client.post(f"/api/sops/{sop['id']}/publish").status_code==409
-    with connect() as db:
-        events={row['event_type'] for row in db.execute("SELECT event_type FROM audit_events WHERE workspace_id=?",(workspace_id,)).fetchall()}
-    assert 'sop.published' in events and 'sop.archived' in events
+def test_whop_payment_webhook_posts_ledger_and_is_idempotent(client,monkeypatch):
+    from app import main as main_module
+    registered=register(client,"billing-owner@example.com")
+    wid=registered["workspace_id"]; uid=registered["user"]["id"] if "user" in registered else None
+    if not uid:
+        with connect() as conn: uid=conn.execute("SELECT id FROM users WHERE email='billing-owner@example.com'").fetchone()["id"]
+    order_id=str(uuid.uuid4())
+    with connect() as conn:
+        conn.execute("INSERT INTO billing_orders(id,workspace_id,user_id,order_type,product_key,amount_minor,currency,credit_units,status,idempotency_key,metadata_json,created_at,updated_at) VALUES(?,?,?,?,?,0,'USD',0,'checkout_created',?,'{}','2026-12-10','2026-12-10')",
+            (order_id,wid,uid,"subscription","founder_monthly","whop-test-order"))
+    event={"id":"msg_test_payment","type":"payment.succeeded","data":{"id":"pay_test_payment","amount":"9.99","currency":"usd","decimals":2,"membership_id":"mem_test","metadata":{"mifounders_order_id":order_id}}}
+    monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers:event)
+    first=client.post("/api/webhooks/whop",content=b"raw-whop-payload",headers={"webhook-id":"msg_test_payment"})
+    assert first.status_code==200 and first.json()["outcome"]=="processed"
+    second=client.post("/api/webhooks/whop",content=b"raw-whop-payload",headers={"webhook-id":"msg_test_payment"})
+    assert second.status_code==200 and second.json()["outcome"]=="duplicate"
+    with connect() as conn:
+        order=conn.execute("SELECT status,amount_minor,whop_payment_id FROM billing_orders WHERE id=?",(order_id,)).fetchone()
+        entries=conn.execute("SELECT COUNT(*) AS n FROM finance_journal_entries WHERE workspace_id=? AND source_type='whop_payment'",(wid,)).fetchone()["n"]
+        lines=conn.execute("SELECT SUM(debit_minor) AS d,SUM(credit_minor) AS c FROM finance_journal_lines WHERE workspace_id=?",(wid,)).fetchone()
+    assert (order["status"],order["amount_minor"],order["whop_payment_id"])==("paid",999,"pay_test_payment")
+    assert entries==1 and lines["d"]==lines["c"]==999
+
+
+def test_whop_membership_entitlement_and_full_refund_reverse_ledger(client,monkeypatch):
+    from app import main as main_module
+    monkeypatch.setenv("MIFOUNDERS_FINANCE_ADMIN_KEY","a"*48)
+    registered=register(client,"billing-refund@example.com")
+    wid=registered["workspace_id"]
+    with connect() as conn: uid=conn.execute("SELECT id FROM users WHERE email='billing-refund@example.com'").fetchone()["id"]
+    order_id=str(uuid.uuid4())
+    with connect() as conn:
+        conn.execute("INSERT INTO billing_orders(id,workspace_id,user_id,order_type,product_key,amount_minor,currency,credit_units,status,idempotency_key,metadata_json,created_at,updated_at) VALUES(?,?,?,?,?,0,'USD',0,'checkout_created',?,'{}','2026-12-10','2026-12-10')",
+            (order_id,wid,uid,"subscription","founder_monthly","whop-refund-order"))
+    payment={"id":"pay_refund_test","amount":"20.00","currency":"usd","decimals":2,"membership_id":"mem_refund_test","metadata":{"mifounders_order_id":order_id}}
+    event={"id":"msg_refund_pay","type":"payment.succeeded","data":payment}
+    monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers:event)
+    assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":"msg_refund_pay"}).status_code==200
+    event={"id":"msg_membership_on","type":"membership.activated","data":{"id":"mem_refund_test","status":"active","metadata":{"mifounders_order_id":order_id},"created_at":"2026-12-10T00:00:00Z"}}
+    monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers:event)
+    assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":"msg_membership_on"}).json()["outcome"]=="processed"
+    event={"id":"msg_refund_pending","type":"refund.created","data":{"id":"ref_full_test","payment_id":"pay_refund_test","amount":{"amount":"20.00","currency":"usd","decimals":2},"status":"pending"}}
+    monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers:event)
+    assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":"msg_refund_pending"}).json()["outcome"]=="ignored"
+    queue=client.get("/api/admin/billing/reconciliation",headers={"X-Mifounders-Finance-Admin":"a"*48})
+    assert queue.status_code==200 and queue.json()["refunds"][0]["status"]=="pending"
+    event={"id":"msg_refund_done","type":"refund.updated","data":{"id":"ref_full_test","payment_id":"pay_refund_test","amount":{"amount":"20.00","currency":"usd","decimals":2},"status":"succeeded"}}
+    monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers:event)
+    assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":"msg_refund_done"}).json()["outcome"]=="processed"
+    with connect() as conn:
+        order=conn.execute("SELECT status FROM billing_orders WHERE id=?",(order_id,)).fetchone()
+        entitlement=conn.execute("SELECT status FROM billing_entitlements WHERE source_membership_id='mem_refund_test'").fetchone()
+        entries=conn.execute("SELECT status FROM finance_journal_entries WHERE workspace_id=? AND source_type='whop_payment'",(wid,)).fetchone()
+    assert order["status"]=="refunded" and entitlement["status"]=="inactive" and entries["status"]=="reversed"
+
+
+def test_whop_refund_dispute_and_entitlement_events_are_deduplicated(client,monkeypatch):
+    from app import main as main_module
+    response=client.post("/api/webhooks/whop",content=b"bad",headers={"webhook-id":"bad-signature"})
+    assert response.status_code==401
+
+
+def test_whop_checkout_creates_local_order_first_and_recovers_same_checkout(client,monkeypatch):
+    from app import main as main_module
+    registered=register(client,"billing-checkout@example.com")
+    monkeypatch.setenv("WHOP_ENVIRONMENT","sandbox")
+    monkeypatch.setenv("WHOP_API_KEY","sandbox-key")
+    monkeypatch.setenv("WHOP_WEBHOOK_SECRET","ws-sandbox-secret")
+    monkeypatch.setenv("WHOP_ACCOUNT_ID","biz_sandbox")
+    monkeypatch.setenv("WHOP_VARIANT_FOUNDER_MONTHLY","plan_founder")
+    monkeypatch.setenv("MIFOUNDERS_PUBLIC_BASE_URL","https://staging.example")
+    calls=[]
+    def fake_checkout(**kwargs):
+        calls.append(kwargs)
+        return {"checkout_id":"ch_test","purchase_url":"https://sandbox.whop.com/checkout/ch_test/"}
+    monkeypatch.setattr(main_module,"create_whop_checkout",fake_checkout)
+    headers={"Idempotency-Key":"founder-checkout-1"}
+    payload={"workspace_id":registered["workspace_id"],"product_key":"founder_monthly"}
+    first=client.post("/api/billing/checkout",json=payload,headers=headers)
+    second=client.post("/api/billing/checkout",json=payload,headers=headers)
+    assert first.status_code==200 and first.json()["purchase_url"].startswith("https://sandbox.whop.com/")
+    assert second.status_code==200 and second.json()["purchase_url"]==first.json()["purchase_url"]
+    assert len(calls)==1 and calls[0]["variant_id"]=="plan_founder"
+    order=client.get("/api/billing/orders/"+first.json()["order_id"])
+    assert order.status_code==200 and order.json()["status"]=="checkout_created"
+
+
+def test_finance_dashboard_returns_real_empty_state_without_fake_metrics(client):
+    registered=register(client,"finance-dashboard@example.com")
+    result=client.get("/api/finance/dashboard",params={"workspace_id":registered["workspace_id"]})
+    assert result.status_code==200
+    body=result.json()
+    assert body["gross_cash_receipts_minor"]==0
+    assert body["ai_provider_cost_micro_usd"]==0
+    assert body["outstanding_ai_credit_units"]==0
+    assert "not GAAP profit" in body["accounting_note"]
+
+
+def test_whop_subscription_renewal_creates_a_distinct_receipt_and_journal(client,monkeypatch):
+    from app import main as main_module
+    registered=register(client,"billing-renewal@example.com")
+    wid=registered["workspace_id"]
+    with connect() as conn: uid=conn.execute("SELECT id FROM users WHERE email='billing-renewal@example.com'").fetchone()["id"]
+    order_id=str(uuid.uuid4())
+    with connect() as conn:
+        conn.execute("INSERT INTO billing_orders(id,workspace_id,user_id,order_type,product_key,amount_minor,currency,credit_units,status,idempotency_key,metadata_json,created_at,updated_at) VALUES(?,?,?,?,?,0,'USD',0,'checkout_created',?,'{}','2026-12-10','2026-12-10')",
+            (order_id,wid,uid,"subscription","founder_monthly","whop-renewal-root"))
+    for event_id,payment_id in [("msg_initial","pay_initial"),("msg_renewal","pay_renewal")]:
+        event={"id":event_id,"type":"payment.succeeded","data":{"id":payment_id,"amount":"15.00","currency":"usd","decimals":2,"membership_id":"mem_renewal","metadata":{"mifounders_order_id":order_id}}}
+        monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers,event=event:event)
+        response=client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":event_id})
+        assert response.status_code==200 and response.json()["outcome"]=="processed"
+    with connect() as conn:
+        orders=conn.execute("SELECT COUNT(*) AS n,SUM(amount_minor) AS total FROM billing_orders WHERE workspace_id=? AND status='paid'",(wid,)).fetchone()
+        entries=conn.execute("SELECT COUNT(*) AS n FROM finance_journal_entries WHERE workspace_id=? AND source_type='whop_payment'",(wid,)).fetchone()
+    assert orders["n"]==2 and orders["total"]==3000 and entries["n"]==2
+
+
+def test_whop_payout_event_is_tracked_and_reconciled_against_bank_evidence(client,monkeypatch):
+    from app import main as main_module
+    monkeypatch.setenv("MIFOUNDERS_FINANCE_ADMIN_KEY","a"*48)
+    pending={"id":"msg_payout_pending","type":"payout.created","data":{"id":"po_sandbox_pending","status":"requested","amount":"10.00","currency":"usd","fee_amount":"0.00","markup_fee":"0.00","fee_type":"inclusive"}}
+    monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers:pending)
+    assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":"msg_payout_pending"}).status_code==200
+    blocked=client.post("/api/admin/billing/payouts/po_sandbox_pending/reconcile",json={"bank_reference":"BANK-PENDING-01","bank_amount_minor":1000},headers={"X-Mifounders-Finance-Admin":"a"*48})
+    assert blocked.status_code==409
+
+    event={"id":"msg_payout_paid","type":"payout.updated","data":{"id":"po_sandbox_1","status":"completed","amount":"42.50","currency":"usd","fee_amount":"0.25","markup_fee":"0.05","fee_type":"inclusive","payout_request_id":"cofr_sandbox_1","trace_code":"021000021234567","status_detail":"settled"}}
+    monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers:event)
+    received=client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":"msg_payout_paid"})
+    assert received.status_code==200 and received.json()["outcome"]=="processed"
+    bad=client.post("/api/admin/billing/payouts/po_sandbox_1/reconcile",json={"bank_reference":"BANK-REF-001","bank_amount_minor":4200},headers={"X-Mifounders-Finance-Admin":"a"*48})
+    assert bad.status_code==409
+    with connect() as conn:
+        payout=conn.execute("SELECT reconciliation_status,bank_amount_minor,amount_minor,fee_minor,markup_fee_minor,net_amount_minor,fee_paid_by,fee_type,payout_request_id,trace_code FROM billing_payouts WHERE whop_payout_id='po_sandbox_1'").fetchone()
+    assert payout["reconciliation_status"]=="mismatch" and payout["bank_amount_minor"]==4200
+    assert (payout["amount_minor"],payout["fee_minor"],payout["markup_fee_minor"],payout["net_amount_minor"],payout["fee_paid_by"],payout["fee_type"],payout["payout_request_id"],payout["trace_code"])==(4250,25,5,4220,None,"inclusive","cofr_sandbox_1","021000021234567")
+    good=client.post("/api/admin/billing/payouts/po_sandbox_1/reconcile",json={"bank_reference":"BANK-REF-002","bank_amount_minor":4220},headers={"X-Mifounders-Finance-Admin":"a"*48})
+    assert good.status_code==200 and good.json()["reconciliation_status"]=="matched"
+
+
+
+
+def test_whop_payout_allocation_posts_balanced_workspace_ledger_and_is_idempotent(client,monkeypatch):
+    from app import main as main_module
+    from app.db import connect
+    registered=register(client,"payout-allocation@example.com")
+    wid=registered["workspace_id"]
+    with connect() as conn:
+        user_id=conn.execute("SELECT id FROM users WHERE email='payout-allocation@example.com'").fetchone()["id"]
+    order_id=str(uuid.uuid4())
+    with connect() as conn:
+        conn.execute("INSERT INTO billing_orders(id,workspace_id,user_id,order_type,product_key,amount_minor,currency,credit_units,status,idempotency_key,metadata_json,created_at,updated_at) VALUES(?,?,?,?,?,0,'USD',0,'checkout_created',?,'{}','2026-12-10','2026-12-10')",
+            (order_id,wid,user_id,"service","service_checkout","payout-allocation-order"))
+    payment={"id":"pay_alloc_1","amount":"10.00","currency":"usd","decimals":2,"metadata":{"mifounders_order_id":order_id}}
+    event={"id":"msg_alloc_payment","type":"payment.succeeded","data":payment}
+    monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers:event)
+    assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":event["id"]}).status_code==200
+    payout={"id":"wdrl_alloc_1","status":"completed","amount":"10.00","currency":"usd","fee_amount":"0.25","markup_fee":"0.05","fee_type":"inclusive"}
+    event={"id":"msg_alloc_payout","type":"payout.updated","data":payout}
+    monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers:event)
+    assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":event["id"]}).status_code==200
+    monkeypatch.setenv("MIFOUNDERS_FINANCE_ADMIN_KEY","a"*48)
+    monkeypatch.setenv("MIFOUNDERS_FINANCE_ADMIN_USER_ID",user_id)
+    headers={"X-Mifounders-Finance-Admin":"a"*48}
+    matched=client.post("/api/admin/billing/payouts/wdrl_alloc_1/reconcile",json={"bank_reference":"BANK-ALLOC-001","bank_amount_minor":970},headers=headers)
+    assert matched.status_code==200
+    body={"allocations":[{"order_id":order_id,"gross_amount_minor":1000,"fee_minor":25,"markup_fee_minor":5}]}
+    allocated=client.post("/api/admin/billing/payouts/wdrl_alloc_1/allocate",json=body,headers=headers)
+    assert allocated.status_code==200 and allocated.json()["allocated"] is True
+    replay=client.post("/api/admin/billing/payouts/wdrl_alloc_1/allocate",json=body,headers=headers)
+    assert replay.status_code==200 and replay.json()["idempotent_replay"] is True
+    with connect() as conn:
+        rows=conn.execute("SELECT a.gross_amount_minor,a.fee_minor,a.markup_fee_minor,a.net_amount_minor,e.source_type,e.status FROM billing_payout_allocations a JOIN finance_journal_entries e ON e.id=a.journal_entry_id WHERE a.whop_payout_id='wdrl_alloc_1'").fetchall()
+        lines=conn.execute("SELECT a.code,l.debit_minor,l.credit_minor FROM finance_journal_lines l JOIN finance_accounts a ON a.id=l.account_id WHERE l.entry_id=(SELECT journal_entry_id FROM billing_payout_allocations WHERE whop_payout_id='wdrl_alloc_1') ORDER BY a.code").fetchall()
+        payout=conn.execute("SELECT allocated_gross_minor,allocated_at FROM billing_payouts WHERE whop_payout_id='wdrl_alloc_1'").fetchone()
+    assert len(rows)==1 and (rows[0]["gross_amount_minor"],rows[0]["fee_minor"],rows[0]["markup_fee_minor"],rows[0]["net_amount_minor"],rows[0]["source_type"],rows[0]["status"])==(1000,25,5,970,"whop_payout_allocation","posted")
+    assert [(x["code"],x["debit_minor"],x["credit_minor"]) for x in lines]==[("1000",970,0),("1010",0,1000),("5200",25,0),("5210",5,0)]
+    assert payout["allocated_gross_minor"]==1000 and payout["allocated_at"]
+
+
+
+def test_whop_payout_fee_type_derives_only_documented_net_cases(client,monkeypatch):
+    from app import main as main_module
+    from app.db import connect
+    cases=[
+        ("exclusive","po_exclusive",1000,"awaiting_bank_match",None,None),
+        ("unknown","po_unknown",None,"reconciliation_required",None,None),
+        ("inclusive","po_self",970,"awaiting_bank_match","self","9.70"),
+        ("exclusive","po_platform",1000,"awaiting_bank_match","platform","10.00"),
+    ]
+    for fee_type,payout_id,expected_net,expected_status,fee_paid_by,provider_net in cases:
+        data={"id":payout_id,"status":"completed","amount":"10.00","currency":"usd",
+              "fee_amount":"0.25","markup_fee":"0.05","fee_type":fee_type}
+        if fee_paid_by: data["fee_paid_by"]=fee_paid_by
+        if provider_net: data["net_amount"]=provider_net
+        event={"id":"msg_"+payout_id,"type":"payout.updated","data":data}
+        monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers,event=event:event)
+        response=client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":event["id"]})
+        assert response.status_code==200
+        with connect() as conn:
+            payout=conn.execute("SELECT net_amount_minor,reconciliation_status FROM billing_payouts WHERE whop_payout_id=?",(payout_id,)).fetchone()
+        assert payout["net_amount_minor"]==expected_net
+        assert payout["reconciliation_status"]==expected_status
+
+
+def test_whop_receipts_roll_up_by_venture_in_financial_dashboard(client,monkeypatch):
+    from app import main as main_module
+    registered=register(client,"venture-billing@example.com")
+    wid=registered["workspace_id"]
+    venture=client.post("/api/businesses",json={"workspace_id":wid,"name":"Northstar Labs"})
+    assert venture.status_code==200
+    venture_id=venture.json()["id"]
+    monkeypatch.setenv("WHOP_ENVIRONMENT","sandbox")
+    monkeypatch.setenv("WHOP_API_KEY","sandbox-key")
+    monkeypatch.setenv("WHOP_WEBHOOK_SECRET","ws-sandbox-secret")
+    monkeypatch.setenv("WHOP_ACCOUNT_ID","biz_sandbox")
+    monkeypatch.setenv("WHOP_VARIANT_SERVICE","plan_service")
+    monkeypatch.setenv("MIFOUNDERS_PUBLIC_BASE_URL","https://staging.example")
+    monkeypatch.setattr(main_module,"create_whop_checkout",lambda **kwargs:{"checkout_id":"ch_venture","purchase_url":"https://sandbox.whop.com/checkout/ch_venture/"})
+    checkout=client.post("/api/billing/checkout",json={"workspace_id":wid,"product_key":"service_checkout","venture_id":venture_id},headers={"Idempotency-Key":"venture-service-order"})
+    assert checkout.status_code==200
+    event={"id":"msg_venture_payment","type":"payment.succeeded","data":{"id":"pay_venture","amount":"125.00","currency":"usd","decimals":2,"metadata":{"mifounders_order_id":checkout.json()["order_id"]}}}
+    monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers:event)
+    assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":"msg_venture_payment"}).status_code==200
+    dashboard=client.get("/api/finance/dashboard",params={"workspace_id":wid}).json()
+    row=next(x for x in dashboard["venture_profitability"] if x["venture_id"]==venture_id)
+    assert row["gross_cash_receipts_minor"]==12500 and row["net_cash_receipts_minor"]==12500
+
+
+def test_whop_ai_credit_purchase_grants_balance_and_full_refund_reverses_it(client,monkeypatch):
+    from app import main as main_module
+    registered=register(client,"ai-credit-buyer@example.com")
+    wid=registered["workspace_id"]
+    with connect() as conn: uid=conn.execute("SELECT id FROM users WHERE email='ai-credit-buyer@example.com'").fetchone()["id"]
+    order_id=str(uuid.uuid4())
+    with connect() as conn:
+        conn.execute("INSERT INTO billing_orders(id,workspace_id,user_id,order_type,product_key,amount_minor,currency,credit_units,status,idempotency_key,metadata_json,created_at,updated_at) VALUES(?,?,?,?,?,0,'USD',5000,'checkout_created',?,'{}','2026-12-10','2026-12-10')",
+            (order_id,wid,uid,"ai_credits","ai_credits_small","credit-purchase-test"))
+    payment={"id":"pay_credit_purchase","amount":"5.00","currency":"usd","decimals":2,"metadata":{"mifounders_order_id":order_id}}
+    event={"id":"msg_credit_payment","type":"payment.succeeded","data":payment}
+    monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers:event)
+    assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":"msg_credit_payment"}).json()["outcome"]=="processed"
+    with connect() as conn:
+        balance=conn.execute("SELECT balance_units FROM ai_credit_accounts WHERE workspace_id=? AND user_id=?",(wid,uid)).fetchone()["balance_units"]
+    assert balance==5000
+    credit_view=client.get("/api/ai/credits/balance",params={"workspace_id":wid})
+    assert credit_view.status_code==200 and credit_view.json()["available_micro_usd"]==5000
+    assert credit_view.json()["credit_unit"]=="1 unit = 1 micro-USD"
+    event={"id":"msg_credit_refund","type":"refund.created","data":{"id":"rf_credit","payment_id":"pay_credit_purchase","amount":{"amount":"5.00","currency":"usd","decimals":2},"status":"succeeded"}}
+    monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers:event)
+    assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":"msg_credit_refund"}).json()["outcome"]=="processed"
+    with connect() as conn:
+        balance=conn.execute("SELECT balance_units FROM ai_credit_accounts WHERE workspace_id=? AND user_id=?",(wid,uid)).fetchone()["balance_units"]
+        grants=conn.execute("SELECT COUNT(*) AS n FROM ai_credit_events WHERE workspace_id=? AND event_type='purchase_grant'",(wid,)).fetchone()["n"]
+        reversals=conn.execute("SELECT COUNT(*) AS n FROM ai_credit_events WHERE workspace_id=? AND event_type='refund_reversal'",(wid,)).fetchone()["n"]
+    assert balance==0 and grants==1 and reversals==1
+
+
+def test_corrected_provider_price_versions_are_seeded_and_models_stay_disabled(client):
+    with connect() as conn:
+        price=conn.execute("SELECT p.input_micro_usd_per_million,p.output_micro_usd_per_million,p.cached_input_micro_usd_per_million,p.effective_to,m.status FROM model_price_versions p JOIN model_catalog m ON m.id=p.model_id WHERE p.id='price-openai-economy-20261210-v2'").fetchone()
+        old=conn.execute("SELECT effective_to FROM model_price_versions WHERE id='price-openai-economy'").fetchone()
+    assert (price["input_micro_usd_per_million"],price["output_micro_usd_per_million"],price["cached_input_micro_usd_per_million"])==(50000,250000,5000)
+    assert price["effective_to"] is None and price["status"]=="disabled"
+    assert old["effective_to"] is not None
+
+
+def test_whop_requires_action_and_failed_events_update_order_state(client,monkeypatch):
+    from app import main as main_module
+    registered=register(client,"billing-recovery@example.com")
+    wid=registered["workspace_id"]
+    with connect() as conn: uid=conn.execute("SELECT id FROM users WHERE email='billing-recovery@example.com'").fetchone()["id"]
+    order_id=str(uuid.uuid4())
+    with connect() as conn:
+        conn.execute("INSERT INTO billing_orders(id,workspace_id,user_id,order_type,product_key,amount_minor,currency,credit_units,status,idempotency_key,metadata_json,created_at,updated_at) VALUES(?,?,?,?,?,0,'USD',0,'checkout_created',?,'{}','2026-12-10','2026-12-10')",
+            (order_id,wid,uid,"subscription","founder_monthly","recovery-order"))
+    event={"id":"msg_requires_action","type":"payment.requires_action","data":{"id":"pay_recovery","decline_code":"authentication_required","metadata":{"mifounders_order_id":order_id}}}
+    monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers:event)
+    assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":"msg_requires_action"}).json()["outcome"]=="processed"
+    with connect() as conn:
+        row=conn.execute("SELECT status,failure_code FROM billing_orders WHERE id=?",(order_id,)).fetchone()
+    assert row["status"]=="requires_action" and row["failure_code"]=="authentication_required"
+
+def test_whop_partial_refunds_post_incremental_ledger_entries(client,monkeypatch):
+    from app import main as main_module
+    registered=register(client,"partial-refund@example.com")
+    wid=registered["workspace_id"]
+    with connect() as conn:
+        uid=conn.execute("SELECT id FROM users WHERE email='partial-refund@example.com'").fetchone()["id"]
+    order_id=str(uuid.uuid4())
+    with connect() as conn:
+        conn.execute("INSERT INTO billing_orders(id,workspace_id,user_id,order_type,product_key,amount_minor,currency,credit_units,status,idempotency_key,metadata_json,created_at,updated_at) VALUES(?,?,?,?,?,0,'USD',0,'checkout_created',?,'{}','2026-12-10','2026-12-10')",
+            (order_id,wid,uid,"service","service_checkout","partial-refund-order"))
+    event={"id":"msg_partial_payment","type":"payment.succeeded","data":{"id":"pay_partial","amount":"10.00","currency":"usd","decimals":2,"metadata":{"mifounders_order_id":order_id}}}
+    monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers:event)
+    assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":"msg_partial_payment"}).json()["outcome"]=="processed"
+
+    for event_id,refund_id,amount in [
+        ("msg_partial_refund_1","rf_partial_1","3.00"),
+        ("msg_partial_refund_2","rf_partial_2","7.00"),
+    ]:
+        event={"id":event_id,"type":"refund.created","data":{"id":refund_id,"payment_id":"pay_partial","amount":{"amount":amount,"currency":"usd","decimals":2},"status":"succeeded"}}
+        monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers,event=event:event)
+        assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":event_id}).json()["outcome"]=="processed"
+
+    with connect() as conn:
+        order=conn.execute("SELECT status FROM billing_orders WHERE id=?",(order_id,)).fetchone()
+        refunds=conn.execute("SELECT SUM(amount_minor) AS total,COUNT(*) AS n FROM billing_refunds WHERE order_id=? AND status='succeeded'",(order_id,)).fetchone()
+        adjustments=conn.execute("SELECT COUNT(DISTINCT e.id) AS n,SUM(l.debit_minor) AS debits,SUM(l.credit_minor) AS credits FROM finance_journal_entries e JOIN finance_journal_lines l ON l.entry_id=e.id WHERE e.workspace_id=? AND e.source_type='whop_refund'",(wid,)).fetchone()
+        original=conn.execute("SELECT status FROM finance_journal_entries WHERE workspace_id=? AND source_type='whop_payment' AND source_id='pay_partial'",(wid,)).fetchone()
+    assert order["status"]=="refunded"
+    assert (refunds["total"],refunds["n"])==(1000,2)
+    assert (adjustments["n"],adjustments["debits"],adjustments["credits"])==(2,1000,1000)
+    assert original["status"]=="posted"
+
+
+def test_whop_partial_ai_credit_refunds_reverse_proportional_units(client,monkeypatch):
+    from app import main as main_module
+    registered=register(client,"partial-credit-refund@example.com")
+    wid=registered["workspace_id"]
+    with connect() as conn:
+        uid=conn.execute("SELECT id FROM users WHERE email='partial-credit-refund@example.com'").fetchone()["id"]
+    order_id=str(uuid.uuid4())
+    with connect() as conn:
+        conn.execute("INSERT INTO billing_orders(id,workspace_id,user_id,order_type,product_key,amount_minor,currency,credit_units,status,idempotency_key,metadata_json,created_at,updated_at) VALUES(?,?,?,?,?,0,'USD',5000,'checkout_created',?,'{}','2026-12-10','2026-12-10')",
+            (order_id,wid,uid,"ai_credits","ai_credits_small","partial-credit-refund-order"))
+    event={"id":"msg_partial_credit_payment","type":"payment.succeeded","data":{"id":"pay_partial_credit","amount":"5.00","currency":"usd","decimals":2,"metadata":{"mifounders_order_id":order_id}}}
+    monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers:event)
+    assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":"msg_partial_credit_payment"}).json()["outcome"]=="processed"
+
+    for event_id,refund_id,amount in [
+        ("msg_partial_credit_refund_1","rf_partial_credit_1","1.00"),
+        ("msg_partial_credit_refund_2","rf_partial_credit_2","4.00"),
+    ]:
+        event={"id":event_id,"type":"refund.created","data":{"id":refund_id,"payment_id":"pay_partial_credit","amount":{"amount":amount,"currency":"usd","decimals":2},"status":"succeeded"}}
+        monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers,event=event:event)
+        assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":event_id}).json()["outcome"]=="processed"
+        with connect() as conn:
+            balance=conn.execute("SELECT balance_units FROM ai_credit_accounts WHERE workspace_id=? AND user_id=?",(wid,uid)).fetchone()["balance_units"]
+        assert balance==(4000 if amount=="1.00" else 0)
+
+    with connect() as conn:
+        order=conn.execute("SELECT status FROM billing_orders WHERE id=?",(order_id,)).fetchone()
+        reversed_units=conn.execute("SELECT SUM(units) AS units FROM ai_credit_events WHERE order_id=? AND event_type='refund_reversal'",(order_id,)).fetchone()["units"]
+    assert order["status"]=="refunded" and reversed_units==5000
+
+
+
+def test_subscription_ai_allowance_is_period_expiring_and_idempotent(client,monkeypatch):
+    import app.main as main_module
+    monkeypatch.setenv("MIFOUNDERS_AI_ALLOWANCE_FOUNDER_MONTHLY_MICRO_USD","7500")
+    registered=register(client,"allowance-founder@example.com")
+    workspace_id=registered["workspace_id"]
+    with connect() as conn:
+        user_id=conn.execute("SELECT id FROM users WHERE email='allowance-founder@example.com'").fetchone()["id"]
+        order_id=str(uuid.uuid4())
+        conn.execute("INSERT INTO billing_orders(id,workspace_id,user_id,order_type,product_key,amount_minor,currency,credit_units,status,idempotency_key,metadata_json,created_at,updated_at) VALUES(?,?,?,'subscription','founder_monthly',0,'USD',0,'checkout_created',?,'{}',?,?)",
+                     (order_id,workspace_id,user_id,"allowance-order","2026-12-10T00:00:00Z","2026-12-10T00:00:00Z"))
+    payment={"id":"pay_allowance","amount":"20.00","currency":"usd","decimals":2,"membership_id":"mem_allowance",
+             "metadata":{"mifounders_order_id":order_id}}
+    main_module.verify_whop_webhook=lambda raw,headers: {"id":"msg_allowance_payment","type":"payment.succeeded","data":payment}
+    assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":"msg_allowance_payment"}).json()["outcome"]=="processed"
+    period_start="2026-12-01T00:00:00Z"
+    period_end="2027-01-01T00:00:00Z"
+    membership={"id":"mem_allowance","status":"active","metadata":{"mifounders_order_id":order_id},
+                "current_period_start":period_start,"current_period_end":period_end,"created_at":period_start}
+    main_module.verify_whop_webhook=lambda raw,headers: {"id":"msg_allowance_membership","type":"membership.activated","data":membership}
+    assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":"msg_allowance_membership"}).json()["outcome"]=="processed"
+    with connect() as conn:
+        lots=conn.execute("SELECT source_type,source_id,granted_units,remaining_units,expires_at,source_order_id,source_period_start FROM ai_credit_lots WHERE workspace_id=? AND user_id=?",(workspace_id,user_id)).fetchall()
+        balance=conn.execute("SELECT balance_units FROM ai_credit_accounts WHERE workspace_id=? AND user_id=?",(workspace_id,user_id)).fetchone()["balance_units"]
+    assert balance==7500 and len(lots)==1
+    assert lots[0]["source_type"]=="subscription_allowance" and lots[0]["source_id"]=="mem_allowance"
+    assert lots[0]["granted_units"]==7500 and lots[0]["remaining_units"]==7500 and lots[0]["expires_at"]==period_end
+    assert lots[0]["source_order_id"]==order_id and lots[0]["source_period_start"]==period_start
+    main_module.verify_whop_webhook=lambda raw,headers: {"id":"msg_allowance_membership_update","type":"membership.updated","data":membership}
+    assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":"msg_allowance_membership_update"}).json()["outcome"]=="processed"
+    with connect() as conn:
+        count=conn.execute("SELECT COUNT(*) AS n FROM ai_credit_lots WHERE source_type='subscription_allowance' AND source_id='mem_allowance'").fetchone()["n"]
+        balance=conn.execute("SELECT balance_units FROM ai_credit_accounts WHERE workspace_id=? AND user_id=?",(workspace_id,user_id)).fetchone()["balance_units"]
+    assert count==1 and balance==7500

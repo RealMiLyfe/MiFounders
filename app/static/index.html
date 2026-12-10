@@ -1,55 +1,96 @@
-Skip to main content
-  
-    ×
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#122b3c">
+  <meta name="description" content="MiFounders — the operating system for founders and business owners.">
+  <title>MiFounders · Founder HQ</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to main content</a>
 
-    WORKSPACE
+  <section id="auth-screen" class="auth-screen" aria-labelledby="auth-heading" hidden>
+    <div class="auth-art">
+      <div class="auth-logo">
+        <span class="mi-mark" aria-hidden="true">Mi</span>
+        <strong>MiFounders</strong>
+      </div>
+      <div class="auth-quote">
+        <div class="eyebrow green">YOUR BUSINESS, IN MOTION</div>
+        <h1>Build with clarity.<br>Grow with intention.</h1>
+        <p>A focused command center for your business ideas, operations, and next steps.</p>
+        <div class="auth-orbit"><i>Ideas</i><span>→</span><i>Systems</i><span>→</span><i>Growth</i></div>
+      </div>
+      <div class="auth-foot">A new, independent MiFounders product</div>
+    </div>
+    <div class="auth-panel">
+      <div class="auth-box">
+        <div class="eyebrow green">WELCOME TO YOUR HQ</div>
+        <h2 id="auth-heading">Create your founder account</h2>
+        <p id="auth-copy" class="muted">Start with a private workspace. No demo records or fake metrics.</p>
+        <form id="auth-form" class="auth-form"></form>
+        <div id="auth-error" class="form-error" role="alert" aria-live="polite"></div>
+        <button id="auth-switch" class="text-button" type="button">Already have an account? Sign in</button>
+        <p class="auth-legal">By continuing, you agree to use this early build responsibly. Financial and legal decisions remain yours.</p>
+      </div>
+      <div class="auth-version">MiFounders · v0.9.0-dev · unreleased</div>
+    </div>
+  </section>
 
+  <div id="app" class="shell" style="visibility:hidden">
+    <aside id="sidebar" class="sidebar" aria-label="Workspace navigation">
+      <div class="brand">
+        <div class="brand-wordmark"><span class="mi-mark" aria-hidden="true">Mi</span><strong>MiFounders</strong></div>
+        <button id="sidebar-close" class="icon-button mobile-only" type="button" aria-label="Close navigation">×</button>
+      </div>
+      <div class="workspace-picker">
+        <div class="eyebrow">WORKSPACE</div>
+        <select id="workspace-select" aria-label="Select workspace"></select>
+      </div>
+      <nav id="main-nav" aria-label="Main navigation"></nav>
+      <div class="sidebar-bottom">
+        <div class="secure-note"><span class="secure-dot" aria-hidden="true"></span><span>Private workspace<small>Access is scoped to your team</small></span></div>
+        <button id="signout" class="signout" type="button">Sign out</button>
+      </div>
+    </aside>
 
-    
-    Private workspace
-Access is scoped to your team
-Sign out
+    <div id="scrim" class="scrim" aria-hidden="true"></div>
 
-  
-  
+    <div class="main-area">
+      <header class="topbar">
+        <div class="crumb">
+          <button id="menu-toggle" class="icon-button mobile-only" type="button" aria-label="Open navigation">☰</button>
+          <span>MiFounders</span><b aria-hidden="true">/</b><strong id="crumb-name">Founder HQ</strong>
+        </div>
+        <div class="top-actions">
+          <label class="searchbox"><span aria-hidden="true">⌕</span><input id="global-search" type="search" placeholder="Search workspace…" aria-label="Search workspace"></label>
+          <button id="top-approvals" class="approval-shortcut" type="button"><span class="bell" aria-hidden="true">◷</span>Approvals</button>
+          <div id="avatar" class="user-avatar" aria-label="Current user">M</div>
+        </div>
+      </header>
+      <div id="onboarding-panel"></div>
+      <main id="content" class="content" tabindex="-1"></main>
+    </div>
+  </div>
 
-  
-    ☰MiFounders/Founder HQ
-⌕◷ApprovalsM
+  <dialog id="modal" class="modal" aria-labelledby="modal-title">
+    <form id="modal-form" method="dialog">
+      <div class="modal-head">
+        <div><div id="modal-kicker" class="eyebrow">WORKSPACE</div><h2 id="modal-title">Create record</h2></div>
+        <button class="icon-button" type="button" data-modal-close aria-label="Close dialog">×</button>
+      </div>
+      <div id="modal-fields" class="modal-fields"></div>
+      <div class="modal-actions">
+        <button class="button ghost" type="button" data-modal-close>Cancel</button>
+        <button id="modal-submit" class="button primary" type="submit">Save</button>
+      </div>
+    </form>
+  </dialog>
 
-
-    
-  
-
-
-WORKSPACECreate
-
-
-×
-
-CancelSave
-
-
-
-
-
-YOUR BUSINESS, IN MOTIONBuild with clarity.
-Grow with intention.
-
-A focused command center for your business ideas, operations, and next steps.
-
-Ideas→Systems→Growth
-
-A new, independent MiFounders product
-
-
-WELCOME TO YOUR HQCreate your founder account
-
-Start with a private workspace. No demo records or fake metrics.
-
-
-
-Already have an account? Sign inBy continuing, you agree to use this early build responsibly. Financial and legal decisions remain yours.
-
-
-MiFounders · v0.9.0-dev · unreleased
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

@@ -12,3 +12,7 @@ __pycache__/
 releases/*.zip
 releases/*.gitbundle
 releases/SHA256SUMS
+# Local LiteLLM Proxy secrets/configuration; commit only the redacted example template.
+litellm.config.yaml
+litellm.env
+litellm/.env
