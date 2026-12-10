@@ -231,6 +231,7 @@ def capture_credits(conn, *, request_id: str, actual_micro_usd: int) -> dict:
     if allocations:
         remaining_capture = actual_micro_usd
         returned = 0
+        lot_events = []
         for allocation in allocations:
             allocated = int(allocation["allocated_units"])
             captured = min(allocated, remaining_capture)
@@ -244,15 +245,11 @@ def capture_credits(conn, *, request_id: str, actual_micro_usd: int) -> dict:
             conn.execute("UPDATE ai_credit_reservation_lot_allocations SET captured_units=?,released_units=? WHERE id=?",
                          (captured, can_release, allocation["id"]))
             if captured:
-                _lot_event(conn, lot_id=allocation["lot_id"], workspace_id=reservation["workspace_id"],
-                           user_id=reservation["user_id"], event_type="capture", units=captured,
-                           balance=0, source_id=allocation["source_id"],
-                           idempotency_key=f"capture:{request_id}:{allocation['lot_id']}")
+                lot_events.append((allocation, "capture", captured, f"capture:{request_id}:{allocation['lot_id']}"))
             if can_release:
-                _lot_event(conn, lot_id=allocation["lot_id"], workspace_id=reservation["workspace_id"],
-                           user_id=reservation["user_id"], event_type="release", units=can_release,
-                           balance=0, source_id=allocation["source_id"],
-                           idempotency_key=f"release:{request_id}:{allocation['lot_id']}")
+                lot_events.append((allocation, "release", can_release, f"release:{request_id}:{allocation['lot_id']}"))
+            if unspent > can_release:
+                lot_events.append((allocation, "expire", unspent - can_release, f"expire-held:{request_id}:{allocation['lot_id']}"))
         if remaining_capture:
             raise CreditError("Reservation allocations do not cover settled usage")
         if returned:
@@ -266,8 +263,13 @@ def capture_credits(conn, *, request_id: str, actual_micro_usd: int) -> dict:
                          (release, stamp, account["id"]))
         released = release
     balance = int(conn.execute("SELECT balance_units FROM ai_credit_accounts WHERE id=?", (account["id"],)).fetchone()["balance_units"])
+    if allocations:
+        for allocation, event_type, units, key in lot_events:
+            _lot_event(conn, lot_id=allocation["lot_id"], workspace_id=reservation["workspace_id"],
+                       user_id=reservation["user_id"], event_type=event_type, units=units,
+                       balance=balance, source_id=allocation["source_id"], idempotency_key=key)
     conn.execute("UPDATE ai_credit_reservations SET captured_micro_usd=?,released_micro_usd=?,status='captured',settled_at=? WHERE id=? AND status='reserved'",
-                 (actual_micro_usd, release, stamp, reservation["id"]))
+                 (actual_micro_usd, released, stamp, reservation["id"]))
     if actual_micro_usd:
         conn.execute(
             "INSERT INTO ai_credit_events(id,workspace_id,user_id,event_type,units,balance_after,order_id,idempotency_key,created_at) "
