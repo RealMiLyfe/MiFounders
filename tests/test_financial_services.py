@@ -3,7 +3,7 @@ import sqlite3
 from pathlib import Path
 import pytest
 
-from app.finance_ledger import LedgerError, create_account, post_journal_entry, reverse_journal_entry, verify_audit_chain
+from app.finance_ledger import LedgerError, create_account, post_journal_entry, reverse_journal_entry, verify_audit_chain, post_ai_provider_expense
 from app.ai_cost_meter import MeterError, estimate_micro_usd, reserve_request, settle_request, release_request
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -82,3 +82,12 @@ def test_cost_budget_denies_overspend_and_releases_failed_request(db):
         model_id="m",price_version_id="p",task_class="planning",input_tokens=10,output_token_cap=10,budget_ids=["w","g"])
     release_request(db,request_id=request)
     assert db.execute("SELECT reserved_micro_usd FROM ai_cost_budgets WHERE id='w'").fetchone()[0]==0
+
+
+def test_metered_ai_expense_posts_idempotent_gl_entry_and_preserves_subcent_precision(db):
+    entry=post_ai_provider_expense(db,workspace_id="ws",actor_id="u",request_id="ai-req-1",actual_micro_usd=15678)
+    assert entry==post_ai_provider_expense(db,workspace_id="ws",actor_id="u",request_id="ai-req-1",actual_micro_usd=15678)
+    lines=db.execute("SELECT debit_minor,credit_minor FROM finance_journal_lines WHERE entry_id=?",(entry,)).fetchall()
+    assert sorted((r["debit_minor"],r["credit_minor"]) for r in lines)==[(0,2),(2,0)]
+    assert db.execute("SELECT COUNT(*) FROM finance_journal_entries WHERE source_type='ai_provider_usage'").fetchone()[0]==1
+    assert post_ai_provider_expense(db,workspace_id="ws",actor_id="u",request_id="ai-req-subcent",actual_micro_usd=4000) is None
