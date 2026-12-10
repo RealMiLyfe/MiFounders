@@ -2177,10 +2177,13 @@ def _process_whop_event(conn, event):
                     conn.execute("UPDATE billing_entitlements SET status='suspended',updated_at=? WHERE source_membership_id=?",(now(),order["whop_membership_id"]))
                 return "processed"
         return "ignored"
-    if event_type=="payment.failed":
+    if event_type in {"payment.requires_action","payment.failed"}:
         order_id=metadata.get("mifounders_order_id")
         if isinstance(order_id,str):
-            conn.execute("UPDATE billing_orders SET status='failed',updated_at=? WHERE id=? AND status IN ('pending','checkout_created')",(now(),order_id))
+            status="requires_action" if event_type=="payment.requires_action" else "failed"
+            failure_code=str(data.get("decline_code") or data.get("failure_message") or event_type)[:160]
+            conn.execute("UPDATE billing_orders SET status=?,failure_code=?,updated_at=? WHERE id=? AND status IN ('pending','checkout_created','requires_action')",
+                (status,failure_code,now(),order_id))
             return "processed"
     if event_type in {"payout.created","payout.updated","payout.reversed"}:
         payout_id=data.get("id")
@@ -2319,7 +2322,7 @@ def billing_catalog(user=Depends(get_user)):
 @app.get("/api/billing/orders/{order_id}")
 def billing_get_order(order_id: str,user=Depends(get_user)):
     with connect() as conn:
-        order=one(conn,"SELECT id,workspace_id,user_id,order_type,product_key,amount_minor,currency,credit_units,status,created_at,updated_at FROM billing_orders WHERE id=? AND user_id=?",(order_id,user["id"]))
+        order=one(conn,"SELECT id,workspace_id,user_id,order_type,product_key,amount_minor,currency,credit_units,status,failure_code,created_at,updated_at FROM billing_orders WHERE id=? AND user_id=?",(order_id,user["id"]))
         if not order:
             raise HTTPException(404,"Billing order not found.")
         return order
