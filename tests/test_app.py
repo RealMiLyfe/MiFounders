@@ -1273,3 +1273,39 @@ def test_whop_refund_dispute_and_entitlement_events_are_deduplicated(client,monk
     from app import main as main_module
     response=client.post("/api/webhooks/whop",content=b"bad",headers={"webhook-id":"bad-signature"})
     assert response.status_code==401
+
+
+def test_whop_checkout_creates_local_order_first_and_recovers_same_checkout(client,monkeypatch):
+    from app import main as main_module
+    registered=register(client,"billing-checkout@example.com")
+    monkeypatch.setenv("WHOP_ENVIRONMENT","sandbox")
+    monkeypatch.setenv("WHOP_API_KEY","sandbox-key")
+    monkeypatch.setenv("WHOP_WEBHOOK_SECRET","ws-sandbox-secret")
+    monkeypatch.setenv("WHOP_ACCOUNT_ID","biz_sandbox")
+    monkeypatch.setenv("WHOP_VARIANT_FOUNDER_MONTHLY","plan_founder")
+    monkeypatch.setenv("MIFOUNDERS_PUBLIC_BASE_URL","https://staging.example")
+    calls=[]
+    def fake_checkout(**kwargs):
+        calls.append(kwargs)
+        return {"checkout_id":"ch_test","purchase_url":"https://sandbox.whop.com/checkout/ch_test/"}
+    monkeypatch.setattr(main_module,"create_whop_checkout",fake_checkout)
+    headers={"Idempotency-Key":"founder-checkout-1"}
+    payload={"workspace_id":registered["workspace_id"],"product_key":"founder_monthly"}
+    first=client.post("/api/billing/checkout",json=payload,headers=headers)
+    second=client.post("/api/billing/checkout",json=payload,headers=headers)
+    assert first.status_code==200 and first.json()["purchase_url"].startswith("https://sandbox.whop.com/")
+    assert second.status_code==200 and second.json()["purchase_url"]==first.json()["purchase_url"]
+    assert len(calls)==1 and calls[0]["variant_id"]=="plan_founder"
+    order=client.get("/api/billing/orders/"+first.json()["order_id"])
+    assert order.status_code==200 and order.json()["status"]=="checkout_created"
+
+
+def test_finance_dashboard_returns_real_empty_state_without_fake_metrics(client):
+    registered=register(client,"finance-dashboard@example.com")
+    result=client.get("/api/finance/dashboard",params={"workspace_id":registered["workspace_id"]})
+    assert result.status_code==200
+    body=result.json()
+    assert body["gross_cash_receipts_minor"]==0
+    assert body["ai_provider_cost_micro_usd"]==0
+    assert body["outstanding_ai_credit_units"]==0
+    assert "not GAAP profit" in body["accounting_note"]
