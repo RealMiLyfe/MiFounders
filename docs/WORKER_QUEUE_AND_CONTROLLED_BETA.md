@@ -9,7 +9,7 @@
 - Tool registry is explicit and centrally allowlisted. The worker rechecks job approval, assigned agent state/version, agent capability grants, capability catalog, tool/action mapping, data scope, argument allowlist, and the current worker lease.
 - Executable tools are limited to deterministic division workflow draft preparation and same-workspace task creation. The task write, audit row, and unique execution receipt are committed together, so a crash before job completion does not duplicate the task on retry.
 - New job events are linked by a per-job SHA-256 hash chain and deterministic event sequence. An authenticated verification endpoint detects inconsistent event history.
-- Docker Compose now runs PostgreSQL 17, the FastAPI application, and a separate worker. Staging preflight requires PostgreSQL, HTTPS public origin, secure cookies, and a unique application secret.
+- Docker Compose now runs PostgreSQL 17, the FastAPI application, and a separate worker. Staging preflight requires PostgreSQL, HTTPS public origin, secure cookies, and a unique application secret. Migration 0030 records worker heartbeats/counters; Compose healthchecks the worker against PostgreSQL, and owners/admins can inspect process telemetry without seeing job payloads.
 - CI tests the SQLite/PostgreSQL 17 matrix and builds the application/worker image.
 
 ## API and operator entry points
@@ -19,6 +19,8 @@
 - GET /api/agent-jobs?workspace_id=... — inspect queue, retries, and failed/dead-lettered records.
 - GET /api/agent-jobs/{job_id}/events?workspace_id=... — inspect lifecycle events.
 - GET /api/agent-jobs/{job_id}/verify-audit?workspace_id=... — verify the event hash chain.
+- GET /api/admin/workers/health?workspace_id=... — owner/admin process liveness and coarse success/failure counters.
+- `python -m app.worker_healthcheck --worker-id ...` — container health probe.
 - python -m app.worker --once — run one queue poll.
 - python -m app.worker --poll-seconds 2 — continuous polling loop.
 
@@ -40,3 +42,4 @@ No model provider calls, arbitrary shell or filesystem access, external HTTP too
 ## Beta decision
 
 Current state: implementation and CI validation in progress; staging not yet deployed. Do not invite real users or load real customer data until staging, security, backup/restore, account email, and operational sign-off gates are completed. Keep model and external integrations disabled.
+\n\nSee `WORKER_HEARTBEATS_AND_OPERATIONS.md` for liveness semantics and the distinction between operational heartbeat state and the tamper-evident job audit chain.\n

@@ -50,7 +50,7 @@ def register(c, email="founder@example.com"):
 
 def test_health_and_auth_workspace(client):
     assert client.get('/health').json()['version']=='0.9.0-dev'
-    ready=client.get('/ready'); assert ready.status_code==200 and ready.json()['status']=='ready' and ready.json()['migrations_applied']==29
+    ready=client.get('/ready'); assert ready.status_code==200 and ready.json()['status']=='ready' and ready.json()['migrations_applied']==30
     data=register(client)
     me=client.get('/api/auth/me').json()
     assert me['user']['email']=='founder@example.com'
@@ -419,7 +419,7 @@ def test_migrations_are_versioned(client):
     from app.db import connect, many, DATABASE_URL
     with connect() as db:
         versions=many(db,'SELECT version FROM schema_migrations ORDER BY version')
-        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps','0023_whop_payout_fee_and_net_fields','0024_whop_withdrawal_fee_type','0025_whop_payout_workspace_allocations','0026_ai_credit_usage_reservations','0027_verified_provider_model_ids_and_prices','0028_ai_credit_lots_and_allowances','0029_monetization_revenue_events']
+        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps','0023_whop_payout_fee_and_net_fields','0024_whop_withdrawal_fee_type','0025_whop_payout_workspace_allocations','0026_ai_credit_usage_reservations','0027_verified_provider_model_ids_and_prices','0028_ai_credit_lots_and_allowances','0029_monetization_revenue_events','0030_agent_worker_heartbeats']
         if DATABASE_URL.startswith(("postgresql://", "postgres://")):
             table= db.execute("SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='auth_rate_limits'").fetchone()
         else:
@@ -1127,7 +1127,7 @@ def test_migrations_are_idempotent_and_add_pending_invitation_index(client):
         else:
             index_row=db.execute("SELECT name FROM sqlite_master WHERE type='index' AND name='uq_org_invitations_pending_email'").fetchone()
         assert index_row is not None
-        assert len(versions)==len(set(versions)) and versions[-1]=='0029_monetization_revenue_events'
+        assert len(versions)==len(set(versions)) and versions[-1]=='0030_agent_worker_heartbeats'
         organization_id=db.execute('SELECT organization_id FROM workspaces WHERE id=?',(workspace_id,)).fetchone()['organization_id']
         owner_id=db.execute("SELECT id FROM users WHERE email='founder@example.com'").fetchone()['id']
         stamp='2026-12-09T00:00:00+00:00'
@@ -1628,3 +1628,32 @@ def test_finance_revenue_event_api_is_owner_scoped_and_audited(client):
     after_reversal = client.get("/api/finance/dashboard", params={"workspace_id": workspace_id})
     assert after_reversal.json()["recognized_platform_revenue_minor"] == 0
     assert client.get("/api/finance/revenue-events", params={"workspace_id": workspace_id}).json()[0]["journal_status"] == "reversed"
+
+
+def test_worker_heartbeat_healthcheck_and_owner_telemetry(client):
+    from app.agent_job_store import record_worker_heartbeat
+    from app.worker_healthcheck import healthy
+    owner = register(client, "worker-owner@example.com")
+    workspace_id = owner["workspace_id"]
+    worker_id = "mifounders-worker-test-01"
+    record_worker_heartbeat(worker_id=worker_id, status="idle", new_process=True)
+    assert healthy(worker_id) is True
+    from app.db import connect
+    with connect() as db:
+        db.execute("UPDATE agent_worker_heartbeats SET started_at='2020-01-01T00:00:00+00:00' WHERE worker_id=?", (worker_id,))
+    record_worker_heartbeat(worker_id=worker_id, status="idle", new_process=True)
+    with connect() as db:
+        restarted = db.execute("SELECT started_at FROM agent_worker_heartbeats WHERE worker_id=?", (worker_id,)).fetchone()["started_at"]
+    assert restarted > "2020-01-01T00:00:00+00:00"
+    record_worker_heartbeat(worker_id=worker_id, status="busy")
+    record_worker_heartbeat(worker_id=worker_id, status="idle", completed_delta=2)
+    record_worker_heartbeat(worker_id=worker_id, status="idle", failed_delta=1, error_code="test_failure")
+    response = client.get("/api/admin/workers/health", params={"workspace_id": workspace_id})
+    assert response.status_code == 200, response.text
+    worker = next(item for item in response.json()["workers"] if item["worker_id"] == worker_id)
+    assert worker["status"] == "idle"
+    assert worker["jobs_completed"] == 2
+    assert worker["jobs_failed"] == 1
+    assert worker["last_error_code"] == "test_failure"
+    record_worker_heartbeat(worker_id=worker_id, status="stopped")
+    assert healthy(worker_id) is False

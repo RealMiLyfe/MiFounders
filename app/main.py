@@ -24,7 +24,8 @@ from .tool_executor import TOOLS as REGISTERED_TOOLS
 from .agent_job_store import (JobStoreError, create_job as persist_agent_job, get_job as read_agent_job,
     list_jobs as read_agent_jobs, list_job_events as read_agent_job_events,
     review_job as review_persisted_job, claim_job as claim_persisted_job,
-    complete_job as complete_persisted_job, fail_job as fail_persisted_job)
+    complete_job as complete_persisted_job, fail_job as fail_persisted_job,
+    list_worker_heartbeats)
 
 ROOT = Path(__file__).resolve().parent.parent
 AGENT_SPECS = json.loads((Path(__file__).parent / "agents" / "founding_agents.json").read_text(encoding="utf-8"))
@@ -699,6 +700,15 @@ def create_division_workflow(division_id: str, body: DivisionWorkflowIn,
               {"job_id": job["id"], "division_id": division_id, "workflow_id": workflow["id"],
                "agent_id": agent["id"], "payload_sha256": job["payload_sha256"]})
         return {"job": job, "workflow": workflow, "execution_enabled": False}
+
+@app.get("/api/admin/workers/health")
+def admin_worker_health(workspace_id: str, user=Depends(get_user)):
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id)
+        owner_required(ws)
+        rows=list_worker_heartbeats()
+        return {"workers":rows,"note":"Worker status is global process telemetry; job payloads and tenant data are not exposed."}
+
 
 @app.get("/api/agent-jobs")
 def list_agent_jobs(workspace_id: str, status: Optional[str] = None, limit: int = 100, user=Depends(get_user)):
