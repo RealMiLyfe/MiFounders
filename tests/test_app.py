@@ -1457,7 +1457,7 @@ def test_whop_partial_refunds_post_incremental_ledger_entries(client,monkeypatch
     with connect() as conn:
         order=conn.execute("SELECT status FROM billing_orders WHERE id=?",(order_id,)).fetchone()
         refunds=conn.execute("SELECT SUM(amount_minor) AS total,COUNT(*) AS n FROM billing_refunds WHERE order_id=? AND status='succeeded'",(order_id,)).fetchone()
-        adjustments=conn.execute("SELECT COUNT(*) AS n,SUM(l.debit_minor) AS debits,SUM(l.credit_minor) AS credits FROM finance_journal_entries e JOIN finance_journal_lines l ON l.entry_id=e.id WHERE e.workspace_id=? AND e.source_type='whop_refund'",(wid,)).fetchone()
+        adjustments=conn.execute("SELECT COUNT(DISTINCT e.id) AS n,SUM(l.debit_minor) AS debits,SUM(l.credit_minor) AS credits FROM finance_journal_entries e JOIN finance_journal_lines l ON l.entry_id=e.id WHERE e.workspace_id=? AND e.source_type='whop_refund'",(wid,)).fetchone()
         original=conn.execute("SELECT status FROM finance_journal_entries WHERE workspace_id=? AND source_type='whop_payment' AND source_id='pay_partial'",(wid,)).fetchone()
     assert order["status"]=="refunded"
     assert (refunds["total"],refunds["n"])==(1000,2)
