@@ -58,7 +58,8 @@ def settle_request(conn, *, request_id, input_tokens, output_tokens, cached_inpu
     if not row or not reservations: raise MeterError("Request reservation not found")
     if row["status"]!="reserved" or any(r["state"]!="reserved" for r in reservations): raise MeterError("Request has already been settled")
     if input_tokens>row["input_tokens"] or output_tokens>row["output_token_cap"]: raise MeterError("Provider usage exceeds reserved token caps; mark unreconciled for manual review")
-    cached_rate=row["cached_input_micro_usd_per_million"] or row["input_micro_usd_per_million"]\n    billable_input=input_tokens-cached_input_tokens
+    cached_rate=row["cached_input_micro_usd_per_million"] or row["input_micro_usd_per_million"]
+    billable_input=input_tokens-cached_input_tokens
     actual=math.ceil((billable_input*row["input_micro_usd_per_million"] + cached_input_tokens*cached_rate + output_tokens*row["output_micro_usd_per_million"])/1_000_000)
     if any(actual>r["amount_micro_usd"] for r in reservations): raise MeterError("Actual provider cost exceeds reserved amount; manual reconciliation required")
     for reservation in reservations:
