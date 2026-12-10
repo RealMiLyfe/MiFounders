@@ -368,8 +368,10 @@ def main():
             accept_dialog = lambda dialog: dialog.accept()
             page.on("dialog", accept_dialog)
             page.locator(f'[data-member-remove="{member_id}"]').click()
-            remaining_members=page.evaluate("fetch('/api/workspaces/' + document.querySelector('#workspace-select').value + '/members').then(r => r.json())")
-            assert all(member["id"] != member_id for member in remaining_members), "removed member still appears in organization membership API"
+            def member_absent_from_api():
+                remaining_members=page.evaluate("fetch('/api/workspaces/' + document.querySelector('#workspace-select').value + '/members').then(r => r.json())")
+                return all(member["id"] != member_id for member in remaining_members)
+            wait_for(member_absent_from_api,"removed member disappears from authoritative membership API")
             page.remove_listener("dialog", accept_dialog)
             print("PASS: browser governance roster, audited role change/removal, workspace JSON export, and session rotation/revocation controls")
 
