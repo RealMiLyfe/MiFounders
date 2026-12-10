@@ -1203,9 +1203,16 @@ def test_project_edit_validation_and_history_is_not_duplicated(client):
 def test_initial_provider_catalog_is_seeded_disabled_and_unapproved(client):
     with connect() as conn:
         models = conn.execute("SELECT provider,model_name,model_tier,status,max_input_tokens FROM model_catalog ORDER BY provider,model_tier").fetchall()
-        prices = conn.execute("SELECT p.approved_by,p.source_url,p.input_micro_usd_per_million,p.output_micro_usd_per_million FROM model_price_versions p").fetchall()
+        prices = conn.execute("SELECT p.id,p.approved_by,p.source_url,p.input_micro_usd_per_million,p.output_micro_usd_per_million,p.cached_input_micro_usd_per_million,p.effective_to FROM model_price_versions p").fetchall()
     assert len(models) == 9
-    assert len(prices) == 9
+    # The corrected OpenAI economy rate is a new immutable price version;
+    # the superseded seed price remains for historical usage reconciliation.
+    assert len(prices) == 10
+    by_price_id = {row["id"]: row for row in prices}
+    assert by_price_id["price-openai-economy"]["effective_to"] is not None
+    corrected = by_price_id["price-openai-economy-20261210-v2"]
+    assert corrected["effective_to"] is None
+    assert (corrected["input_micro_usd_per_million"], corrected["output_micro_usd_per_million"], corrected["cached_input_micro_usd_per_million"]) == (50000, 250000, 5000)
     assert {row["provider"] for row in models} == {"openai", "anthropic", "google"}
     assert {row["model_tier"] for row in models} == {"economy", "standard", "advanced"}
     assert all(row["status"] == "disabled" for row in models)
