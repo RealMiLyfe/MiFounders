@@ -30,7 +30,7 @@ This runbook applies only to the standalone MiFounders application. It does not 
 
 ## Controlled beta admission
 
-Beta is not open until all gates above are signed off. Start with an explicitly invited, capped cohort and staged feature flags. Keep AI provider access and Whop checkout disabled by default; enable only for approved staging test accounts after budget ceilings and sandbox reconciliation pass. No unattended external side effects or real-money payouts during the initial beta.
+Beta is not open until all gates above are signed off. Staging enforces MIFOUNDERS_BETA_INVITE_ONLY=true; registration is denied unless the normalized email appears in MIFOUNDERS_BETA_ALLOWED_EMAILS. An empty allowlist closes all new registrations. Start with an explicitly invited, capped cohort and staged feature flags. Keep AI provider access and Whop checkout disabled by default; enable only for approved staging test accounts after budget ceilings and sandbox reconciliation pass. No unattended external side effects or real-money payouts during the initial beta.
 
 ## Rollback and stop conditions
 
