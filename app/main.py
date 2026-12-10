@@ -2273,7 +2273,7 @@ def _process_whop_event(conn, event):
             "WHEN billing_payouts.reconciliation_status='matched' AND billing_payouts.net_amount_minor=excluded.net_amount_minor "
             "AND billing_payouts.fee_minor=excluded.fee_minor AND billing_payouts.markup_fee_minor=excluded.markup_fee_minor AND billing_payouts.fee_type=excluded.fee_type THEN 'matched' "
             "ELSE excluded.reconciliation_status END,updated_at=excluded.updated_at",
-            (uid(),payout_id,payout_minor,payout_currency,payout_status,recon_status,fee_minor,markup_fee_minor,net_minor,fee_paid_by,
+            (uid(),payout_id,payout_minor,payout_currency,payout_status,recon_status,fee_minor,markup_fee_minor,net_minor,fee_paid_by,fee_type,
              data.get("payout_request_id"),str(data.get("trace_code") or "")[:120] or None,str(data.get("status_detail") or "")[:120] or None,now(),now()))
         return "processed"
     return "ignored"
