@@ -51,14 +51,14 @@ def reserve_request(conn, *, idempotency_key, workspace_id, user_id, venture_id,
             (_uid(),request_id,budget["id"],estimate,"reserved",stamp))
     return request_id
 
-def settle_request(conn, *, request_id, input_tokens, output_tokens, provider_receipt_id=None):
-    if any(isinstance(v,bool) or not isinstance(v,int) or v<0 for v in (input_tokens,output_tokens)): raise MeterError("Actual token counts must be non-negative integers")
-    row=conn.execute("SELECT r.*,p.input_micro_usd_per_million,p.output_micro_usd_per_million FROM ai_model_requests r JOIN model_price_versions p ON p.id=r.price_version_id WHERE r.id=?",(request_id,)).fetchone()
+def settle_request(conn, *, request_id, input_tokens, output_tokens, cached_input_tokens=0, provider_receipt_id=None):
+    if any(isinstance(v,bool) or not isinstance(v,int) or v<0 for v in (input_tokens,output_tokens,cached_input_tokens)) or cached_input_tokens>input_tokens: raise MeterError("Actual token counts must be non-negative integers and cached input cannot exceed total input")
+    row=conn.execute("SELECT r.*,p.input_micro_usd_per_million,p.output_micro_usd_per_million,p.cached_input_micro_usd_per_million FROM ai_model_requests r JOIN model_price_versions p ON p.id=r.price_version_id WHERE r.id=?",(request_id,)).fetchone()
     reservations=conn.execute("SELECT * FROM ai_cost_reservations WHERE request_id=? ORDER BY budget_id",(request_id,)).fetchall()
     if not row or not reservations: raise MeterError("Request reservation not found")
     if row["status"]!="reserved" or any(r["state"]!="reserved" for r in reservations): raise MeterError("Request has already been settled")
     if input_tokens>row["input_tokens"] or output_tokens>row["output_token_cap"]: raise MeterError("Provider usage exceeds reserved token caps; mark unreconciled for manual review")
-    actual=estimate_micro_usd(input_tokens,output_tokens,row["input_micro_usd_per_million"],row["output_micro_usd_per_million"])
+    cached_rate=row["cached_input_micro_usd_per_million"] or row["input_micro_usd_per_million"]\n    billable_input=input_tokens-cached_input_tokens\n    actual=math.ceil((billable_input*row["input_micro_usd_per_million"] + cached_input_tokens*cached_rate + output_tokens*row["output_micro_usd_per_million"])/1_000_000)
     if any(actual>r["amount_micro_usd"] for r in reservations): raise MeterError("Actual provider cost exceeds reserved amount; manual reconciliation required")
     for reservation in reservations:
         changed=conn.execute("UPDATE ai_cost_budgets SET reserved_micro_usd=reserved_micro_usd-?,spent_micro_usd=spent_micro_usd+?,updated_at=? WHERE id=? AND reserved_micro_usd>=?",
@@ -67,9 +67,9 @@ def settle_request(conn, *, request_id, input_tokens, output_tokens, provider_re
         conn.execute("UPDATE ai_cost_reservations SET state='captured',settled_at=? WHERE id=? AND state='reserved'",(_now(),reservation["id"]))
     conn.execute("UPDATE ai_model_requests SET status='succeeded',actual_input_tokens=?,actual_output_tokens=?,actual_micro_usd=?,provider_request_id=?,settled_at=? WHERE id=? AND status='reserved'",
         (input_tokens,output_tokens,actual,provider_receipt_id,_now(),request_id))
-    conn.execute("INSERT INTO ai_usage_settlements(id,request_id,provider_receipt_id,input_tokens,output_tokens,actual_micro_usd,price_version_id,created_at) VALUES(?,?,?,?,?,?,?,?)",
-        (_uid(),request_id,provider_receipt_id,input_tokens,output_tokens,actual,row["price_version_id"],_now()))
-    return {"request_id":request_id,"estimated_micro_usd":row["estimated_micro_usd"],"actual_micro_usd":actual,"currency":"USD"}
+    conn.execute("INSERT INTO ai_usage_settlements(id,request_id,provider_receipt_id,input_tokens,cached_input_tokens,output_tokens,actual_micro_usd,price_version_id,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+        (_uid(),request_id,provider_receipt_id,input_tokens,cached_input_tokens,output_tokens,actual,row["price_version_id"],_now()))
+    return {"request_id":request_id,"estimated_micro_usd":row["estimated_micro_usd"],"actual_micro_usd":actual,"cached_input_tokens":cached_input_tokens,"currency":"USD"}
 
 def release_request(conn, *, request_id, error_code="provider_failed"):
     row=conn.execute("SELECT * FROM ai_model_requests WHERE id=?",(request_id,)).fetchone()
