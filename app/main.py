@@ -2110,15 +2110,27 @@ def _process_whop_event(conn, event):
         refund_id=data.get("id"); payment_id=data.get("payment_id")
         order=one(conn,"SELECT * FROM billing_orders WHERE whop_payment_id=?",(payment_id,)) if payment_id else None
         if not order or not refund_id: return "ignored"
-        seen_refund=one(conn,"SELECT id FROM billing_refunds WHERE provider_refund_id=?",(refund_id,))
-        if seen_refund: return "already_processed"
-        try: refund_minor=_minor_units(data.get("amount"),data.get("currency",""),int(data.get("decimals",2)))
-        except (ValueError,InvalidOperation,TypeError): 
+        seen_refund=one(conn,"SELECT id,status FROM billing_refunds WHERE provider_refund_id=?",(refund_id,))
+        if seen_refund and seen_refund["status"]=="succeeded": return "already_processed"
+        refund_amount=data.get("amount") if isinstance(data.get("amount"),dict) else {"amount":data.get("amount"),"currency":data.get("currency"),"decimals":data.get("decimals",2)}
+        refund_status=str(data.get("status","unknown")).lower()
+        try: refund_minor=_minor_units(refund_amount.get("amount"),refund_amount.get("currency",""),int(refund_amount.get("decimals",2)))
+        except (ValueError,InvalidOperation,TypeError):
             conn.execute("UPDATE billing_orders SET status='reconciliation_required',updated_at=? WHERE id=?",(now(),order["id"])); return "reconciliation_required"
+        if refund_status!="succeeded":
+            if seen_refund:
+                conn.execute("UPDATE billing_refunds SET status=?,amount_minor=? WHERE provider_refund_id=?",(refund_status,refund_minor,refund_id))
+            else:
+                conn.execute("INSERT INTO billing_refunds(id,provider_refund_id,order_id,amount_minor,currency,status,created_at) VALUES(?,?,?,?,?,?,?)",
+                    (uid(),refund_id,order["id"],refund_minor,"USD",refund_status,now()))
+            return "ignored"
         if refund_minor!=order["amount_minor"] or order["status"]!="paid":
             conn.execute("UPDATE billing_orders SET status='reconciliation_required',updated_at=? WHERE id=?",(now(),order["id"]))
-            conn.execute("INSERT INTO billing_refunds(id,provider_refund_id,order_id,amount_minor,currency,status,created_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(provider_refund_id) DO NOTHING",
-                (uid(),refund_id,order["id"],refund_minor,"USD","reconciliation_required",now()))
+            if seen_refund:
+                conn.execute("UPDATE billing_refunds SET amount_minor=?,status='reconciliation_required' WHERE provider_refund_id=?",(refund_minor,refund_id))
+            else:
+                conn.execute("INSERT INTO billing_refunds(id,provider_refund_id,order_id,amount_minor,currency,status,created_at) VALUES(?,?,?,?,?,?,?)",
+                    (uid(),refund_id,order["id"],refund_minor,"USD","reconciliation_required",now()))
             return "reconciliation_required"
         original=one(conn,"SELECT id FROM finance_journal_entries WHERE workspace_id=? AND source_type='whop_payment' AND source_id=?",(order["workspace_id"],payment_id))
         if original:
