@@ -59,8 +59,6 @@ def record_revenue_event(conn, *, workspace_id: str, actor_id: str, source_type:
     platform = _integer(platform_revenue_minor, "Platform revenue", positive=True)
     partner = _integer(partner_payable_minor, "Partner payable")
     tax = _integer(tax_liability_minor, "Tax liability")
-    if gross != platform + partner + tax:
-        raise LedgerError("Gross amount must equal platform revenue plus partner payable plus tax liability")
     if source_type in {"venture_management_fee", "venture_participation_share"}:
         if not venture_id or not approval_reference or len(approval_reference) > 200:
             raise LedgerError("Venture revenue requires a venture ID and an approved agreement or statement reference")
@@ -73,6 +71,8 @@ def record_revenue_event(conn, *, workspace_id: str, actor_id: str, source_type:
         venture = conn.execute("SELECT id FROM businesses WHERE id=? AND workspace_id=?", (venture_id, workspace_id)).fetchone()
         if not venture:
             raise LedgerError("Venture must belong to the same workspace")
+    if gross != platform + partner + tax:
+        raise LedgerError("Gross amount must equal platform revenue plus partner payable plus tax liability")
     payload = {
         "source_type": source_type, "source_id": source_id, "gross_amount_minor": gross,
         "platform_revenue_minor": platform, "partner_payable_minor": partner, "tax_liability_minor": tax,
