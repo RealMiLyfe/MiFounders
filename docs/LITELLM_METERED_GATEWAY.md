@@ -15,6 +15,27 @@ MiFounders calls a separately operated LiteLLM Proxy over HTTPS. LiteLLM normali
 - If the call outcome or usage is uncertain, it marks the request unreconciled and leaves the reservation held. It never releases a reservation after dispatch may have reached the provider.
 - The user, workspace, model, price version, task class, and token usage are stored in FIN-2 records. The API requires an Idempotency-Key for AI planning; the browser generates and reuses it for a pending request, resets it after success or objective/workspace change, and disables the submit control during dispatch. Venture/agent/workflow attribution remains null for the current planning-preview endpoint because that endpoint has no venture or agent context.
 
+## Initial provider/model selection
+
+The current first-release model catalog uses three quality/cost tiers per provider. Model IDs and published standard API rates were checked against official provider pages on December 10, 2026. Prices below are USD per 1 million input/output tokens; they are reference prices, not seeded MiFounders prices. Verify the account's actual billing tier, regional processing, context length, caching, and any tool charges before creating a price version.
+
+| Provider | Economy | Standard | Premium |
+|---|---|---|---|
+| OpenAI | gpt-6-luna — $0.10 / $0.50 | gpt-6.2-sol — $2 / $10 | gpt-6.2-astra — $8 / $40 |
+| Anthropic | claude-haiku-5-5 — $0.10 / $0.50 | claude-sonnet-5-5 — $2 / $10 | claude-opus-5-5 — $4 / $20 |
+| Google Gemini | gemini-4-hydrogen — $1.50 / $7.50 | gemini-4-neon — $3 / $15 | gemini-4-carbon — $4 / $20 |
+
+The LiteLLM aliases are mifounders-openai-economy/standard/premium, mifounders-anthropic-economy/standard/premium, and mifounders-gemini-economy/standard/premium. The exact provider IDs are in litellm.config.example.yaml. Do not enable all nine models automatically: seed and enable only models whose account access, model ID, current price, and quality evaluation have been verified.
+
+Official references:
+- OpenAI model pricing: https://platform.openai.com/pricing/
+- Anthropic model IDs: https://platform.claude.com/docs/en/models/overview
+- Anthropic pricing: https://platform.claude.com/docs/en/about-claude/pricing
+- Gemini model IDs: https://ai.google.dev/gemini-api/docs/models
+- Gemini pricing: https://ai.google.dev/gemini-api/docs/pricing
+
+Do not use Gemini 4 Argon for the initial release: Google documents its deprecation effective December 15, 2026 and automatic routing to Carbon. Use the current Carbon or Neon IDs instead. Google also distinguishes free and paid tiers; production customer data should use the paid tier, whose terms state customer content is not used to improve Google's products.
+
 ## Configuration
 
 All variables are optional; AI remains off unless the full set is configured:
@@ -36,7 +57,7 @@ The model catalog row must be enabled by an authorized operator and the price ve
 
 Use the official container image ghcr.io/berriai/litellm:v1.113.0 as the evaluated baseline. Pin the image tag (or digest after pulling), verify its published cosign signature, and review release notes before upgrades. The proxy should have its own managed PostgreSQL database for virtual keys and configuration; do not couple LiteLLM schema migrations to MiFounders' database. Keep its management API private.
 
-The checked-in litellm.config.example.yaml is a template only. Replace all provider model ID placeholders with exact supported IDs from the corresponding provider account and configure provider keys in the proxy's secret manager before deploying. The three provider aliases are intentionally separate; do not load-balance across models with different quality characteristics until MiFounders evaluations demonstrate equivalent task quality.
+The checked-in litellm.config.example.yaml is a template only. Replace all provider model ID placeholders with exact supported IDs from the corresponding provider account and configure provider keys in the proxy's secret manager before deploying. The nine provider aliases are intentionally separate; do not load-balance across models with different quality characteristics until MiFounders evaluations demonstrate equivalent task quality.
 
 LiteLLM's model cost map is useful for diagnostics, but it is not authoritative for MiFounders financial enforcement. MiFounders' versioned price table and integer micro-USD meter remain the source of truth. Verify that every enabled alias has a corresponding approved MiFounders price version. A missing or zero LiteLLM cost-map price must never be interpreted as a free model.
 
