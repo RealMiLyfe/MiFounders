@@ -73,6 +73,12 @@ services:
       mifounders:
         condition: service_healthy
     stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.worker_healthcheck", "--worker-id", "${MIFOUNDERS_WORKER_ID:-mifounders-staging-worker-1}"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     restart: unless-stopped
     networks: [mifounders-internal]
 
