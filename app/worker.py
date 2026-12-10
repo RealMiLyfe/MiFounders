@@ -75,6 +75,9 @@ def run_once(*, worker_id, lease_seconds=120, heartbeat_interval=20):
     pulse.start()
     try:
         result = execute_approved_job(workspace_id, job_id, worker_id=worker_id)
+        # Stop the pulse before completion so it cannot race a terminal state update.
+        pulse_stop.set()
+        pulse.join(timeout=min(5, heartbeat_interval + 1))
         if lease_lost.is_set():
             raise JobStoreError("Worker lease was lost during tool execution.")
         complete_job(workspace_id, job_id, worker_id=worker_id, result=result)
