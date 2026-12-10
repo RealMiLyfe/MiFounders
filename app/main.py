@@ -2170,8 +2170,8 @@ def billing_create_checkout(body: dict, request: Request, user=Depends(get_user)
         existing=one(conn,"SELECT * FROM billing_orders WHERE workspace_id=? AND idempotency_key=?",(workspace_id,idem))
         if existing:
             if existing["product_key"]!=product_key or existing["user_id"]!=user["id"]: raise HTTPException(409,"Idempotency key was reused for a different checkout.")
-            if existing["status"] in {"checkout_created","pending"} and existing["whop_checkout_id"]:
-                return {"order_id":existing["id"],"status":existing["status"]}
+            if existing["status"]=="checkout_created" and existing["whop_purchase_url"]:
+                return {"order_id":existing["id"],"checkout_id":existing["whop_checkout_id"],"purchase_url":existing["whop_purchase_url"],"status":existing["status"]}
             if existing["status"] not in {"pending","checkout_failed"}: raise HTTPException(409,"This checkout is no longer available.")
             order_id=existing["id"]
         else:
@@ -2180,14 +2180,16 @@ def billing_create_checkout(body: dict, request: Request, user=Depends(get_user)
                 (order_id,workspace_id,user["id"],order_type,product_key,credit_units,idem,now(),now()))
     base=trusted_public_base_url()
     if not base: raise HTTPException(503,"Set an HTTPS MIFOUNDERS_PUBLIC_BASE_URL before creating Whop checkouts.")
+    if os.getenv("WHOP_ENVIRONMENT","sandbox").strip().lower()!="sandbox":
+        raise HTTPException(403,"Production Whop checkout is locked until sandbox acceptance and separate production authorization.")
     try:
-        checkout=create_whop_checkout(variant_id=variant_id,order_id=order_id,user_id=user["id"],redirect_url=base+"/billing/return",idempotency_key=idem)
+        checkout=create_whop_checkout(variant_id=variant_id,order_id=order_id,user_id=user["id"],redirect_url=base+"/billing/return",idempotency_key="mifounders-checkout:"+order_id)
     except WhopBillingError as exc:
         with connect() as conn: conn.execute("UPDATE billing_orders SET status='checkout_failed',updated_at=? WHERE id=? AND status='pending'",(now(),order_id))
         raise HTTPException(502,str(exc)) from exc
     with connect() as conn:
-        conn.execute("UPDATE billing_orders SET status='checkout_created',whop_checkout_id=?,updated_at=? WHERE id=? AND status IN ('pending','checkout_failed')",
-            (checkout["checkout_id"],now(),order_id))
+        conn.execute("UPDATE billing_orders SET status='checkout_created',whop_checkout_id=?,whop_purchase_url=?,updated_at=? WHERE id=? AND status IN ('pending','checkout_failed')",
+            (checkout["checkout_id"],checkout["purchase_url"],now(),order_id))
     return {"order_id":order_id,"checkout_id":checkout["checkout_id"],"purchase_url":checkout["purchase_url"],"status":"checkout_created"}
 
 @app.post("/api/webhooks/whop")
