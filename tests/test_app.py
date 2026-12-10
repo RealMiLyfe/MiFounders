@@ -1329,3 +1329,19 @@ def test_whop_subscription_renewal_creates_a_distinct_receipt_and_journal(client
         orders=conn.execute("SELECT COUNT(*) AS n,SUM(amount_minor) AS total FROM billing_orders WHERE workspace_id=? AND status='paid'",(wid,)).fetchone()
         entries=conn.execute("SELECT COUNT(*) AS n FROM finance_journal_entries WHERE workspace_id=? AND source_type='whop_payment'",(wid,)).fetchone()
     assert orders["n"]==2 and orders["total"]==3000 and entries["n"]==2
+
+
+def test_whop_payout_event_is_tracked_and_reconciled_against_bank_evidence(client,monkeypatch):
+    from app import main as main_module
+    monkeypatch.setenv("MIFOUNDERS_FINANCE_ADMIN_KEY","a"*48)
+    event={"id":"msg_payout_paid","type":"payout.updated","data":{"id":"po_sandbox_1","status":"succeeded","amount":{"amount":"42.50","currency":"usd","decimals":2}}}
+    monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers:event)
+    received=client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":"msg_payout_paid"})
+    assert received.status_code==200 and received.json()["outcome"]=="processed"
+    bad=client.post("/api/admin/billing/payouts/po_sandbox_1/reconcile",json={"bank_reference":"BANK-REF-001","bank_amount_minor":4200},headers={"X-Mifounders-Finance-Admin":"a"*48})
+    assert bad.status_code==409
+    with connect() as conn:
+        payout=conn.execute("SELECT reconciliation_status,bank_amount_minor FROM billing_payouts WHERE whop_payout_id='po_sandbox_1'").fetchone()
+    assert payout["reconciliation_status"]=="mismatch" and payout["bank_amount_minor"]==4200
+    good=client.post("/api/admin/billing/payouts/po_sandbox_1/reconcile",json={"bank_reference":"BANK-REF-002","bank_amount_minor":4250},headers={"X-Mifounders-Finance-Admin":"a"*48})
+    assert good.status_code==200 and good.json()["reconciliation_status"]=="matched"
