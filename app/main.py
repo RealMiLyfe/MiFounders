@@ -2110,6 +2110,8 @@ def _process_whop_event(conn, event):
         refund_id=data.get("id"); payment_id=data.get("payment_id")
         order=one(conn,"SELECT * FROM billing_orders WHERE whop_payment_id=?",(payment_id,)) if payment_id else None
         if not order or not refund_id: return "ignored"
+        seen_refund=one(conn,"SELECT id FROM billing_refunds WHERE provider_refund_id=?",(refund_id,))
+        if seen_refund: return "already_processed"
         try: refund_minor=_minor_units(data.get("amount"),data.get("currency",""),int(data.get("decimals",2)))
         except (ValueError,InvalidOperation,TypeError): 
             conn.execute("UPDATE billing_orders SET status='reconciliation_required',updated_at=? WHERE id=?",(now(),order["id"])); return "reconciliation_required"
@@ -2202,7 +2204,10 @@ async def whop_webhook(request: Request):
     except WhopBillingError as exc: raise HTTPException(401,str(exc)) from exc
     delivery_id=request.headers.get("webhook-id") or event["id"]
     if not isinstance(delivery_id,str) or not delivery_id: raise HTTPException(400,"Missing Whop delivery ID.")
-    safe_data={k:event["data"].get(k) for k in ("id","payment_id","membership_id","amount","currency","decimals","status","metadata","renewal_period_start","renewal_period_end","created_at","cancel_at") if k in event["data"]}
+    safe_data={k:event["data"].get(k) for k in ("id","payment_id","membership_id","amount","currency","decimals","status","renewal_period_start","renewal_period_end","created_at","cancel_at") if k in event["data"]}
+    event_metadata=event["data"].get("metadata")
+    if isinstance(event_metadata,dict):
+        safe_data["metadata"]={k:event_metadata[k] for k in ("mifounders_order_id","mifounders_user_id") if k in event_metadata}
     safe_payload=json.dumps({"id":event["id"],"type":event["type"],"data":safe_data},separators=(",",":"))
     with connect() as conn:
         prior=one(conn,"SELECT processing_status FROM billing_provider_events WHERE provider='whop' AND provider_event_id=?",(delivery_id,))
@@ -2242,3 +2247,33 @@ def finance_dashboard(workspace_id: str, user=Depends(get_user)):
             "settled_ai_requests":ai["settled_requests"],"ai_cost_by_agent":by_agent,"ai_cost_by_venture":by_venture,
             "budgets":budgets,"subscriptions":subs,"outstanding_ai_credit_units":credits["outstanding_credit_units"],"orders_by_type_and_status":order_rows,
             "accounting_note":"Cash contribution is not GAAP profit. It excludes processor fees, tax, infrastructure, deferred revenue recognition, and other operating costs."}
+
+
+@app.get("/api/billing/catalog")
+def billing_catalog(user=Depends(get_user)):
+    products={
+        "founder_monthly":"WHOP_VARIANT_FOUNDER_MONTHLY",
+        "professional_monthly":"WHOP_VARIANT_PROFESSIONAL_MONTHLY",
+        "business_monthly":"WHOP_VARIANT_BUSINESS_MONTHLY",
+        "ai_credits_small":"WHOP_VARIANT_AI_CREDITS_SMALL",
+        "ai_credits_medium":"WHOP_VARIANT_AI_CREDITS_MEDIUM",
+        "ai_credits_large":"WHOP_VARIANT_AI_CREDITS_LARGE",
+        "service_checkout":"WHOP_VARIANT_SERVICE",
+    }
+    return {"environment":os.getenv("WHOP_ENVIRONMENT","sandbox"),"items":[{"product_key":key,"configured":os.getenv(env,"").startswith("plan_"),
+        "credit_units":int(os.getenv({"ai_credits_small":"WHOP_CREDITS_SMALL_UNITS","ai_credits_medium":"WHOP_CREDITS_MEDIUM_UNITS","ai_credits_large":"WHOP_CREDITS_LARGE_UNITS"}.get(key,""),"0") or 0) if key.startswith("ai_credits_") else None} for key,env in products.items()]}
+
+@app.get("/api/billing/orders/{order_id}")
+def billing_get_order(order_id: str,user=Depends(get_user)):
+    with connect() as conn:
+        order=one(conn,"SELECT id,workspace_id,user_id,order_type,product_key,amount_minor,currency,credit_units,status,created_at,updated_at FROM billing_orders WHERE id=? AND user_id=?",(order_id,user["id"]))
+        if not order:
+            raise HTTPException(404,"Billing order not found.")
+        return order
+
+@app.get("/api/admin/billing/reconciliation")
+def admin_billing_reconciliation(_operator=Depends(require_finance_operator)):
+    with connect() as conn:
+        orders=many(conn,"SELECT id,workspace_id,user_id,order_type,product_key,amount_minor,currency,status,whop_payment_id,whop_membership_id,updated_at FROM billing_orders WHERE status IN ('reconciliation_required','disputed') ORDER BY updated_at DESC LIMIT 250")
+        events=many(conn,"SELECT provider_event_id,event_type,processing_status,received_at,processed_at,error_code FROM billing_provider_events WHERE processing_status IN ('failed','received') ORDER BY received_at DESC LIMIT 250")
+        return {"orders":orders,"events":events,"note":"Exceptions require source evidence and an authorized finance decision; do not auto-balance them."}
