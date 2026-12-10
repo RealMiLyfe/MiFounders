@@ -45,7 +45,7 @@ Posted journal lines are not edited or deleted through the service. Corrections 
 - Workspace owner/admin APIs: POST /api/ai/budgets, GET /api/ai/budgets, GET /api/ai/usage. Members see only their own request records.
 - Operator-only APIs, disabled unless MIFOUNDERS_FINANCE_ADMIN_KEY is configured with a high-entropy secret: POST /api/admin/ai/models (new models start disabled); POST /api/admin/ai/models/{model_id}/prices; POST /api/admin/ai/models/{model_id}/enable (requires a current price version); POST /api/admin/ai/platform-budgets.
 
-The existing planning gateway is not yet wired through reserve_request and settle_request. Keep real model-provider calls disabled until a metered adapter reserves both budgets before dispatch and settles provider-reported usage afterward. Adding a ledger alone must not create a route around cost controls.
+The planning gateway is now wired through a LiteLLM Proxy adapter. It reserves active current-period workspace and platform budgets through reserve_request before dispatch, requires provider-reported prompt/completion usage, and settles through settle_request using the stored MiFounders price version. Uncertain outcomes are marked unreconciled and keep the reservation held. The planning endpoint supplies workspace/user attribution and accepts an Idempotency-Key. See docs/LITELLM_METERED_GATEWAY.md.
 
 ## Whop integration contract
 
@@ -95,4 +95,4 @@ Not yet implemented or validated:
 - Chart-of-accounts seed/close process, formal accountant review, legal/tax review, and independent audit archive.
 - Automated CI result for the new migration and test suite at this commit.
 
-No live model provider, Whop account, checkout, payment, or money movement was activated. No secrets were requested or committed. Keep AI provider execution and live billing disabled until the missing gates pass.
+No live model provider, Whop account, checkout, payment, or money movement was activated by this code change. No secrets were requested or committed. Keep AI disabled until the LiteLLM Proxy, verified provider models/prices, and sandbox validation gates pass.
