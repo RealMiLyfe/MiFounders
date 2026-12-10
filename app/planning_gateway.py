@@ -81,12 +81,23 @@ def _response_usage(envelope: dict) -> tuple[int, int, str | None]:
         raise ValueError("provider usage is invalid")
     details = usage.get("prompt_tokens_details")
     cached = details.get("cached_tokens", 0) if isinstance(details, dict) else 0
-    if not cached:
-        cached = usage.get("cache_read_input_tokens", usage.get("cached_content_token_count", 0))
-    if isinstance(cached, bool) or not isinstance(cached, int) or cached < 0 or cached > prompt:
+    anthropic_cache_read = usage.get("cache_read_input_tokens")
+    cache_write = usage.get("cache_creation_input_tokens", 0)
+    if isinstance(cache_write, bool) or not isinstance(cache_write, int) or cache_write < 0:
+        raise ValueError("provider cache-write usage is invalid")
+    if cache_write:
+        raise ValueError("provider cache-write usage requires an approved cache-write price before settlement")
+    if anthropic_cache_read is not None:
+        cached = anthropic_cache_read
+        total_input = prompt + cached
+    else:
+        if not cached:
+            cached = usage.get("cached_content_token_count", 0)
+        total_input = prompt
+    if isinstance(cached, bool) or not isinstance(cached, int) or cached < 0 or cached > total_input:
         raise ValueError("provider cached-input usage is invalid")
     receipt = envelope.get("id")
-    return prompt, completion, receipt if isinstance(receipt, str) else None, cached
+    return total_input, completion, receipt if isinstance(receipt, str) else None, cached
 
 
 def generate_plan(objective: str, *, workspace_id: str, user_id: str, idempotency_key: str) -> tuple[list[dict], str]:
