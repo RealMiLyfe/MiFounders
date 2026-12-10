@@ -2,9 +2,9 @@ name: MiFounders security gates
 
 on:
   pull_request:
-    branches: [main, mifounders/ai-workforce-runtime-v1]
+    branches: [main, mifounders/import-v0.9.0-dev-m0012-r3]
   push:
-    branches: [main]
+    branches: [main, mifounders/swarm-wave-1]
   workflow_dispatch:
 
 permissions:
