@@ -2451,10 +2451,10 @@ def finance_dashboard(workspace_id: str, user=Depends(get_user)):
             "COALESCE(SUM(tax_liability_minor),0) AS tax_liability_minor,COUNT(*) AS events "
             "FROM monetization_revenue_events m JOIN finance_journal_entries e ON e.id=m.journal_entry_id WHERE m.workspace_id=? AND e.status='posted'",(workspace_id,))
         monetization_by_source=many(conn,"SELECT m.source_type,COUNT(*) AS events,COALESCE(SUM(m.gross_amount_minor),0) AS gross_minor,"
-            "COALESCE(SUM(platform_revenue_minor),0) AS platform_revenue_minor,"
-            "COALESCE(SUM(partner_payable_minor),0) AS partner_payable_minor,"
-            "COALESCE(SUM(tax_liability_minor),0) AS tax_liability_minor "
-            "FROM monetization_revenue_events m JOIN finance_journal_entries e ON e.id=m.journal_entry_id WHERE m.workspace_id=? AND e.status='posted' GROUP BY source_type ORDER BY source_type",(workspace_id,))
+            "COALESCE(SUM(m.platform_revenue_minor),0) AS platform_revenue_minor,"
+            "COALESCE(SUM(m.partner_payable_minor),0) AS partner_payable_minor,"
+            "COALESCE(SUM(m.tax_liability_minor),0) AS tax_liability_minor "
+            "FROM monetization_revenue_events m JOIN finance_journal_entries e ON e.id=m.journal_entry_id WHERE m.workspace_id=? AND e.status='posted' GROUP BY m.source_type ORDER BY m.source_type",(workspace_id,))
         payout_fees_by_venture=many(conn,"SELECT COALESCE(o.venture_id,'unassigned') AS venture_id,COALESCE(SUM(a.fee_minor+a.markup_fee_minor),0) AS fees_minor FROM billing_payout_allocations a JOIN billing_orders o ON o.id=a.order_id WHERE a.workspace_id=? GROUP BY o.venture_id",(workspace_id,))
         order_rows=many(conn,"SELECT order_type,status,COUNT(*) AS count,COALESCE(SUM(amount_minor),0) AS amount_minor FROM billing_orders WHERE workspace_id=? GROUP BY order_type,status",(workspace_id,))
         venture_cost_map={row["venture_id"]:row["cost_micro_usd"] for row in by_venture}
