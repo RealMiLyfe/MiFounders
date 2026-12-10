@@ -1256,7 +1256,10 @@ def test_whop_membership_entitlement_and_full_refund_reverse_ledger(client,monke
     event={"id":"msg_membership_on","type":"membership.activated","data":{"id":"mem_refund_test","status":"active","metadata":{"mifounders_order_id":order_id},"created_at":"2026-12-10T00:00:00Z"}}
     monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers:event)
     assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":"msg_membership_on"}).json()["outcome"]=="processed"
-    event={"id":"msg_refund_done","type":"refund.created","data":{"id":"ref_full_test","payment_id":"pay_refund_test","amount":"20.00","currency":"usd","decimals":2}}
+    event={"id":"msg_refund_pending","type":"refund.created","data":{"id":"ref_full_test","payment_id":"pay_refund_test","amount":{"amount":"20.00","currency":"usd","decimals":2},"status":"pending"}}
+    monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers:event)
+    assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":"msg_refund_pending"}).json()["outcome"]=="ignored"
+    event={"id":"msg_refund_done","type":"refund.updated","data":{"id":"ref_full_test","payment_id":"pay_refund_test","amount":{"amount":"20.00","currency":"usd","decimals":2},"status":"succeeded"}}
     monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers:event)
     assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":"msg_refund_done"}).json()["outcome"]=="processed"
     with connect() as conn:
