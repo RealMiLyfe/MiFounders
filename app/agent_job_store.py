@@ -195,7 +195,7 @@ def fail_job(workspace_id,job_id,*,worker_id,error_code,retryable=False):
 
 
 def record_worker_heartbeat(*, worker_id, status="idle", current_job_id=None,
-                            completed_delta=0, failed_delta=0, error_code=None):
+                            completed_delta=0, failed_delta=0, error_code=None, new_process=False):
     """Persist worker liveness and coarse execution counters without tenant payload data."""
     if not worker_id or len(worker_id) > 64 or status not in {"idle", "busy", "stopped"}:
         raise JobStoreError("Invalid worker heartbeat identity or status.")
@@ -207,17 +207,20 @@ def record_worker_heartbeat(*, worker_id, status="idle", current_job_id=None,
         raise JobStoreError("Invalid current job reference.")
     if error_code is not None and (not isinstance(error_code, str) or len(error_code) > 80):
         raise JobStoreError("Invalid worker error code.")
+    if not isinstance(new_process, bool):
+        raise JobStoreError("new_process must be boolean.")
     stamp = _now()
     with connect() as db:
         db.execute(
             "INSERT INTO agent_worker_heartbeats(worker_id,status,started_at,last_seen_at,current_job_id,jobs_completed,jobs_failed,last_error_code,updated_at) "
             "VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(worker_id) DO UPDATE SET "
-            "status=excluded.status,last_seen_at=excluded.last_seen_at,current_job_id=excluded.current_job_id,"
+            "status=excluded.status,started_at=CASE WHEN ? THEN excluded.started_at ELSE agent_worker_heartbeats.started_at END,"
+            "last_seen_at=excluded.last_seen_at,current_job_id=excluded.current_job_id,"
             "jobs_completed=agent_worker_heartbeats.jobs_completed+excluded.jobs_completed,"
             "jobs_failed=agent_worker_heartbeats.jobs_failed+excluded.jobs_failed,"
             "last_error_code=COALESCE(excluded.last_error_code,agent_worker_heartbeats.last_error_code),"
             "updated_at=excluded.updated_at",
-            (worker_id,status,stamp,stamp,current_job_id,completed_delta,failed_delta,error_code,stamp),
+            (worker_id,status,stamp,stamp,current_job_id,completed_delta,failed_delta,error_code,stamp,new_process),
         )
         return one(db,"SELECT worker_id,status,started_at,last_seen_at,current_job_id,jobs_completed,jobs_failed,last_error_code,updated_at "
                       "FROM agent_worker_heartbeats WHERE worker_id=?",(worker_id,))
