@@ -1637,8 +1637,15 @@ def test_worker_heartbeat_healthcheck_and_owner_telemetry(client):
     owner = register(client, "worker-owner@example.com")
     workspace_id = owner["workspace_id"]
     worker_id = "mifounders-worker-test-01"
-    record_worker_heartbeat(worker_id=worker_id, status="idle")
+    record_worker_heartbeat(worker_id=worker_id, status="idle", new_process=True)
     assert healthy(worker_id) is True
+    from app.db import connect
+    with connect() as db:
+        db.execute("UPDATE agent_worker_heartbeats SET started_at='2020-01-01T00:00:00+00:00' WHERE worker_id=?", (worker_id,))
+    record_worker_heartbeat(worker_id=worker_id, status="idle", new_process=True)
+    with connect() as db:
+        restarted = db.execute("SELECT started_at FROM agent_worker_heartbeats WHERE worker_id=?", (worker_id,)).fetchone()["started_at"]
+    assert restarted > "2020-01-01T00:00:00+00:00"
     record_worker_heartbeat(worker_id=worker_id, status="busy")
     record_worker_heartbeat(worker_id=worker_id, status="idle", completed_delta=2)
     record_worker_heartbeat(worker_id=worker_id, status="idle", failed_delta=1, error_code="test_failure")
