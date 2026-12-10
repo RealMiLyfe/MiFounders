@@ -1,0 +1,25 @@
+# MiFounders LiteLLM Proxy model-list template.
+# Replace every provider model ID with an exact model supported by your API account.
+# Configure the referenced API keys in the LiteLLM Proxy secret manager.
+# The MiFounders app uses a restricted virtual key, never the proxy master key.
+model_list:
+  - model_name: mifounders-openai-economy
+    litellm_params:
+      model: openai/REPLACE_WITH_VERIFIED_OPENAI_MODEL_ID
+      api_key: os.environ/OPENAI_API_KEY
+
+  - model_name: mifounders-anthropic-economy
+    litellm_params:
+      model: anthropic/REPLACE_WITH_VERIFIED_ANTHROPIC_MODEL_ID
+      api_key: os.environ/ANTHROPIC_API_KEY
+
+  - model_name: mifounders-gemini-economy
+    litellm_params:
+      model: gemini/REPLACE_WITH_VERIFIED_GEMINI_MODEL_ID
+      api_key: os.environ/GEMINI_API_KEY
+
+litellm_settings:
+  drop_params: true
+  request_timeout: 45
+  num_retries: 0
+  set_verbose: false
