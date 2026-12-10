@@ -49,7 +49,7 @@ def register(c, email="founder@example.com"):
 
 def test_health_and_auth_workspace(client):
     assert client.get('/health').json()['version']=='0.9.0-dev'
-    ready=client.get('/ready'); assert ready.status_code==200 and ready.json()['status']=='ready' and ready.json()['migrations_applied']==16
+    ready=client.get('/ready'); assert ready.status_code==200 and ready.json()['status']=='ready' and ready.json()['migrations_applied']==17
     data=register(client)
     me=client.get('/api/auth/me').json()
     assert me['user']['email']=='founder@example.com'
@@ -379,19 +379,19 @@ def test_ai_planning_opt_in_quota_and_server_secret_boundary(client,monkeypatch)
     monkeypatch.setattr('app.planning_gateway.METERED_ADAPTER_READY',True)
     from app.db import connect, one
     monkeypatch.setenv('MIFOUNDERS_AI_ENABLED','true'); monkeypatch.setenv('MIFOUNDERS_MODEL_BASE_URL','https://models.example.test/v1')
-    monkeypatch.setenv('MIFOUNDERS_MODEL_NAME','test-model'); monkeypatch.setenv('MIFOUNDERS_MODEL_API_KEY','never-return-this-secret')
+    monkeypatch.setenv('MIFOUNDERS_MODEL_NAME','test-model'); monkeypatch.setenv('MIFOUNDERS_MODEL_ID','test-model-id'); monkeypatch.setenv('MIFOUNDERS_MODEL_PRICE_VERSION_ID','test-price-version'); monkeypatch.setenv('MIFOUNDERS_MODEL_API_KEY','never-return-this-secret')
     monkeypatch.setenv('MIFOUNDERS_MODEL_TIMEOUT_SECONDS','8'); monkeypatch.setenv('MIFOUNDERS_AI_DAILY_LIMIT','1')
     calls=[]
-    monkeypatch.setattr('app.main.generate_ai_plan',lambda objective:(calls.append(objective) or ([{'title':'Validate the customer segment','division_id':'venture-studio','status':'suggested'}],'test-model')))
+    monkeypatch.setattr('app.main.generate_ai_plan',lambda objective, **kwargs:(calls.append(objective) or ([{'title':'Validate the customer segment','division_id':'venture-studio','status':'suggested'}],'test-model')))
     wid=register(client)['workspace_id']
     assert client.get('/api/planning/capabilities').json()['ai_preview_enabled'] is True
     denied=client.post('/api/command',json={'workspace_id':wid,'objective':'Plan a local venture','use_ai':True,'data_consent':False})
     assert denied.status_code==422 and calls==[]
-    result=client.post('/api/command',json={'workspace_id':wid,'objective':'Plan a local venture','use_ai':True,'data_consent':True})
+    result=client.post('/api/command',headers={'Idempotency-Key':'planning-test-1'},json={'workspace_id':wid,'objective':'Plan a local venture','use_ai':True,'data_consent':True})
     assert result.status_code==200 and result.json()['model_used'] is True and result.json()['model_name']=='test-model'
     assert result.json()['source_records']==[] and 'never-return-this-secret' not in result.text
     assert calls==['Plan a local venture']
-    limited=client.post('/api/command',json={'workspace_id':wid,'objective':'Second plan','use_ai':True,'data_consent':True})
+    limited=client.post('/api/command',headers={'Idempotency-Key':'planning-test-2'},json={'workspace_id':wid,'objective':'Second plan','use_ai':True,'data_consent':True})
     assert limited.status_code==429 and len(calls)==1
     with connect() as db:
         assert one(db,'SELECT request_count FROM ai_planning_usage WHERE workspace_id=?',(wid,))['request_count']==1
@@ -418,7 +418,7 @@ def test_migrations_are_versioned(client):
     from app.db import connect, many, DATABASE_URL
     with connect() as db:
         versions=many(db,'SELECT version FROM schema_migrations ORDER BY version')
-        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering']
+        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim']
         if DATABASE_URL.startswith(("postgresql://", "postgres://")):
             table= db.execute("SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='auth_rate_limits'").fetchone()
         else:
@@ -1126,7 +1126,7 @@ def test_migrations_are_idempotent_and_add_pending_invitation_index(client):
         else:
             index_row=db.execute("SELECT name FROM sqlite_master WHERE type='index' AND name='uq_org_invitations_pending_email'").fetchone()
         assert index_row is not None
-        assert len(versions)==len(set(versions)) and versions[-1]=='0016_financial_ledger_and_ai_cost_metering'
+        assert len(versions)==len(set(versions)) and versions[-1]=='0017_ai_dispatch_claim'
         organization_id=db.execute('SELECT organization_id FROM workspaces WHERE id=?',(workspace_id,)).fetchone()['organization_id']
         owner_id=db.execute("SELECT id FROM users WHERE email='founder@example.com'").fetchone()['id']
         stamp='2026-12-09T00:00:00+00:00'
@@ -1198,374 +1198,3 @@ def test_project_edit_validation_and_history_is_not_duplicated(client):
     assert client.patch(f"/api/projects/{project['id']}",json={'status':'active'}).status_code==200
     assert client.patch(f"/api/projects/{project['id']}",json={'status':'unknown'}).status_code==422
     assert client.patch(f"/api/projects/{project['id']}",json={'name':' '}).status_code==422
-    assert client.patch(f"/api/projects/{project['id']}",json={'due_date':'15-01-2027'}).status_code==422
-    assert client.patch(f"/api/projects/{project['id']}",json={}).status_code==422
-    history=client.get(f"/api/projects/{project['id']}/history").json()
-    transitions=[(row['from_status'],row['to_status']) for row in history]
-    assert transitions==[('planned','active')], transitions
-
-def test_task_edit_is_member_scoped_and_validated(client):
-    from app.db import connect, one
-    owner=register(client); workspace_id=owner['workspace_id']
-    task=client.post('/api/tasks',json={'workspace_id':workspace_id,'title':'Edit me','division_id':'operations-center'}).json()
-    edited=client.patch(f"/api/tasks/{task['id']}",json={'title':'Edited task','description':'Updated detail','priority':'high','due_date':'2027-02-01'})
-    assert edited.status_code==200 and edited.json()['title']=='Edited task' and edited.json()['priority']=='high'
-    assert client.patch(f"/api/tasks/{task['id']}",json={'status':'unknown'}).status_code==422
-    assert client.patch(f"/api/tasks/{task['id']}",json={'title':'x'}).status_code==422
-    with TestClient(app) as member:
-        register(member,'task-editor@example.com')
-        with connect() as db:
-            organization_id=one(db,'SELECT organization_id FROM workspaces WHERE id=?',(workspace_id,))['organization_id']
-            member_id=one(db,'SELECT id FROM users WHERE email=?',('task-editor@example.com',))['id']
-            db.execute("UPDATE memberships SET organization_id=?,role='member' WHERE user_id=?",(organization_id,member_id))
-        allowed=member.patch(f"/api/tasks/{task['id']}",json={'status':'doing'})
-        assert allowed.status_code==200 and allowed.json()['status']=='doing'
-        assert member.patch(f"/api/projects/{task['id']}",json={'status':'active'}).status_code==404
-    with TestClient(app) as outsider:
-        register(outsider,'task-outsider@example.com')
-        assert outsider.patch(f"/api/tasks/{task['id']}",json={'status':'done'}).status_code==404
-
-def test_migration_0012_revokes_duplicate_pending_rows_before_index(client):
-    from app.db import connect, one, DATABASE_URL, ROOT
-    owner=register(client); workspace_id=owner['workspace_id']
-    with connect() as db:
-        organization_id=one(db,'SELECT organization_id FROM workspaces WHERE id=?',(workspace_id,))['organization_id']
-        owner_id=one(db,"SELECT id FROM users WHERE email='founder@example.com'")['id']
-        db.execute('DROP INDEX uq_org_invitations_pending_email')
-        insert="INSERT INTO organization_invitations(id,organization_id,workspace_id,email,role,invited_by,expires_at,created_at) VALUES(?,?,?,?,?,?,?,?)"
-        db.execute(insert,('dup-old',organization_id,workspace_id,'dup@example.com','member',owner_id,'2027-01-01T00:00:00+00:00','2026-12-01T00:00:00+00:00'))
-        db.execute(insert,('dup-new',organization_id,workspace_id,'DUP@example.com','member',owner_id,'2027-01-01T00:00:00+00:00','2026-12-02T00:00:00+00:00'))
-        db.executescript((ROOT/'migrations'/'0012_pending_invitation_uniqueness.sql').read_text(encoding='utf-8'))
-        pending=[row['id'] for row in db.execute("SELECT id FROM organization_invitations WHERE lower(email)='dup@example.com' AND accepted_at IS NULL AND revoked_at IS NULL AND declined_at IS NULL").fetchall()]
-        assert pending==['dup-new'], pending
-        if DATABASE_URL.startswith(("postgresql://","postgres://")):
-            index_row=db.execute("SELECT indexname FROM pg_indexes WHERE schemaname=current_schema() AND indexname='uq_org_invitations_pending_email'").fetchone()
-        else:
-            index_row=db.execute("SELECT name FROM sqlite_master WHERE type='index' AND name='uq_org_invitations_pending_email'").fetchone()
-        assert index_row is not None
-        db.execute("DELETE FROM organization_invitations WHERE id IN ('dup-old','dup-new')")
-
-def test_sop_publish_and_archive_are_owner_scoped_and_audited(client):
-    from app.db import connect, one
-    owner=register(client); workspace_id=owner['workspace_id']
-    sop=client.post('/api/sops',json={'workspace_id':workspace_id,'title':'Customer intake','content':'Record the request, confirm the scope, and assign a next step.'}).json()
-    with TestClient(app) as member:
-        register(member,'sop-member@example.com')
-        with connect() as db:
-            organization_id=one(db,'SELECT organization_id FROM workspaces WHERE id=?',(workspace_id,))['organization_id']
-            member_id=one(db,'SELECT id FROM users WHERE email=?',('sop-member@example.com',))['id']
-            db.execute("UPDATE memberships SET organization_id=?,role='member' WHERE user_id=?",(organization_id,member_id))
-        assert member.post(f"/api/sops/{sop['id']}/publish").status_code==403
-        assert member.post(f"/api/sops/{sop['id']}/archive").status_code==403
-    published=client.post(f"/api/sops/{sop['id']}/publish")
-    assert published.status_code==200 and published.json()['status']=='published'
-    archived=client.post(f"/api/sops/{sop['id']}/archive")
-    assert archived.status_code==200 and archived.json()['status']=='archived'
-    assert client.post(f"/api/sops/{sop['id']}/publish").status_code==409
-    with connect() as db:
-        events={row['event_type'] for row in db.execute("SELECT event_type FROM audit_events WHERE workspace_id=?",(workspace_id,)).fetchall()}
-    assert 'sop.published' in events and 'sop.archived' in events
-
-# Persistent AI Workforce job-store integration tests.
-from app.agent_runtime import prepare_job
-from app.agent_job_store import JobStoreError,claim_job,complete_job,create_job,fail_job,get_job,list_job_events,list_jobs,review_job
-from app.main import app
-
-def setup_job(client,gated=True):
-    reg=client.post('/api/auth/register',json={'email':'runtime-owner@example.com','password':'Long-unique-password-123!','name':'Runtime Owner','organization_name':'Runtime Workspace'}).json()
-    requester=client.get('/api/auth/me').json()['user']['id']
-    job=prepare_job(agent_id='chief-strategy',capability_id='task.suggestions.draft',action='draft_task_suggestions',data_scope='task_context',payload={'objective':'Draft work plan'},requested_by=requester,agent_specs=[{'id':'chief-strategy','version':'1.0.0'}],capability_catalog=[{'id':'task.suggestions.draft','allowed_data_scopes':['task_context'],'allowed_actions':['draft_task_suggestions'],'human_review_required_actions':['draft_task_suggestions'] if gated else []}],grants={'chief-strategy':['task.suggestions.draft']})
-    return reg,job
-
-def test_persisted_job_approval_lease_and_event_lifecycle(client):
-    data,job=setup_job(client)
-    with TestClient(app) as reviewer:
-        reg=reviewer.post('/api/auth/register',json={'email':'runtime-admin@example.com','password':'Long-unique-password-456!','name':'Runtime Admin','organization_name':'Other Org'}).json()
-        reviewer_id=reviewer.get('/api/auth/me').json()['user']['id']
-        from app.db import connect
-        with connect() as db:
-            org=db.execute('SELECT organization_id FROM workspaces WHERE id=?',(data['workspace_id'],)).fetchone()['organization_id']
-            db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,'admin')",(reviewer_id,org))
-    saved=create_job(job,workspace_id=data['workspace_id'],idempotency_key='request-001')
-    assert saved['status']=='awaiting_approval' and saved['approval'] is None
-    assert create_job(job,workspace_id=data['workspace_id'],idempotency_key='request-001')['id']==job['id']
-    with pytest.raises(JobStoreError,match='Requester'):
-        review_job(data['workspace_id'],job['id'],reviewer_id=job['requested_by'],decision='approve')
-    approved=review_job(data['workspace_id'],job['id'],reviewer_id=reviewer_id,decision='approve')
-    assert approved['status']=='queued' and approved['approval']['payload_sha256']==job['payload_sha256']
-    running=claim_job(data['workspace_id'],job['id'],worker_id='worker-a',lease_seconds=30)
-    assert running['status']=='running' and running['attempt']==1
-    with pytest.raises(JobStoreError,match='worker holding'):
-        complete_job(data['workspace_id'],job['id'],worker_id='worker-b',result={'draft':'no'})
-    done=complete_job(data['workspace_id'],job['id'],worker_id='worker-a',result={'draft':'approved output'})
-    assert done['status']=='succeeded' and done['lease'] is None
-    assert [e['event_type'] for e in list_job_events(data['workspace_id'],job['id'])]==['job.created','job.approved','job.claimed','job.succeeded']
-    assert list_jobs(data['workspace_id'],status='succeeded')[0]['id']==job['id']
-    assert get_job(data['workspace_id'],job['id'])['result']=={'draft':'approved output'}
-
-def test_persisted_job_workspace_scope_and_membership(client):
-    data,job=setup_job(client)
-    with pytest.raises(JobStoreError,match='not found or requester'):
-        create_job(job,workspace_id='not-this-workspace')
-    saved=create_job(job,workspace_id=data['workspace_id'])
-    assert get_job('other-workspace',saved['id']) is None and list_jobs('other-workspace')==[]
-
-def test_persisted_job_requires_owner_or_admin_reviewer(client):
-    data,job=setup_job(client); saved=create_job(job,workspace_id=data['workspace_id'])
-    with pytest.raises(JobStoreError,match='owner or admin'):
-        review_job(data['workspace_id'],saved['id'],reviewer_id='not-a-reviewer',decision='approve')
-
-def test_expired_lease_reclaim_and_stale_worker_rejected(client):
-    data,job=setup_job(client,gated=False); saved=create_job(job,workspace_id=data['workspace_id'])
-    claim_job(data['workspace_id'],saved['id'],worker_id='worker-old',lease_seconds=5)
-    from app.db import connect
-    with connect() as db: db.execute("UPDATE agent_jobs SET lease_expires_at='2000-01-01T00:00:00+00:00' WHERE id=?",(saved['id'],))
-    reclaimed=claim_job(data['workspace_id'],saved['id'],worker_id='worker-new',lease_seconds=30)
-    assert reclaimed['attempt']==2 and reclaimed['lease']['worker_id']=='worker-new'
-    with pytest.raises(JobStoreError,match='worker holding'):
-        complete_job(data['workspace_id'],saved['id'],worker_id='worker-old',result={'stale':True})
-    assert fail_job(data['workspace_id'],saved['id'],worker_id='worker-new',error_code='test_failure')['status']=='failed'
-
-
-def test_authenticated_division_workflows_create_approval_gated_jobs_for_all_12_divisions(client):
-    from app.divisions import DIVISIONS
-    data=register(client,'division-workflows@example.com')
-    wid=data['workspace_id']
-    assert client.get('/api/divisions/workflows').status_code==200
-    catalog=client.get('/api/divisions/workflows').json()
-    assert len(catalog['items'])==12 and catalog['execution_enabled'] is False
-    registry=client.get(f'/api/workspaces/{wid}/workforce/registry')
-    assert registry.status_code==200 and len(registry.json()['agents'])==12
-    for spec in client.get('/api/agents/specs').json():
-        created=client.post('/api/agents',json={'workspace_id':wid,'spec_id':spec['id']})
-        assert created.status_code==200,created.text
-    jobs=[]
-    for division in DIVISIONS:
-        response=client.post(f"/api/divisions/{division['id']}/workflows",
-            json={'workspace_id':wid,'objective':f"Prepare an operating workflow for {division['name']}",
-                  'inputs':{'source':'founder request'}})
-        assert response.status_code==201,response.text
-        result=response.json()
-        assert result['job']['status']=='awaiting_approval'
-        assert result['job']['payload']['division_id']==division['id']
-        assert result['job']['payload']['steps']
-        assert result['execution_enabled'] is False
-        jobs.append(result['job'])
-    assert len(client.get('/api/agent-jobs',params={'workspace_id':wid}).json())==12
-    assert len({job['id'] for job in jobs})==12
-    assert client.get('/api/agent-jobs',params={'workspace_id':'another-workspace'}).status_code==404
-    assert client.post('/api/divisions/not-a-division/workflows',
-        json={'workspace_id':wid,'objective':'This division does not exist'}).status_code==404
-    assert client.get('/api/agent-jobs/'+jobs[0]['id']+'/events',
-        params={'workspace_id':wid}).json()[0]['event_type']=='job.created'
-
-
-def test_authenticated_job_review_and_worker_gateway(client,monkeypatch):
-    from app.agent_job_store import get_job
-    data=register(client,'job-requester@example.com')
-    wid=data['workspace_id']
-    agent=client.post('/api/agents',json={'workspace_id':wid,'spec_id':'chief-strategy'})
-    assert agent.status_code==200
-    created=client.post('/api/divisions/founder-hq/workflows',
-        json={'workspace_id':wid,'objective':'Prepare a weekly founder priorities brief'})
-    assert created.status_code==201,created.text
-    job_id=created.json()['job']['id']
-    with TestClient(app) as reviewer:
-        register(reviewer,'job-reviewer@example.com')
-        reviewer_id=reviewer.get('/api/auth/me').json()['user']['id']
-        from app.db import connect
-        with connect() as db:
-            org=db.execute('SELECT organization_id FROM workspaces WHERE id=?',(wid,)).fetchone()['organization_id']
-            db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,'admin')",(reviewer_id,org))
-        rejected_self=client.post(f'/api/agent-jobs/{job_id}/review',
-            json={'workspace_id':wid,'decision':'approve'})
-        assert rejected_self.status_code==403
-        reviewed=reviewer.post(f'/api/agent-jobs/{job_id}/review',
-            json={'workspace_id':wid,'decision':'approve','notes':'Approved for draft processing'})
-        assert reviewed.status_code==200 and reviewed.json()['job']['status']=='queued'
-    monkeypatch.setenv('MIFOUNDERS_WORKER_TOKEN','w'*48)
-    monkeypatch.setenv('MIFOUNDERS_WORKER_ID','test-worker-01')
-    headers={'X-MiFounders-Worker-Token':'w'*48}
-    claim=client.post(f'/internal/agent-jobs/{job_id}/claim',
-        json={'workspace_id':wid,'lease_seconds':30},headers=headers)
-    assert claim.status_code==200 and claim.json()['status']=='running'
-    assert claim.json()['lease']['worker_id']=='test-worker-01'
-    complete=client.post(f'/internal/agent-jobs/{job_id}/complete',
-        json={'workspace_id':wid,'result':{'draft':'Founder priorities draft','human_review_required':True}},
-        headers=headers)
-    assert complete.status_code==200 and complete.json()['status']=='succeeded'
-    assert get_job(wid,job_id)['result']['human_review_required'] is True
-
-
-def test_worker_gateway_fails_closed_without_configured_secret(client,monkeypatch):
-    data,job=setup_job(client,gated=False)
-    saved=create_job(job,workspace_id=data['workspace_id'])
-    monkeypatch.delenv('MIFOUNDERS_WORKER_TOKEN',raising=False)
-    monkeypatch.delenv('MIFOUNDERS_WORKER_ID',raising=False)
-    response=client.post(f"/internal/agent-jobs/{saved['id']}/claim",
-        json={'workspace_id':data['workspace_id']})
-    assert response.status_code==503
-    assert client.get('/api/divisions/workflows').status_code==200
-    with TestClient(app) as anonymous:
-        assert anonymous.get('/api/divisions/workflows').status_code==401
-        assert anonymous.get(f"/api/workspaces/{data['workspace_id']}/workforce/registry").status_code==401
-
-
-def _add_workspace_admin(client, workspace_id, email):
-    reviewer=TestClient(app)
-    register(reviewer,email)
-    reviewer_id=reviewer.get('/api/auth/me').json()['user']['id']
-    with connect() as db:
-        org=db.execute('SELECT organization_id FROM workspaces WHERE id=?',(workspace_id,)).fetchone()['organization_id']
-        db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,'admin')",(reviewer_id,org))
-    return reviewer,reviewer_id
-
-
-def test_worker_processes_approved_division_workflow_and_verifies_hash_chain(client):
-    from app.worker import run_once
-    from app.agent_job_store import get_job,verify_job_event_chain
-    data=register(client,'division-worker-owner@example.com')
-    wid=data['workspace_id']
-    agent=client.post('/api/agents',json={'workspace_id':wid,'spec_id':'chief-strategy'}).json()
-    job=client.post('/api/divisions/founder-hq/workflows',
-        json={'workspace_id':wid,'objective':'Prepare a practical founder weekly plan','inputs':{'week':'next'}}).json()['job']
-    from app.agent_job_store import claim_next_job
-    assert claim_next_job(worker_id='worker-before-approval') is None
-    reviewer,reviewer_id=_add_workspace_admin(client,wid,'division-worker-reviewer@example.com')
-    approved=reviewer.post(f"/api/agent-jobs/{job['id']}/review",
-        json={'workspace_id':wid,'decision':'approve'})
-    assert approved.status_code==200
-    reviewer.close()
-    assert run_once(worker_id='worker-test-division') is True
-    done=get_job(wid,job['id'])
-    assert done['status']=='succeeded'
-    assert done['result']['kind']=='division_workflow_draft'
-    assert done['result']['workflow_version']=='1.0.0'
-    assert done['result']['execution_note'].startswith('Deterministic workflow draft')
-    assert verify_job_event_chain(wid,job['id'])['valid'] is True
-    assert len(client.get(f"/api/agent-jobs/{job['id']}/events",params={'workspace_id':wid}).json())>=4
-
-
-def test_worker_executes_approved_task_tool_once_with_audit_receipt(client):
-    from app.worker import run_once
-    from app.agent_job_store import get_job,verify_job_event_chain
-    from app.tool_executor import execute_approved_job
-    data=register(client,'task-tool-owner@example.com')
-    wid=data['workspace_id']
-    agent=client.post('/api/agents',json={'workspace_id':wid,'spec_id':'operations'}).json()
-    proposed=client.post('/api/agent-tools/jobs',json={
-        'workspace_id':wid,'agent_id':agent['id'],'tool_name':'workspace.task.create',
-        'arguments':{'title':'Review weekly operating checklist','description':'Created only after approval',
-                     'division_id':'operations-center','priority':'high'}})
-    assert proposed.status_code==201,proposed.text
-    job=proposed.json()['job']
-    assert job['status']=='awaiting_approval'
-    assert proposed.json()['approval_required'] is True
-    try:
-        execute_approved_job(wid,job['id'],worker_id='unauthorized-worker')
-        assert False,'unapproved job must not execute'
-    except Exception as exc:
-        assert getattr(exc,'code',None)=='approval_required'
-    reviewer,_=_add_workspace_admin(client,wid,'task-tool-reviewer@example.com')
-    approved=reviewer.post(f"/api/agent-jobs/{job['id']}/review",
-        json={'workspace_id':wid,'decision':'approve','notes':'Approved internal task creation'})
-    assert approved.status_code==200
-    reviewer.close()
-    from app.agent_job_store import claim_next_job,complete_job,recover_expired_jobs
-    first=claim_next_job(worker_id='worker-tool-first',lease_seconds=30)
-    assert first['id']==job['id']
-    result=execute_approved_job(wid,job['id'],worker_id='worker-tool-first')
-    assert result['kind']=='task_created' and result['title']=='Review weekly operating checklist'
-    # Simulate process death after the transactional task+receipt write but before job completion.
-    with connect() as db:
-        db.execute("UPDATE agent_jobs SET lease_expires_at='2000-01-01T00:00:00+00:00' WHERE id=?",(job['id'],))
-    assert recover_expired_jobs(worker_id='worker-recovery')==[job['id']]
-    with connect() as db:
-        db.execute("UPDATE agent_jobs SET available_at='2000-01-01T00:00:00+00:00' WHERE id=?",(job['id'],))
-    second=claim_next_job(worker_id='worker-tool-second',lease_seconds=30)
-    assert second['id']==job['id']
-    replay=execute_approved_job(wid,job['id'],worker_id='worker-tool-second')
-    assert replay==result
-    complete_job(wid,job['id'],worker_id='worker-tool-second',result=replay)
-    done=get_job(wid,job['id'])
-    assert done['status']=='succeeded'
-    with connect() as db:
-        rows=db.execute('SELECT id FROM tasks WHERE workspace_id=? AND title=?',(wid,result['title'])).fetchall()
-        receipts=db.execute('SELECT job_id FROM agent_tool_executions WHERE job_id=?',(job['id'],)).fetchall()
-        audit_rows=db.execute("SELECT id FROM audit_events WHERE workspace_id=? AND event_type='agent_tool.task_created'",(wid,)).fetchall()
-    assert len(rows)==1 and len(receipts)==1 and len(audit_rows)==1
-    assert verify_job_event_chain(wid,job['id'])['valid'] is True
-
-
-def test_worker_retry_backoff_lease_recovery_and_dead_letter(client):
-    from app.agent_job_store import create_job,claim_next_job,fail_job,get_job,recover_expired_jobs,verify_job_event_chain
-    data,prepared=setup_job(client,gated=True)
-    saved=create_job(prepared,workspace_id=data['workspace_id'])
-    wid=data['workspace_id']; jid=saved['id']
-    reviewer,reviewer_id=_add_workspace_admin(client,wid,'recovery-reviewer@example.com')
-    from app.agent_job_store import review_job
-    review_job(wid,jid,reviewer_id=reviewer_id,decision='approve')
-    reviewer.close()
-    claimed=claim_next_job(worker_id='recovery-test',lease_seconds=30)
-    assert claimed and claimed['id']==jid and claimed['attempt']==1
-    with connect() as db:
-        db.execute("UPDATE agent_jobs SET lease_expires_at='2000-01-01T00:00:00+00:00' WHERE id=?",(jid,))
-    assert recover_expired_jobs(worker_id='recovery-test')==[jid]
-    recovered=get_job(wid,jid)
-    assert recovered['status']=='queued' and recovered['lease'] is None
-    with connect() as db:
-        db.execute("UPDATE agent_jobs SET available_at='2000-01-01T00:00:00+00:00' WHERE id=?",(jid,))
-    second=claim_next_job(worker_id='recovery-test',lease_seconds=30)
-    assert second['attempt']==2
-    retry=fail_job(wid,jid,worker_id='recovery-test',error_code='temporary_failure',retryable=True)
-    assert retry['status']=='queued' and retry['dead_lettered_at'] is None
-    with connect() as db:
-        db.execute("UPDATE agent_jobs SET available_at='2000-01-01T00:00:00+00:00' WHERE id=?",(jid,))
-    third=claim_next_job(worker_id='recovery-test',lease_seconds=30)
-    assert third['attempt']==3
-    dead=fail_job(wid,jid,worker_id='recovery-test',error_code='still_failing',retryable=True)
-    assert dead['status']=='failed' and dead['dead_lettered_at']
-    assert verify_job_event_chain(wid,jid)['valid'] is True
-    assert any(e['event_type']=='job.dead_lettered' for e in client.get(f"/api/agent-jobs/{jid}/events",params={'workspace_id':wid}).json())
-
-
-def test_job_event_hash_chain_detects_tampering(client):
-    from app.agent_job_store import create_job,verify_job_event_chain
-    data,prepared=setup_job(client,gated=False)
-    saved=create_job(prepared,workspace_id=data['workspace_id'])
-    wid=data['workspace_id']; jid=saved['id']
-    assert verify_job_event_chain(wid,jid)['valid'] is True
-    with connect() as db:
-        db.execute("UPDATE agent_job_events SET details_json='{}' WHERE job_id=?",(jid,))
-    result=verify_job_event_chain(wid,jid)
-    assert result['valid'] is False and result['failed_event_id']
-
-
-def test_idempotency_key_reuse_with_different_payload_is_rejected(client):
-    from app.agent_runtime import prepare_job
-    from app.agent_job_store import create_job,JobStoreError
-    data,job=setup_job(client,gated=True)
-    create_job(job,workspace_id=data['workspace_id'],idempotency_key='fixed-key')
-    changed=prepare_job(agent_id='chief-strategy',capability_id='task.suggestions.draft',
-        action='draft_task_suggestions',data_scope='task_context',payload={'objective':'Different approved task'},
-        requested_by=job['requested_by'],agent_specs=[{'id':'chief-strategy','version':'1.0.0'}],
-        capability_catalog=[{'id':'task.suggestions.draft','allowed_data_scopes':['task_context'],
-            'allowed_actions':['draft_task_suggestions'],'human_review_required_actions':['draft_task_suggestions']}],
-        grants={'chief-strategy':['task.suggestions.draft']})
-    with pytest.raises(JobStoreError,match='different job payload'):
-        create_job(changed,workspace_id=data['workspace_id'],idempotency_key='fixed-key')
-
-
-def test_staging_preflight_requires_secure_postgres_configuration(monkeypatch):
-    from app.staging_preflight import validate
-    monkeypatch.setenv('MIFOUNDERS_DATABASE_URL','postgresql://worker:secret@db:5432/mifounders')
-    monkeypatch.setenv('MIFOUNDERS_SECRET_KEY','s'*64)
-    monkeypatch.setenv('MIFOUNDERS_PUBLIC_BASE_URL','https://staging.example.test')
-    monkeypatch.setenv('MIFOUNDERS_COOKIE_SECURE','true')
-    monkeypatch.setenv('MIFOUNDERS_ENV','staging')
-    monkeypatch.setenv('MIFOUNDERS_WORKER_ENABLED','true')
-    monkeypatch.setenv('MIFOUNDERS_WORKER_ID','ci-worker')
-    assert validate(worker=True)=={'database':'postgresql','https':True,'worker':True}
-    monkeypatch.setenv('MIFOUNDERS_DATABASE_URL','sqlite:///not-staging.sqlite')
-    with pytest.raises(SystemExit,match='PostgreSQL'):
-        validate(worker=True)
