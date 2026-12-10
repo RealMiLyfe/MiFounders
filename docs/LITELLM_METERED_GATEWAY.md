@@ -1,6 +1,6 @@
 # MiFounders LiteLLM Metered Gateway
 
-**Status:** adapter implemented; CI validation pending; provider execution remains opt-in and credential-gated.  
+**Status:** adapter implemented; SQLite/PostgreSQL 17 and Docker CI passed; live provider validation remains outstanding.  
 **Scope:** MiFounders only.
 
 ## Selected architecture
@@ -17,7 +17,7 @@ MiFounders calls a separately operated LiteLLM Proxy over HTTPS. LiteLLM normali
 
 ## Initial provider/model selection
 
-The current first-release model catalog uses three quality/cost tiers per provider. Model IDs and published standard API rates were checked against official provider pages on December 10, 2026. Prices below are USD per 1 million input/output tokens; they are reference prices, not seeded MiFounders prices. Verify the account's actual billing tier, regional processing, context length, caching, and any tool charges before creating a price version.
+The current first-release model catalog uses three quality/cost tiers per provider. Model IDs and published standard API rates were checked against official provider pages on December 10, 2026. Prices below are USD per 1 million input/output tokens; migration 0018 seeds them as dated reference price versions. Verify the account's actual billing tier, regional processing, context length, caching, and any tool charges before enabling a model or creating a replacement price version.
 
 | Provider | Economy | Standard | Premium |
 |---|---|---|---|
@@ -25,7 +25,7 @@ The current first-release model catalog uses three quality/cost tiers per provid
 | Anthropic | claude-haiku-5-5 — $0.10 / $0.50 | claude-sonnet-5-5 — $2 / $10 | claude-opus-5-5 — $4 / $20 |
 | Google Gemini | gemini-4-hydrogen — $1.50 / $7.50 | gemini-4-neon — $3 / $15 | gemini-4-carbon — $4 / $20 |
 
-The LiteLLM aliases are mifounders-openai-economy/standard/premium, mifounders-anthropic-economy/standard/premium, and mifounders-gemini-economy/standard/premium. The exact provider IDs are in litellm.config.example.yaml. Do not enable all nine models automatically: seed and enable only models whose account access, model ID, current price, and quality evaluation have been verified.
+The LiteLLM aliases are mifounders-openai-economy/standard/premium, mifounders-anthropic-economy/standard/premium, and mifounders-gemini-economy/standard/premium. The exact provider IDs are in litellm.config.example.yaml. Migration 0018 seeds all nine catalog rows as disabled. Review the corresponding dated price versions, verify account access and exact model IDs, run quality evaluations, and only then enable the selected models with the operator API.
 
 Official references:
 - OpenAI model pricing: https://platform.openai.com/pricing/
@@ -45,19 +45,19 @@ All variables are optional; AI remains off unless the full set is configured:
 - MIFOUNDERS_MODEL_API_KEY — a least-privilege LiteLLM virtual key restricted to approved aliases. Do not use LITELLM_MASTER_KEY.
 - MIFOUNDERS_MODEL_NAME — exact LiteLLM alias; it must match model_catalog.model_name.
 - MIFOUNDERS_MODEL_ID — MiFounders model_catalog.id.
-- MIFOUNDERS_MODEL_PRICE_VERSION_ID — current, operator-approved MiFounders price version.
+- MIFOUNDERS_MODEL_PRICE_VERSION_ID — current, operator-configured MiFounders price version.
 - MIFOUNDERS_MODEL_TIMEOUT_SECONDS=12
 - MIFOUNDERS_AI_DAILY_LIMIT=5 — additional per-user planning request throttle; not a spending budget.
 
 Provider API keys belong only in the LiteLLM Proxy secret store. Keep them out of MiFounders API/worker containers, source control, logs, and chat. Do not pass the LiteLLM master key to the MiFounders application.
 
-The model catalog row must be enabled by an authorized operator and the price version must be effective now. Both a matching active workspace budget and global platform budget are mandatory. Missing/expired budgets, disabled models, missing price versions, or an unconfigured proxy fail closed.
+The model catalog row must be enabled by an authorized operator and the price version must be effective now. The seed migration deliberately leaves all model rows disabled. Both a matching active workspace budget and global platform budget are mandatory. Missing/expired budgets, disabled models, missing price versions, or an unconfigured proxy fail closed.
 
 ## LiteLLM proxy deployment
 
 Use the official container image ghcr.io/berriai/litellm:v1.113.0 as the evaluated baseline. Pin the image tag (or digest after pulling), verify its published cosign signature, and review release notes before upgrades. The proxy should have its own managed PostgreSQL database for virtual keys and configuration; do not couple LiteLLM schema migrations to MiFounders' database. Keep its management API private.
 
-The checked-in litellm.config.example.yaml is a template only. Replace all provider model ID placeholders with exact supported IDs from the corresponding provider account and configure provider keys in the proxy's secret manager before deploying. The nine provider aliases are intentionally separate; do not load-balance across models with different quality characteristics until MiFounders evaluations demonstrate equivalent task quality.
+The checked-in litellm.config.example.yaml contains the selected provider model IDs and aliases. Configure provider keys in the proxy's secret manager before deploying, then verify each model ID is enabled for the actual provider account. The nine provider aliases are intentionally separate; do not load-balance across models with different quality characteristics until MiFounders evaluations demonstrate equivalent task quality.
 
 LiteLLM's model cost map is useful for diagnostics, but it is not authoritative for MiFounders financial enforcement. MiFounders' versioned price table and integer micro-USD meter remain the source of truth. Verify that every enabled alias has a corresponding approved MiFounders price version. A missing or zero LiteLLM cost-map price must never be interpreted as a free model.
 
