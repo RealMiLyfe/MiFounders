@@ -13,7 +13,7 @@
 
 ## What has been added
 
-### Database migrations 0016–0019
+### Database migrations 0016–0020
 
 - Workspace-scoped chart of accounts, journal entries, journal lines, and finance audit chain.
 - Model catalog and effective-dated model price versions.
@@ -24,6 +24,7 @@
 - Migration 0017 adds an atomic dispatch_started_at marker to prevent a crash/retry from dispatching the same reserved request twice.
 - Migration 0018 seeds nine provider aliases (three tiers each for OpenAI, Anthropic, and Google) with dated reference prices. Every model starts disabled.
 - Migration 0019 records cached_input_tokens in usage settlements so cache reads can be priced separately.
+- Migration 0020 adds model-specific max_input_tokens limits to prevent requests from crossing into higher-priced context tiers without a matching price version.
 
 All financial amounts in the cost meter use integer micro-USD. General-ledger journal amounts use integer currency minor units. Do not mix these denominations; aggregate sub-cent AI expenses before posting to a conventional cent-denominated GL.
 
