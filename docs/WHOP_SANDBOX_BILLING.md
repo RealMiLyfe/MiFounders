@@ -13,7 +13,7 @@
 - Confirmed payment receipts create a double-entry debit to Whop processor clearing and credit to the appropriate deferred liability/revenue account.
 - AI-credit purchases create a corresponding credit-liability journal entry and append-only credit grant event. Credit units remain a non-spendable stored balance until an explicit credit-to-cost conversion and reserve/capture/release policy is approved.
 - Membership activation/update/deactivation synchronizes local subscription and entitlement records.
-- Only a Whop refund with `status=succeeded` is considered for ledger reversal. Pending/failed/canceled refunds do not reverse the payment. A full refund reverses the original journal; partial refunds and mismatched currencies/amounts are flagged for finance reconciliation. A full subscription refund deactivates the entitlement. Authentication-required and failed payment events are retained on the order status so renewal recovery is visible.
+- Only a Whop refund with `status=succeeded` is posted. Pending/failed/canceled refunds do not affect the ledger. A first full refund reverses the original journal; partial refunds post an incremental debit to the order's deferred liability and credit to Whop clearing. Multiple partial refunds are accumulated, capped at the original paid amount, and a final refund after earlier partials posts only its own increment. Full cumulative subscription refunds deactivate the entitlement. Unsupported currencies/precision, over-refunds, and missing source postings remain reconciliation exceptions.
 - Dispute events mark the order disputed and suspend the associated entitlement.
 - Authenticated order status and entitlement endpoints, plus an operator-only billing reconciliation exception endpoint.
 - Financial command UI and `GET /api/finance/dashboard`: gross/net cash receipts, confirmed refunds, exact metered AI cost, contribution estimate, budgets, costs by agent and venture, subscriptions, credit balances, and billing order statuses.
@@ -72,7 +72,7 @@ Whop requires a publicly reachable HTTPS endpoint. It retries failed deliveries 
 
 - Customer payment amount is read from Whop's exact decimal-string amount and decimal precision; non-USD or unsupported precision is held for manual reconciliation rather than converted with floating point.
 - Gross payment is posted to a Whop processor-clearing asset account. Subscription, AI-credit and service receipts are credited to separate deferred liability accounts. Revenue recognition is intentionally not inferred from a payment.
-- Full successful refunds reverse the original journal entry. Partial refunds are not automatically posted yet; they remain visible as reconciliation exceptions.
+- A first full successful refund reverses the original journal entry. Partial successful refunds post idempotent incremental liability/processor-clearing adjustments; the cumulative refunded amount cannot exceed the original payment. A full refund after earlier partial refunds posts only the remaining amount rather than reversing the original payment twice. For AI-credit purchases, each partial refund reverses the cumulative proportional credit units using integer half-up allocation. If the available balance is insufficient, the provider refund and ledger adjustment are recorded while the order is flagged for finance reconciliation; the balance is never made negative.
 - Disputes are not treated as refunds. They suspend entitlement and remain an open financial exception until a final resolution is received and mapped.
 - Whop payout events are now recorded in an account-level payout register. Operators can compare a payout amount with a bank-statement amount/reference and mark a matching record. Mismatches remain visible. Payout-to-workspace allocation, processor fees, deposit events, and payout GL transfer postings remain unimplemented because a single payout may aggregate multiple workspaces. Processor-clearing balances must not be represented as cash available in a bank account.
 - AI credit grants are recorded but cannot yet be spent. The credit-to-dollar/usage conversion, reservation, capture, release, expiration, and refund-after-spend policy still need approval.
@@ -90,14 +90,14 @@ Whop requires a publicly reachable HTTPS endpoint. It retries failed deliveries 
 7. Verify the order changes to `paid` only after a verified `payment.succeeded` event and exactly one balanced ledger entry exists.
 8. Replay the same webhook and verify no second journal entry or credit grant appears.
 9. Activate/deactivate a test membership and verify entitlement state changes.
-10. Exercise a pending then succeeded full refund and verify one reversal entry; test a partial refund and dispute and verify they appear in the reconciliation queue.
+10. Exercise a pending then succeeded full refund and verify one reversal entry; test multiple partial refunds, a partial-then-final refund, proportional AI-credit reversals, webhook replay, and over-refund rejection; verify dispute handling.
 11. Verify all webhook deliveries return 2xx and the Whop delivery dashboard shows successful delivery.
 
 ## Still gated
 
 - No Whop sandbox API key, signing secret, account ID, plan IDs, or public staging URL are currently configured in the repository.
 - No live sandbox checkout or webhook delivery has been performed from this code branch.
-- Production API key, production webhook, production checkout, real charges, payout movement, partial-refund automation, payout reconciliation, credit consumption, and accountant/legal approval remain disabled/outstanding.
+- Production API key, production webhook, production checkout, real charges, payout movement, payout-to-workspace allocation, processor-fee accounting, credit consumption, and accountant/legal approval remain disabled/outstanding.
 
 Official references:
 - https://docs.whop.com/developer/quickstart
