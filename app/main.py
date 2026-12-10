@@ -2241,10 +2241,19 @@ def _process_whop_event(conn, event):
                 payout_minor=_minor_units(raw_amount,amount_currency,amount_decimals)
             fee_minor=payout_minor_field("fee_amount")
             markup_fee_minor=payout_minor_field("markup_fee")
-            net_minor=payout_minor_field("net_amount")
-            fee_paid_by=data.get("fee_paid_by") if data.get("fee_paid_by") in {"self","platform"} else None
-            if net_minor is None and payout_minor is not None and fee_minor is not None and markup_fee_minor is not None and fee_paid_by:
-                net_minor=payout_minor-fee_minor-markup_fee_minor if fee_paid_by=="self" else payout_minor
+            # Whop's withdrawal contract defines fee_type, not fee_paid_by/net_amount.
+            # Inclusive fees reduce the recipient's deposit; exclusive fees are added
+            # on top, so the recipient receives the full requested withdrawal amount.
+            fee_type=data.get("fee_type") if data.get("fee_type") in {"inclusive","exclusive"} else None
+            fee_paid_by=None  # Retained as a legacy nullable column; not a Whop contract field.
+            net_minor=None
+            if payout_minor is not None and fee_minor is not None and markup_fee_minor is not None:
+                if fee_type=="inclusive":
+                    net_minor=payout_minor-fee_minor-markup_fee_minor
+                elif fee_type=="exclusive":
+                    net_minor=payout_minor
+                elif fee_minor==0 and markup_fee_minor==0:
+                    net_minor=payout_minor
             if net_minor is not None and net_minor<0:
                 raise ValueError("negative payout net")
             payout_currency="USD" if amount_currency=="USD" else amount_currency
@@ -2258,11 +2267,11 @@ def _process_whop_event(conn, event):
             "INSERT INTO billing_payouts(id,whop_payout_id,amount_minor,currency,status,reconciliation_status,fee_minor,markup_fee_minor,net_amount_minor,fee_paid_by,payout_request_id,trace_code,status_detail,created_at,updated_at) "
             "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(whop_payout_id) DO UPDATE SET "
             "amount_minor=excluded.amount_minor,currency=excluded.currency,status=excluded.status,fee_minor=excluded.fee_minor,"
-            "markup_fee_minor=excluded.markup_fee_minor,net_amount_minor=excluded.net_amount_minor,fee_paid_by=excluded.fee_paid_by,"
+            "markup_fee_minor=excluded.markup_fee_minor,net_amount_minor=excluded.net_amount_minor,fee_paid_by=excluded.fee_paid_by,fee_type=excluded.fee_type,"
             "payout_request_id=excluded.payout_request_id,trace_code=excluded.trace_code,status_detail=excluded.status_detail,"
             "reconciliation_status=CASE WHEN excluded.status='reversed' THEN 'reconciliation_required' "
             "WHEN billing_payouts.reconciliation_status='matched' AND billing_payouts.net_amount_minor=excluded.net_amount_minor "
-            "AND billing_payouts.fee_minor=excluded.fee_minor AND billing_payouts.markup_fee_minor=excluded.markup_fee_minor THEN 'matched' "
+            "AND billing_payouts.fee_minor=excluded.fee_minor AND billing_payouts.markup_fee_minor=excluded.markup_fee_minor AND billing_payouts.fee_type=excluded.fee_type THEN 'matched' "
             "ELSE excluded.reconciliation_status END,updated_at=excluded.updated_at",
             (uid(),payout_id,payout_minor,payout_currency,payout_status,recon_status,fee_minor,markup_fee_minor,net_minor,fee_paid_by,
              data.get("payout_request_id"),str(data.get("trace_code") or "")[:120] or None,str(data.get("status_detail") or "")[:120] or None,now(),now()))
@@ -2400,7 +2409,7 @@ def admin_billing_reconciliation(_operator=Depends(require_finance_operator)):
     with connect() as conn:
         orders=many(conn,"SELECT id,workspace_id,user_id,order_type,product_key,amount_minor,currency,status,whop_payment_id,whop_membership_id,updated_at FROM billing_orders WHERE status IN ('reconciliation_required','disputed') ORDER BY updated_at DESC LIMIT 250")
         events=many(conn,"SELECT provider_event_id,event_type,processing_status,received_at,processed_at,error_code FROM billing_provider_events WHERE processing_status IN ('failed','received') ORDER BY received_at DESC LIMIT 250")
-        payouts=many(conn,"SELECT whop_payout_id,amount_minor,fee_minor,markup_fee_minor,net_amount_minor,fee_paid_by,currency,status,status_detail,payout_request_id,trace_code,reconciliation_status,bank_reference,bank_amount_minor,bank_currency,updated_at FROM billing_payouts WHERE reconciliation_status<>'matched' ORDER BY updated_at DESC LIMIT 250")
+        payouts=many(conn,"SELECT whop_payout_id,amount_minor,fee_minor,markup_fee_minor,net_amount_minor,fee_paid_by,fee_type,currency,status,status_detail,payout_request_id,trace_code,reconciliation_status,bank_reference,bank_amount_minor,bank_currency,updated_at FROM billing_payouts WHERE reconciliation_status<>'matched' ORDER BY updated_at DESC LIMIT 250")
         refunds=many(conn,"SELECT r.provider_refund_id,r.order_id,r.amount_minor,r.currency,r.status,r.created_at,o.workspace_id,o.user_id,o.product_key FROM billing_refunds r JOIN billing_orders o ON o.id=r.order_id WHERE r.status<>'succeeded' ORDER BY r.created_at DESC LIMIT 250")
         return {"orders":orders,"events":events,"payouts":payouts,"refunds":refunds,"note":"Payouts are account-level and may aggregate many workspaces; match to bank evidence before allocating them to workspace ledgers."}
 
