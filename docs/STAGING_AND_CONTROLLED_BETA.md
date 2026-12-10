@@ -10,7 +10,7 @@ This runbook applies only to the standalone MiFounders application. It does not 
 4. Run the application and worker preflight independently:
    - python -m app.staging_preflight
    - python -m app.staging_preflight --worker
-5. Keep model execution disabled until a server-side LiteLLM endpoint, provider key, enabled MiFounders catalog entry, current price version, and both workspace/platform budgets are verified. If staging AI is enabled, also require MIFOUNDERS_AI_STAGING_APPROVED=true after that review; preflight rejects an unapproved enablement.
+5. Keep model execution disabled until a server-side LiteLLM endpoint, provider key, enabled MiFounders catalog entry, current price version, and both workspace/platform budgets are verified. If staging AI is enabled, also require MIFOUNDERS_AI_STAGING_APPROVED=true after that review; both staging preflight and the runtime gateway reject an unapproved enablement.
 6. Keep Whop in sandbox. Production checkout remains locked.
 7. Deploy a preview/staging build only after CI is green. Run browser + SMTP capture, PostgreSQL migration/integration, worker lease/recovery, auth/session, tenant-isolation, and finance reconciliation smoke tests against staging.
 8. Verify logs, error reporting, database backup/restore, migration rollback/forward strategy, and a named incident owner before accepting beta users.
