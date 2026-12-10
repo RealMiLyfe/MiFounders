@@ -2139,7 +2139,11 @@ def _process_whop_event(conn, event):
                 conn.execute("INSERT INTO billing_refunds(id,provider_refund_id,order_id,amount_minor,currency,status,created_at) VALUES(?,?,?,?,?,?,?)",
                     (uid(),refund_id,order["id"],refund_minor,"USD",refund_status,now()))
             return "ignored"
-        if refund_minor!=order["amount_minor"] or order["status"]!="paid":
+        prior=one(conn,"SELECT COALESCE(SUM(amount_minor),0) AS amount_minor FROM billing_refunds WHERE order_id=? AND status='succeeded' AND provider_refund_id<>?",
+            (order["id"],refund_id))
+        prior_refunded=int(prior["amount_minor"] or 0)
+        cumulative_refunded=prior_refunded+refund_minor
+        if refund_minor<=0 or cumulative_refunded>order["amount_minor"] or order["status"]!="paid":
             conn.execute("UPDATE billing_orders SET status='reconciliation_required',updated_at=? WHERE id=?",(now(),order["id"]))
             if seen_refund:
                 conn.execute("UPDATE billing_refunds SET amount_minor=?,status='reconciliation_required' WHERE provider_refund_id=?",(refund_minor,refund_id))
@@ -2148,25 +2152,54 @@ def _process_whop_event(conn, event):
                     (uid(),refund_id,order["id"],refund_minor,"USD","reconciliation_required",now()))
             return "reconciliation_required"
         original=one(conn,"SELECT id FROM finance_journal_entries WHERE workspace_id=? AND source_type='whop_payment' AND source_id=?",(order["workspace_id"],payment_id))
-        if original:
+        if not original:
+            conn.execute("UPDATE billing_orders SET status='reconciliation_required',updated_at=? WHERE id=?",(now(),order["id"]))
+            if seen_refund:
+                conn.execute("UPDATE billing_refunds SET amount_minor=?,status='reconciliation_required' WHERE provider_refund_id=?",(refund_minor,refund_id))
+            else:
+                conn.execute("INSERT INTO billing_refunds(id,provider_refund_id,order_id,amount_minor,currency,status,created_at) VALUES(?,?,?,?,?,?,?)",
+                    (uid(),refund_id,order["id"],refund_minor,"USD","reconciliation_required",now()))
+            return "reconciliation_required"
+
+        if refund_minor==order["amount_minor"] and prior_refunded==0:
             reverse_journal_entry(conn,workspace_id=order["workspace_id"],actor_id=order["user_id"],entry_id=original["id"],
                 idempotency_key="whop-refund:"+refund_id,reason="Full Whop refund")
-        conn.execute("INSERT INTO billing_refunds(id,provider_refund_id,order_id,amount_minor,currency,status,created_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(provider_refund_id) DO UPDATE SET amount_minor=excluded.amount_minor,status=excluded.status",
-            (uid(),refund_id,order["id"],refund_minor,"USD","succeeded",now()))
-        conn.execute("UPDATE billing_orders SET status='refunded',updated_at=? WHERE id=?",(now(),order["id"]))
-        if order["order_type"]=="subscription" and order["whop_membership_id"]:
-            conn.execute("UPDATE billing_entitlements SET status='inactive',updated_at=? WHERE source_membership_id=?",(now(),order["whop_membership_id"]))
-            conn.execute("UPDATE billing_subscriptions SET status='cancelled',updated_at=? WHERE membership_id=?",(now(),order["whop_membership_id"]))
+        else:
+            if order["order_type"]=="subscription":
+                offset=_ledger_account(conn,order["workspace_id"],"2200","Deferred subscription revenue","liability",order["user_id"])
+            elif order["order_type"]=="ai_credits":
+                offset=_ledger_account(conn,order["workspace_id"],"2210","Deferred AI credit liability","liability",order["user_id"])
+            else:
+                offset=_ledger_account(conn,order["workspace_id"],"2220","Deferred service revenue","liability",order["user_id"])
+            clearing=_ledger_account(conn,order["workspace_id"],"1010","Whop processor clearing","asset",order["user_id"])
+            post_journal_entry(conn,workspace_id=order["workspace_id"],actor_id=order["user_id"],source_type="whop_refund",source_id=refund_id,
+                idempotency_key="whop-refund:"+refund_id,description="Whop partial refund "+refund_id,currency="USD",
+                lines=[{"account_id":offset,"debit_minor":refund_minor,"credit_minor":0,"memo":"Refund reduces deferred customer liability"},
+                       {"account_id":clearing,"debit_minor":0,"credit_minor":refund_minor,"memo":"Refund reduces processor clearing"}])
+
+        credit_reconciliation=False
         if order["order_type"]=="ai_credits":
+            target_reversed=(cumulative_refunded*order["credit_units"]+order["amount_minor"]//2)//order["amount_minor"]
+            previous_events=one(conn,"SELECT COALESCE(SUM(units),0) AS units FROM ai_credit_events WHERE order_id=? AND event_type='refund_reversal'",(order["id"],))
+            already_reversed=int(previous_events["units"] or 0)
+            units_to_reverse=target_reversed-already_reversed
             credit=one(conn,"SELECT * FROM ai_credit_accounts WHERE workspace_id=? AND user_id=?",(order["workspace_id"],order["user_id"]))
-            if credit and credit["balance_units"]>=order["credit_units"]:
-                balance=credit["balance_units"]-order["credit_units"]
+            if units_to_reverse>0 and credit and credit["balance_units"]>=units_to_reverse:
+                balance=credit["balance_units"]-units_to_reverse
                 conn.execute("UPDATE ai_credit_accounts SET balance_units=?,updated_at=? WHERE id=?",(balance,now(),credit["id"]))
                 conn.execute("INSERT INTO ai_credit_events(id,workspace_id,user_id,event_type,units,balance_after,order_id,idempotency_key,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
-                    (uid(),order["workspace_id"],order["user_id"],"refund_reversal",order["credit_units"],balance,order["id"],"whop-credit-refund:"+refund_id,now()))
-            else:
-                conn.execute("UPDATE billing_orders SET status='reconciliation_required',updated_at=? WHERE id=?",(now(),order["id"]))
-        return "processed"
+                    (uid(),order["workspace_id"],order["user_id"],"refund_reversal",units_to_reverse,balance,order["id"],"whop-credit-refund:"+refund_id,now()))
+            elif units_to_reverse>0:
+                credit_reconciliation=True
+
+        conn.execute("INSERT INTO billing_refunds(id,provider_refund_id,order_id,amount_minor,currency,status,created_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(provider_refund_id) DO UPDATE SET amount_minor=excluded.amount_minor,status=excluded.status",
+            (uid(),refund_id,order["id"],refund_minor,"USD","succeeded",now()))
+        final_status="reconciliation_required" if credit_reconciliation else ("refunded" if cumulative_refunded==order["amount_minor"] else "paid")
+        conn.execute("UPDATE billing_orders SET status=?,updated_at=? WHERE id=?",(final_status,now(),order["id"]))
+        if cumulative_refunded==order["amount_minor"] and order["order_type"]=="subscription" and order["whop_membership_id"]:
+            conn.execute("UPDATE billing_entitlements SET status='inactive',updated_at=? WHERE source_membership_id=?",(now(),order["whop_membership_id"]))
+            conn.execute("UPDATE billing_subscriptions SET status='cancelled',updated_at=? WHERE membership_id=?",(now(),order["whop_membership_id"]))
+        return "reconciliation_required" if credit_reconciliation else "processed"
     if event_type in {"dispute.created","dispute.updated","resolution_center_case.created","resolution_center_case.updated"}:
         payment_id=data.get("payment_id") or data.get("payment",{}).get("id") if isinstance(data.get("payment"),dict) else data.get("payment_id")
         if payment_id:
