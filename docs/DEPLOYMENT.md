@@ -56,7 +56,7 @@ Every tool job must be approved by a workspace owner/admin who is not the reques
 - Tool writes have a unique execution receipt by job ID, persisted in the same database transaction as the task and audit record. If a worker crashes after the write but before job completion, a later attempt returns the saved receipt rather than creating a duplicate.
 - Unexpected worker failures retry with bounded exponential backoff (5, 10, 20, 40, 80, 160, then capped at 300 seconds); after three attempts the job is dead-lettered (status=failed, dead_lettered_at set).
 - Expired worker leases are recovered and either rescheduled or dead-lettered. Stale workers cannot complete or fail a job after their lease expires.
-- The worker is a single-process poller in this milestone. Increase replicas only after load/concurrency tests and a dedicated least-privilege worker DB role.
+- The worker is a single-process poller in this milestone. During tool execution it renews its lease and process heartbeat on a bounded background pulse; defaults are a 120-second lease and 20-second pulse. Configure `MIFOUNDERS_WORKER_LEASE_SECONDS` and `MIFOUNDERS_WORKER_HEARTBEAT_SECONDS` together, keeping the pulse no greater than one third of the lease and no greater than 60 seconds. A lost lease prevents the worker from marking the job successful. Increase replicas only after load/concurrency tests and a dedicated least-privilege worker DB role.
 
 ## Audit trail
 
