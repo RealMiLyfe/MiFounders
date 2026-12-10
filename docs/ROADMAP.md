@@ -233,4 +233,4 @@ Financial Command displays actual recorded receipts/refunds, metered AI expenses
 
 The Whop adapter and gateway are covered by repository tests, but there has not yet been a live sandbox checkout/webhook drill or live provider request. Sandbox credentials, Whop account/variant IDs, public HTTPS staging URL, private LiteLLM deployment, and provider keys still need to be configured in the staging secret manager. The branch's latest CI result is the authority for the current test count; staging and beta remain NO-GO until those external checks and the security/accounting review pass.
 
-See [LITELLM_METERED_GATEWAY.md](LITELLM_METERED_GATEWAY.md), [WHOP_SANDBOX_BILLING.md](WHOP_SANDBOX_BILLING.md), and [DEPLOYMENT.md](DEPLOYMENT.md).
+See [LITELLM_METERED_GATEWAY.md](LITELLM_METERED_GATEWAY.md), [WHOP_SANDBOX_BILLING.md](WHOP_SANDBOX_BILLING.md), [TOKEN_EFFICIENCY_AND_OPEN_WEIGHTS.md](TOKEN_EFFICIENCY_AND_OPEN_WEIGHTS.md), and [DEPLOYMENT.md](DEPLOYMENT.md).
