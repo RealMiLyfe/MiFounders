@@ -1,10 +1,10 @@
 # MiFounders Financial Model & Monetization Specification
 
 **Document ID:** MIF- FIN-001  
-**Version:** 1.0.0  
-**Status:** Approved product direction; implementation specification, not yet implemented  
+**Version:** 1.1.0  
+**Status:** Approved product direction; implementation specification with partial FIN-1/FIN-2/FIN-4 foundations implemented; release remains gated  
 **Applies to:** MiFounders only  
-**Baseline:** 2026-12-09  
+**Baseline:** 2026-12-10  
 **Selected payment processor:** Whop (sandbox-first integration; no live connection yet)  
 **Related:** `AI_MODEL_GATEWAY.md`, `AI_WORKFORCE_RUNTIME_V1.md`, `WORKER_QUEUE_AND_CONTROLLED_BETA.md`
 
@@ -167,11 +167,13 @@ For each request, calculate:
 
 Self-hosted cost allocation must include GPU/CPU instance time, idle capacity, memory, storage, network, power where known, orchestration, model download/cache, maintenance, and failed jobs. Do not label self-hosted inference free.
 
-### 4.4 Existing code baseline
+### 4.4 Existing code baseline (2026-12-10)
 
-The repository already has an optional server-side OpenAI-compatible planning adapter, disabled by default. It has per-request consent, objective-only input, bounded output, timeouts, and a basic per-user/workspace daily request count. It has not contacted a real provider and does not currently implement multi-provider routing, model price accounting, AI credits, customer billing, or provider reconciliation.
+The development branch now has an optional LiteLLM-compatible server-side planning gateway, disabled by default. The code includes a nine-alias model catalog spanning OpenAI, Anthropic, and Google; versioned reference prices; per-request input/output caps; platform and workspace budget reservations; a one-time dispatch claim; normalized provider usage settlement; cached-input pricing; held reservations for uncertain outcomes; and exact micro-USD usage with cumulative rounded-cent provider-expense postings to the double-entry ledger. The checked-in LiteLLM config is an example only; provider keys belong in a separate secret manager, and all catalog models remain disabled until an operator enables them.
 
-This specification extends that foundation; it does not claim those financial capabilities exist today. Keep the adapter disabled until provider terms, data policy, pricing, monitoring, and security gates are approved.
+This is not yet general task-class routing across all agents, a multi-provider failover policy, or a production LiteLLM deployment. The gateway currently selects one approved alias per deployment configuration. Open-weight serving with vLLM/SGLang remains an evaluation roadmap item, not a running production service. No real provider request has been verified from the current environment.
+
+Whop sandbox checkout/webhook foundations, subscriptions/entitlements, payment/refund postings, and operator-driven payout-to-workspace allocation are also present in the development branch. AI-credit balances can be granted and refunded, but reserve/capture/release against provider usage is not yet wired; do not make purchased credits spendable until that policy and its tests are complete. Keep provider and payment integrations disabled until provider terms, data policy, pricing, monitoring, credentials, and security gates are approved.
 
 ## 5. Cost-control policy
 
@@ -393,21 +395,23 @@ The exact dollar amounts and credits per plan are intentionally TBD until provid
 7. Venture contract templates, valuation, ownership governance, and conflicts/related-party rules.
 8. Finance role matrix, reconciliation owner, monthly close owner, and support/refund operator.
 
-## 13. Current status and release boundary
+## 13. Current status and release boundary (2026-12-10)
 
-**Adopted:** ads-supported free entry; hybrid AI allowances and credits; fee plus negotiated venture participation; hybrid model infrastructure.
+**Adopted:** ads-supported free entry; hybrid AI allowances and prepaid credits; service fees plus separately negotiated venture participation; hybrid hosted/open-weight model infrastructure; Whop as the selected checkout processor.
 
-**Implemented in the MiFounders development branch, not yet live-validated:** FIN-1/FIN-2 ledger and metering, LiteLLM reserve/dispatch/settle with provider expense postings, Whop sandbox checkout/webhooks and payment ledger postings, subscription entitlements, full-refund reversal, dispute/payout exception tracking, and Financial Command dashboard/API.
+**Implemented in the development branch, automated tests pending at the latest payout-allocation commit:** FIN-1 double-entry ledger, append-only hash-chained audit events and reversals; FIN-2 budget reservation, dispatch protection, LiteLLM-compatible usage settlement, cached-input pricing and provider expense postings; nine disabled provider catalog aliases across OpenAI, Anthropic and Google; Whop sandbox checkout adapter, signed webhook inbox/deduplication, payment/refund/membership/dispute processing, payout fee/net capture, bank-evidence matching, and operator-driven payout allocation to source workspace payment orders with balanced immutable cash/clearing/fee journals; Financial Command dashboard/API includes allocated payout fees.
 
-**Still gated or unimplemented:** production Whop, live provider calls, credit consumption and pricing, partial-refund automation, payout-to-workspace allocation and processor-fee posting, bank-statement evidence ingestion, advertising stack, self-hosted inference deployment, venture agreements/accounting, marketplace commissions, and accountant/legal review.
+**Partially implemented:** subscription checkout/entitlement lifecycle and AI-credit purchase grants/refund reversals. Credit consumption/reservation/capture/release against actual model usage is not implemented; credit units and subscription allowance values must be configured and validated before spending is enabled. Payout reversal accounting and automated bank-statement ingestion are also not implemented.
 
-**Existing baseline:** the optional planning model adapter is disabled by default, makes no real provider calls, accepts objective-only data with explicit per-request consent, and has a basic request-count quota. The worker currently executes two allowlisted internal tools; it does not call external models or process payments.
+**Still gated or unimplemented:** live Whop sandbox checkout/webhook and real withdrawal drills; real provider calls and private LiteLLM deployment; automatic multi-provider task routing/failover; vLLM/SGLang deployment and open-weight model evaluation; AI credit consumption and included allowance issuance; ad serving and advertiser accounting; marketplace commissions; venture fee/participation agreements and venture accounting; accountant/legal review, independent security review, staging operations and beta support controls.
 
-**Release gate:** keep provider calls disabled and all billing/ads/venture financial actions unavailable until the corresponding FIN milestone, security review, legal/accounting review, staging tests, and explicit operator authorization are complete.
+**Release gate:** keep provider calls disabled, Whop production checkout locked, and ads/venture/marketplace financial actions unavailable until the corresponding FIN milestone, security review, legal/accounting review, real staging tests, and explicit operator authorization are complete.
 
 
 ## 14. Payment processor decision — Whop
 
-Whop is the selected processor for MiFounders checkout, recurring subscriptions, one-time AI-credit purchases, and service checkout. Use Whop sandbox first. MiFounders must create checkout server-side, attach an internal order/user reference in checkout metadata, and grant access only after verified server-side payment or membership state. Browser redirects are not proof of payment. Webhook signatures must be verified using Whop's current official verification contract; event IDs must be deduplicated and processed idempotently. Payment, refund, dispute, fee, and payout events must be reconciled to the local double-entry ledger. The current repository has not implemented Whop checkout, webhook verification, entitlements, refunds/disputes, or payout reconciliation. No live Whop credentials are configured.
+Whop remains the selected processor for MiFounders checkout, recurring subscriptions, one-time AI-credit purchases, and service checkout. The branch contains a sandbox-only checkout adapter, server-created checkout configurations, signed webhook verification via the official SDK, idempotent event inbox, payment/refund/dispute/membership processing, and a payout register. Bank matching requires finance-operator evidence. Workspace payout allocation requires the finance-admin key plus the configured accountable operator user ID; allocations must identify source orders and are posted as immutable double-entry journals. Production checkout remains explicitly blocked.
 
-Official references: https://whop.com/blog/integrate-checkout-api/ and https://whop.com/blog/build-subscription-app/.
+No sandbox API key, webhook secret, account ID, plan IDs, or public staging URL is configured in the repository, so no live sandbox checkout, webhook delivery, withdrawal or bank reconciliation has been performed. No production money movement has occurred. See 'WHOP_SANDBOX_BILLING.md' for current implementation, operator API, configuration, and acceptance gates.
+
+Official references: https://docs.whop.com/developer/quickstart, https://docs.whop.com/developer/guides/webhooks, and https://docs.whop.com/api-reference/withdrawals/retrieve-withdrawal.
