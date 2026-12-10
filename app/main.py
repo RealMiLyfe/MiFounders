@@ -1997,7 +1997,8 @@ def admin_enable_ai_model(model_id: str, _operator=Depends(require_finance_opera
         if changed.rowcount!=1: raise HTTPException(404,"Disabled model not found")
     return {"id":model_id,"status":"enabled","price_version_id":current["id"]}
 
-@app.post("/api/admin/ai/platform-budgets")def admin_create_platform_ai_budget(body: dict, _operator=Depends(require_finance_operator)):
+@app.post("/api/admin/ai/platform-budgets")
+def admin_create_platform_ai_budget(body: dict, _operator=Depends(require_finance_operator)):
     try:
         limit=int(body.get("limit_micro_usd")); period_type=str(body.get("period_type","monthly")); period_start=str(body.get("period_start",""))
     except (TypeError,ValueError): raise HTTPException(422,"Invalid platform budget")
