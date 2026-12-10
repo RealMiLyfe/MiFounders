@@ -192,3 +192,38 @@ def fail_job(workspace_id,job_id,*,worker_id,error_code,retryable=False):
         event="job.retry_scheduled" if schedule_retry else ("job.dead_lettered" if dead else "job.failed")
         _event(db,workspace_id,job_id,worker_id,event,{"error_code":code,"attempt":attempt,"available_at":available,"max_attempts":row["max_attempts"]})
         return _decode(one(db,"SELECT * FROM agent_jobs WHERE workspace_id=? AND id=?",(workspace_id,job_id)))
+
+
+def record_worker_heartbeat(*, worker_id, status="idle", current_job_id=None,
+                            completed_delta=0, failed_delta=0, error_code=None):
+    """Persist worker liveness and coarse execution counters without tenant payload data."""
+    if not worker_id or len(worker_id) > 64 or status not in {"idle", "busy", "stopped"}:
+        raise JobStoreError("Invalid worker heartbeat identity or status.")
+    if isinstance(completed_delta, bool) or not isinstance(completed_delta, int) or completed_delta < 0:
+        raise JobStoreError("Completed counter increment must be a non-negative integer.")
+    if isinstance(failed_delta, bool) or not isinstance(failed_delta, int) or failed_delta < 0:
+        raise JobStoreError("Failed counter increment must be a non-negative integer.")
+    if current_job_id is not None and (not isinstance(current_job_id, str) or len(current_job_id) > 128):
+        raise JobStoreError("Invalid current job reference.")
+    if error_code is not None and (not isinstance(error_code, str) or len(error_code) > 80):
+        raise JobStoreError("Invalid worker error code.")
+    stamp = _now()
+    with connect() as db:
+        db.execute(
+            "INSERT INTO agent_worker_heartbeats(worker_id,status,started_at,last_seen_at,current_job_id,jobs_completed,jobs_failed,last_error_code,updated_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(worker_id) DO UPDATE SET "
+            "status=excluded.status,last_seen_at=excluded.last_seen_at,current_job_id=excluded.current_job_id,"
+            "jobs_completed=agent_worker_heartbeats.jobs_completed+excluded.jobs_completed,"
+            "jobs_failed=agent_worker_heartbeats.jobs_failed+excluded.jobs_failed,"
+            "last_error_code=COALESCE(excluded.last_error_code,agent_worker_heartbeats.last_error_code),"
+            "updated_at=excluded.updated_at",
+            (worker_id,status,stamp,stamp,current_job_id,completed_delta,failed_delta,error_code,stamp),
+        )
+        return one(db,"SELECT worker_id,status,started_at,last_seen_at,current_job_id,jobs_completed,jobs_failed,last_error_code,updated_at "
+                      "FROM agent_worker_heartbeats WHERE worker_id=?",(worker_id,))
+
+
+def list_worker_heartbeats():
+    with connect() as db:
+        return many(db,"SELECT worker_id,status,started_at,last_seen_at,jobs_completed,jobs_failed,last_error_code,updated_at "
+                       "FROM agent_worker_heartbeats ORDER BY last_seen_at DESC,worker_id")
