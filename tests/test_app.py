@@ -1469,6 +1469,9 @@ def test_whop_ai_credit_purchase_grants_balance_and_full_refund_reverses_it(clie
     with connect() as conn:
         balance=conn.execute("SELECT balance_units FROM ai_credit_accounts WHERE workspace_id=? AND user_id=?",(wid,uid)).fetchone()["balance_units"]
     assert balance==5000
+    credit_view=client.get("/api/ai/credits/balance",params={"workspace_id":wid})
+    assert credit_view.status_code==200 and credit_view.json()["available_micro_usd"]==5000
+    assert credit_view.json()["credit_unit"]=="1 unit = 1 micro-USD"
     event={"id":"msg_credit_refund","type":"refund.created","data":{"id":"rf_credit","payment_id":"pay_credit_purchase","amount":{"amount":"5.00","currency":"usd","decimals":2},"status":"succeeded"}}
     monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers:event)
     assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":"msg_credit_refund"}).json()["outcome"]=="processed"
