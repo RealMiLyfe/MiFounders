@@ -13,7 +13,7 @@
 
 ## What has been added
 
-### Database migrations 0016–0021
+### Database migrations 0016–0022
 
 - Workspace-scoped chart of accounts, journal entries, journal lines, and finance audit chain.
 - Model catalog and effective-dated model price versions.
@@ -25,6 +25,8 @@
 - Migration 0018 seeds nine provider aliases (three tiers each for OpenAI, Anthropic, and Google) with dated reference prices. Every model starts disabled.
 - Migration 0019 records cached_input_tokens in usage settlements so cache reads can be priced separately.
 - Migration 0020 adds model-specific max_input_tokens limits to prevent requests from crossing into higher-priced context tiers without a matching price version.
+- Migration 0021 adds Whop billing orders, subscriptions, entitlements, AI credit balances/events, refunds, and account-level payout reconciliation records.
+- Migration 0022 corrects GPT-6 Luna input/output/cache reference rates and restores Gemini 4 caps to the published 1M context window.
 
 All financial amounts in the cost meter use integer micro-USD. General-ledger journal amounts use integer currency minor units. Do not mix these denominations; aggregate sub-cent AI expenses before posting to a conventional cent-denominated GL.
 
