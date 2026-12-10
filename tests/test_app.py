@@ -1207,7 +1207,7 @@ def test_initial_provider_catalog_is_seeded_disabled_and_unapproved(client):
     assert len(models) == 9
     # The corrected OpenAI economy rate is a new immutable price version;
     # the superseded seed price remains for historical usage reconciliation.
-    assert len(prices) == 10
+    assert len(prices) == 19
     by_price_id = {row["id"]: row for row in prices}
     assert by_price_id["price-openai-economy"]["effective_to"] is not None
     corrected = by_price_id["price-openai-economy-20261210-v2"]
@@ -1217,9 +1217,9 @@ def test_initial_provider_catalog_is_seeded_disabled_and_unapproved(client):
     assert {row["model_tier"] for row in models} == {"economy", "standard", "advanced"}
     assert all(row["status"] == "disabled" for row in models)
     caps = {row["model_name"]: row["max_input_tokens"] for row in models}
-    assert caps["mifounders-anthropic-economy"] == 100000
-    assert caps["mifounders-gemini-standard"] == 1000000
-    assert caps["mifounders-openai-premium"] == 1000000
+    assert caps["mifounders-anthropic-economy"] == 200000
+    assert caps["mifounders-gemini-standard"] == 200000
+    assert caps["mifounders-openai-premium"] == 200000
     assert all(row["approved_by"] is None and row["source_url"].startswith("https://") for row in prices)
     assert all(row["input_micro_usd_per_million"] > 0 and row["output_micro_usd_per_million"] > 0 for row in prices)
 
