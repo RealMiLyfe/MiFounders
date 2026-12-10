@@ -2438,3 +2438,112 @@ def admin_reconcile_whop_payout(payout_id: str, body: dict, _operator=Depends(re
             "gross_amount_minor":payout["amount_minor"],"fee_minor":payout["fee_minor"],
             "markup_fee_minor":payout["markup_fee_minor"],"net_amount_minor":payout["net_amount_minor"],
             "note":"Matched the net payout deposit to operator-supplied bank evidence; workspace allocation and ledger cash transfers remain separate controls."}
+
+@app.post("/api/admin/billing/payouts/{payout_id}/allocate")
+def admin_allocate_whop_payout(payout_id: str, body: dict, _operator=Depends(require_finance_operator)):
+    """Allocate a bank-matched aggregate withdrawal to its source workspace receipts."""
+    allocations=body.get("allocations")
+    if not isinstance(allocations,list) or not 1<=len(allocations)<=100:
+        raise HTTPException(422,"allocations must contain between 1 and 100 source orders.")
+    normalized=[]
+    seen=set()
+    for item in allocations:
+        if not isinstance(item,dict):
+            raise HTTPException(422,"Each allocation must be an object.")
+        order_id=item.get("order_id")
+        gross=item.get("gross_amount_minor")
+        fee=item.get("fee_minor",0)
+        markup=item.get("markup_fee_minor",0)
+        if not isinstance(order_id,str) or not order_id or order_id in seen:
+            raise HTTPException(422,"Each source order must be unique and valid.")
+        if any(isinstance(v,bool) or not isinstance(v,int) or v<0 for v in (gross,fee,markup)) or gross<=0:
+            raise HTTPException(422,"Allocation amounts must be non-negative integer minor units; gross must be positive.")
+        seen.add(order_id)
+        normalized.append({"order_id":order_id,"gross":gross,"fee":fee,"markup":markup})
+    with connect() as conn:
+        if getattr(conn,"is_postgres",False):
+            conn.execute("SELECT whop_payout_id FROM billing_payouts WHERE whop_payout_id=? FOR UPDATE",(payout_id,)).fetchone()
+        payout=one(conn,"SELECT * FROM billing_payouts WHERE whop_payout_id=?",(payout_id,))
+        if not payout: raise HTTPException(404,"Whop payout not found.")
+        if payout["reconciliation_status"]!="matched" or payout["bank_amount_minor"] is None:
+            raise HTTPException(409,"Match the completed payout to bank evidence before allocating it.")
+        if payout["status"] not in {"completed","paid","succeeded"} or payout["currency"]!="USD":
+            raise HTTPException(409,"Only completed USD payouts can be allocated.")
+        existing=many(conn,"SELECT order_id,gross_amount_minor,fee_minor,markup_fee_minor,net_amount_minor,journal_entry_id FROM billing_payout_allocations WHERE whop_payout_id=? ORDER BY order_id",(payout_id,))
+        if existing:
+            requested=sorted((x["order_id"],x["gross"],x["fee"],x["markup"]) for x in normalized)
+            recorded=sorted((x["order_id"],x["gross_amount_minor"],x["fee_minor"],x["markup_fee_minor"]) for x in existing)
+            if requested!=recorded:
+                raise HTTPException(409,"This payout already has a different immutable allocation.")
+            return {"whop_payout_id":payout_id,"allocated":True,"idempotent_replay":True,
+                    "allocations":[{"order_id":x["order_id"],"journal_entry_id":x["journal_entry_id"]} for x in existing]}
+        if sum(x["gross"] for x in normalized)!=int(payout["amount_minor"] or 0):
+            raise HTTPException(409,"Allocated gross must equal the Whop payout amount exactly.")
+        fee_type=payout["fee_type"]
+        fee_paid_by=payout["fee_paid_by"]
+        if fee_type not in {None,"inclusive","exclusive"} or fee_paid_by not in {None,"self","platform"}:
+            raise HTTPException(409,"Unknown Whop fee treatment requires manual review.")
+        if fee_type=="inclusive" and fee_paid_by=="platform":
+            raise HTTPException(409,"Conflicting Whop fee treatment fields require manual review.")
+        workspace_bears_fees=(fee_paid_by=="self" or (fee_paid_by is None and fee_type in {"inclusive","exclusive"}))
+        if not workspace_bears_fees and (sum(x["fee"] for x in normalized) or sum(x["markup"] for x in normalized)):
+            raise HTTPException(422,"Platform-paid fees must not be allocated to workspace expenses.")
+        if workspace_bears_fees:
+            if sum(x["fee"] for x in normalized)!=int(payout["fee_minor"] or 0) or sum(x["markup"] for x in normalized)!=int(payout["markup_fee_minor"] or 0):
+                raise HTTPException(409,"Workspace fee allocations must equal the Whop fee and markup totals.")
+        elif int(payout["fee_minor"] or 0)+int(payout["markup_fee_minor"] or 0)>0 and fee_paid_by!="platform":
+            raise HTTPException(409,"Fee payer is unknown; workspace fee allocation is blocked.")
+        inclusive=(fee_type=="inclusive" or (fee_type is None and fee_paid_by=="self"))
+        if fee_type=="exclusive" and fee_paid_by=="self":
+            raise HTTPException(409,"Whop fee_type and fee_paid_by conflict; manual review is required.")
+        if fee_type=="exclusive":
+            inclusive=False
+        expected_net=sum(x["gross"]-(x["fee"]+x["markup"]) if inclusive and workspace_bears_fees else x["gross"] for x in normalized)
+        if expected_net!=int(payout["bank_amount_minor"]):
+            raise HTTPException(409,"Allocation net does not equal the matched bank deposit.")
+        workspace_totals={}
+        prepared=[]
+        for item in normalized:
+            order=one(conn,"SELECT * FROM billing_orders WHERE id=?",(item["order_id"],))
+            if not order or order["currency"]!="USD" or order["status"] not in {"paid","refunded"} or not order["whop_payment_id"]:
+                raise HTTPException(409,"Every allocation must reference a confirmed USD payment order.")
+            refunded=one(conn,"SELECT COALESCE(SUM(amount_minor),0) AS amount FROM billing_refunds WHERE order_id=? AND status='succeeded'",(order["id"],))
+            already=one(conn,"SELECT COALESCE(SUM(gross_amount_minor),0) AS amount FROM billing_payout_allocations WHERE order_id=?",(order["id"],))
+            available=int(order["amount_minor"])-int(refunded["amount"] or 0)-int(already["amount"] or 0)
+            if item["gross"]>available:
+                raise HTTPException(409,"An allocation exceeds the unrefunded, unallocated source payment balance.")
+            fees=item["fee"]+item["markup"] if workspace_bears_fees else 0
+            net=item["gross"]-fees if inclusive else item["gross"]
+            clearing_credit=item["gross"] if inclusive or not workspace_bears_fees else item["gross"]+fees
+            workspace_totals.setdefault(order["workspace_id"],{"actor_id":order["user_id"],"clearing_credit":0})
+            workspace_totals[order["workspace_id"]]["clearing_credit"]+=clearing_credit
+            prepared.append((item,order,net,clearing_credit,fees))
+        for workspace_id,total in workspace_totals.items():
+            clearing=_ledger_account(conn,workspace_id,"1010","Whop processor clearing","asset",total["actor_id"])
+            balance=one(conn,"SELECT COALESCE(SUM(l.debit_minor-l.credit_minor),0) AS amount FROM finance_journal_lines l WHERE l.workspace_id=? AND l.account_id=?",(workspace_id,clearing))
+            if int(balance["amount"] or 0)<total["clearing_credit"]:
+                raise HTTPException(409,"Workspace processor-clearing balance is insufficient for this allocation.")
+        posted=[]
+        for item,order,net,clearing_credit,fees in prepared:
+            wid=order["workspace_id"]; actor=order["user_id"]
+            clearing=_ledger_account(conn,wid,"1010","Whop processor clearing","asset",actor)
+            bank=_ledger_account(conn,wid,"1000","Bank cash","asset",actor)
+            lines=[{"account_id":bank,"debit_minor":net,"credit_minor":0,"memo":"Matched Whop withdrawal deposit"}]
+            if item["fee"] and workspace_bears_fees:
+                fee_account=_ledger_account(conn,wid,"5200","Processor withdrawal fee expense","expense",actor)
+                lines.append({"account_id":fee_account,"debit_minor":item["fee"],"credit_minor":0,"memo":"Whop withdrawal fee"})
+            if item["markup"] and workspace_bears_fees:
+                markup_account=_ledger_account(conn,wid,"5210","Processor withdrawal markup expense","expense",actor)
+                lines.append({"account_id":markup_account,"debit_minor":item["markup"],"credit_minor":0,"memo":"Whop withdrawal markup"})
+            lines.append({"account_id":clearing,"debit_minor":0,"credit_minor":clearing_credit,"memo":"Clear allocated Whop payment balance"})
+            entry=post_journal_entry(conn,workspace_id=wid,actor_id=actor,source_type="whop_payout_allocation",
+                source_id=payout_id+":"+order["id"],idempotency_key="whop-payout-allocation:"+payout_id+":"+order["id"],
+                description="Allocate matched Whop withdrawal "+payout_id,currency="USD",lines=lines)
+            allocation_id=uid()
+            conn.execute("INSERT INTO billing_payout_allocations(id,whop_payout_id,order_id,workspace_id,gross_amount_minor,fee_minor,markup_fee_minor,net_amount_minor,journal_entry_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (allocation_id,payout_id,order["id"],wid,item["gross"],item["fee"] if workspace_bears_fees else 0,item["markup"] if workspace_bears_fees else 0,net,entry,now()))
+            posted.append({"order_id":order["id"],"workspace_id":wid,"gross_amount_minor":item["gross"],"net_amount_minor":net,"journal_entry_id":entry})
+        conn.execute("UPDATE billing_payouts SET allocated_at=?,allocated_gross_minor=?,updated_at=? WHERE whop_payout_id=?",
+            (now(),sum(x["gross"] for x in normalized),now(),payout_id))
+    return {"whop_payout_id":payout_id,"allocated":True,"idempotent_replay":False,"allocations":posted,
+            "note":"Workspace bank cash, processor clearing, and workspace-borne withdrawal fees were posted as balanced immutable journal entries."}
