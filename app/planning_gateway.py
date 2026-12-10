@@ -42,7 +42,9 @@ def settings() -> dict:
         daily_limit = int(os.getenv("MIFOUNDERS_AI_DAILY_LIMIT", "5"))
     except ValueError:
         timeout, daily_limit = 0, 0
-    ready = (METERED_ADAPTER_READY and enabled and valid_url and bool(model and key and model_id and price_version_id)
+    environment = os.getenv("MIFOUNDERS_ENV", "development").lower()
+    staging_approved = environment != "staging" or os.getenv("MIFOUNDERS_AI_STAGING_APPROVED", "false").lower() == "true"
+    ready = (METERED_ADAPTER_READY and enabled and staging_approved and valid_url and bool(model and key and model_id and price_version_id)
              and 2 <= timeout <= 45 and 1 <= daily_limit <= 100)
     return {"enabled": ready, "configured": bool(enabled), "base_url": base if valid_url else None,
             "model": model if ready else None, "model_id": model_id if ready else None,
