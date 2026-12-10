@@ -96,7 +96,7 @@ def _response_usage(envelope: dict) -> tuple[int, int, str | None]:
     if isinstance(cached, bool) or not isinstance(cached, int) or cached < 0 or cached > prompt:
         raise ValueError("provider cached-input usage is invalid")
     receipt = envelope.get("id")
-    return total_input, completion, receipt if isinstance(receipt, str) else None, cached
+    return prompt, completion, receipt if isinstance(receipt, str) else None, cached
 
 
 def generate_plan(objective: str, *, workspace_id: str, user_id: str, idempotency_key: str) -> tuple[list[dict], str]:
