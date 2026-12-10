@@ -112,3 +112,34 @@ def test_ai_provider_expense_posts_rounded_gl_entry_idempotently(db):
     assert sum(row["debit_minor"] for row in lines) == 16
     assert sum(row["credit_minor"] for row in lines) == 16
 
+def test_ai_subcent_usage_accumulates_before_gl_rounding(db):
+    db.execute("INSERT INTO model_catalog(id,provider,model_name,model_tier,status,created_at) VALUES('m','test','small','economy','disabled','2026-01-01')")
+    db.execute("INSERT INTO model_price_versions(id,model_id,input_micro_usd_per_million,output_micro_usd_per_million,effective_from,created_at) VALUES('p','m',1,1,'2020-01-01','2020-01-01')")
+
+    def add_settlement(request_id, amount):
+        db.execute(
+            "INSERT INTO ai_model_requests(id,idempotency_key,request_sha256,workspace_id,user_id,model_id,price_version_id,task_class,status,input_tokens,output_token_cap,estimated_micro_usd,actual_micro_usd,created_at,settled_at) "
+            "VALUES(?,?,?,'ws','u','m','p','test','succeeded',0,0,0,?,?,?)",
+            (request_id, request_id, request_id, amount, "2026-12-10", "2026-12-10"),
+        )
+        db.execute(
+            "INSERT INTO ai_usage_settlements(id,request_id,input_tokens,output_tokens,actual_micro_usd,price_version_id,created_at) "
+            "VALUES(?,?,0,0,?,'p','2026-12-10')",
+            ("settle-"+request_id, request_id, amount),
+        )
+
+    add_settlement("r1", 4000)
+    assert post_ai_provider_expense(db,workspace_id="ws",actor_id="u",request_id="r1",actual_micro_usd=4000) is None
+    add_settlement("r2", 4000)
+    entry=post_ai_provider_expense(db,workspace_id="ws",actor_id="u",request_id="r2",actual_micro_usd=4000)
+    assert entry is not None
+    add_settlement("r3", 4000)
+    assert post_ai_provider_expense(db,workspace_id="ws",actor_id="u",request_id="r3",actual_micro_usd=4000) is None
+    add_settlement("r4", 4000)
+    post_ai_provider_expense(db,workspace_id="ws",actor_id="u",request_id="r4",actual_micro_usd=4000)
+    total=db.execute(
+        "SELECT COALESCE(SUM(l.debit_minor-l.credit_minor),0) AS cents FROM finance_journal_lines l "
+        "JOIN finance_accounts a ON a.id=l.account_id WHERE l.workspace_id='ws' AND a.code='5100'"
+    ).fetchone()["cents"]
+    assert total == 2  # 1.6 cents accumulated rounds to 2 cents, not 0.
+
