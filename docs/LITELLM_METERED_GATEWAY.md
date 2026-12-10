@@ -1,6 +1,6 @@
 # MiFounders LiteLLM Metered Gateway
 
-**Status:** CI run #276 passed on code commit `bb92d4453e1a1499cbc81d53a8bf1e3349cc882e`: 93 SQLite tests, 93 PostgreSQL 17 tests, and the application/worker Docker build. The run includes provider expense GL posting, Whop billing, venture attribution, migrations 0021–0022, and cumulative sub-cent AI expense accrual. A documentation-only follow-up commit is undergoing its own CI run. Live provider validation remains outstanding.  
+**Status:** GitHub Actions run [#48619170390](https://github.com/RealMiLyfe/MiFounders/actions/runs/48619170390) passed SQLite, PostgreSQL 17 and the application/worker Docker build on implementation commit `6d5a09456b8d6b1536b214796abfa662903d3ee4`. The exact-head documentation follow-up is [#48619441108](https://github.com/RealMiLyfe/MiFounders/actions/runs/48619441108). Live provider validation remains outstanding.  
 **Scope:** MiFounders only.
 
 ## Selected architecture
