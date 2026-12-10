@@ -68,3 +68,11 @@ def test_staging_preflight_rejects_missing_transactional_email(monkeypatch):
     monkeypatch.delenv("MIFOUNDERS_SMTP_HOST",raising=False)
     with pytest.raises(SystemExit,match="transactional email"):
         staging_preflight.validate()
+
+
+def test_staging_preflight_requires_explicit_ai_dispatch_approval(monkeypatch):
+    configure_staging(monkeypatch)
+    monkeypatch.setenv("MIFOUNDERS_AI_ENABLED","true")
+    monkeypatch.delenv("MIFOUNDERS_AI_STAGING_APPROVED",raising=False)
+    with pytest.raises(SystemExit,match="MIFOUNDERS_AI_STAGING_APPROVED"):
+        staging_preflight.validate()
