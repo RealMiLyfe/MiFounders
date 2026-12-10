@@ -418,7 +418,7 @@ def test_migrations_are_versioned(client):
     from app.db import connect, many, DATABASE_URL
     with connect() as db:
         versions=many(db,'SELECT version FROM schema_migrations ORDER BY version')
-        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps','0023_whop_payout_fee_and_net_fields']
+        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps','0023_whop_payout_fee_and_net_fields','0024_whop_withdrawal_fee_type']
         if DATABASE_URL.startswith(("postgresql://", "postgres://")):
             table= db.execute("SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='auth_rate_limits'").fetchone()
         else:
@@ -1126,7 +1126,7 @@ def test_migrations_are_idempotent_and_add_pending_invitation_index(client):
         else:
             index_row=db.execute("SELECT name FROM sqlite_master WHERE type='index' AND name='uq_org_invitations_pending_email'").fetchone()
         assert index_row is not None
-        assert len(versions)==len(set(versions)) and versions[-1]=='0023_whop_payout_fee_and_net_fields'
+        assert len(versions)==len(set(versions)) and versions[-1]=='0024_whop_withdrawal_fee_type'
         organization_id=db.execute('SELECT organization_id FROM workspaces WHERE id=?',(workspace_id,)).fetchone()['organization_id']
         owner_id=db.execute("SELECT id FROM users WHERE email='founder@example.com'").fetchone()['id']
         stamp='2026-12-09T00:00:00+00:00'
@@ -1344,22 +1344,22 @@ def test_whop_subscription_renewal_creates_a_distinct_receipt_and_journal(client
 def test_whop_payout_event_is_tracked_and_reconciled_against_bank_evidence(client,monkeypatch):
     from app import main as main_module
     monkeypatch.setenv("MIFOUNDERS_FINANCE_ADMIN_KEY","a"*48)
-    pending={"id":"msg_payout_pending","type":"payout.created","data":{"id":"po_sandbox_pending","status":"requested","amount":"10.00","currency":"usd","fee_amount":"0.00","markup_fee":"0.00","fee_paid_by":"self","net_amount":"10.00"}}
+    pending={"id":"msg_payout_pending","type":"payout.created","data":{"id":"po_sandbox_pending","status":"requested","amount":"10.00","currency":"usd","fee_amount":"0.00","markup_fee":"0.00","fee_type":"inclusive"}}
     monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers:pending)
     assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":"msg_payout_pending"}).status_code==200
     blocked=client.post("/api/admin/billing/payouts/po_sandbox_pending/reconcile",json={"bank_reference":"BANK-PENDING-01","bank_amount_minor":1000},headers={"X-Mifounders-Finance-Admin":"a"*48})
     assert blocked.status_code==409
 
-    event={"id":"msg_payout_paid","type":"payout.updated","data":{"id":"po_sandbox_1","status":"completed","amount":"42.50","currency":"usd","fee_amount":"0.25","markup_fee":"0.05","fee_paid_by":"self","net_amount":"42.20","payout_request_id":"cofr_sandbox_1","trace_code":"021000021234567","status_detail":"settled"}}
+    event={"id":"msg_payout_paid","type":"payout.updated","data":{"id":"po_sandbox_1","status":"completed","amount":"42.50","currency":"usd","fee_amount":"0.25","markup_fee":"0.05","fee_type":"inclusive","payout_request_id":"cofr_sandbox_1","trace_code":"021000021234567","status_detail":"settled"}}
     monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers:event)
     received=client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":"msg_payout_paid"})
     assert received.status_code==200 and received.json()["outcome"]=="processed"
     bad=client.post("/api/admin/billing/payouts/po_sandbox_1/reconcile",json={"bank_reference":"BANK-REF-001","bank_amount_minor":4200},headers={"X-Mifounders-Finance-Admin":"a"*48})
     assert bad.status_code==409
     with connect() as conn:
-        payout=conn.execute("SELECT reconciliation_status,bank_amount_minor,amount_minor,fee_minor,markup_fee_minor,net_amount_minor,fee_paid_by,payout_request_id,trace_code FROM billing_payouts WHERE whop_payout_id='po_sandbox_1'").fetchone()
+        payout=conn.execute("SELECT reconciliation_status,bank_amount_minor,amount_minor,fee_minor,markup_fee_minor,net_amount_minor,fee_paid_by,fee_type,payout_request_id,trace_code FROM billing_payouts WHERE whop_payout_id='po_sandbox_1'").fetchone()
     assert payout["reconciliation_status"]=="mismatch" and payout["bank_amount_minor"]==4200
-    assert (payout["amount_minor"],payout["fee_minor"],payout["markup_fee_minor"],payout["net_amount_minor"],payout["fee_paid_by"],payout["payout_request_id"],payout["trace_code"])==(4250,25,5,4220,"self","cofr_sandbox_1","021000021234567")
+    assert (payout["amount_minor"],payout["fee_minor"],payout["markup_fee_minor"],payout["net_amount_minor"],payout["fee_paid_by"],payout["fee_type"],payout["payout_request_id"],payout["trace_code"])==(4250,25,5,4220,None,"inclusive","cofr_sandbox_1","021000021234567")
     good=client.post("/api/admin/billing/payouts/po_sandbox_1/reconcile",json={"bank_reference":"BANK-REF-002","bank_amount_minor":4220},headers={"X-Mifounders-Finance-Admin":"a"*48})
     assert good.status_code==200 and good.json()["reconciliation_status"]=="matched"
 
