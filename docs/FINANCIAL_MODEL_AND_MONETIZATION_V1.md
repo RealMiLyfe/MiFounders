@@ -2,7 +2,7 @@
 
 **Document ID:** MIF- FIN-001  
 **Version:** 1.1.0  
-**Status:** Approved product direction; implementation specification with partial FIN-1/FIN-2/FIN-4 foundations implemented; release remains gated  
+**Status:** Approved product direction; FIN-1/FIN-2/FIN-3 and FIN-4 revenue-recognition foundations partially implemented; commercial monetization and release remain gated  
 **Applies to:** MiFounders only  
 **Baseline:** 2026-12-10  
 **Selected payment processor:** Whop (sandbox-first integration; no live connection yet)  
@@ -51,7 +51,7 @@ Requirements:
 - Record gross advertiser billings, credits/adjustments, recognized ad revenue, ad-serving costs, and publisher/partner share separately.
 - Ads must be disabled for any surface where privacy, policy, or user experience review has not approved them.
 
-Ad serving, advertiser contracts, targeting, billing, and revenue recognition are not implemented by this specification.
+Ad serving, advertiser contracts, targeting and billing are not implemented. A constrained FIN-4 accounting service can record an authorized advertising revenue event, publisher payable and tax liability in the authoritative workspace ledger; it does not serve ads or verify impressions. See `MONETIZATION_REVENUE_LEDGER_V1.md`.
 
 ### 3.2 Subscriptions and entitlements
 
@@ -415,3 +415,4 @@ Whop remains the selected processor for MiFounders checkout, recurring subscript
 No sandbox API key, webhook secret, account ID, plan IDs, or public staging URL is configured in the repository, so no live sandbox checkout, webhook delivery, withdrawal or bank reconciliation has been performed. No production money movement has occurred. See 'WHOP_SANDBOX_BILLING.md' for current implementation, operator API, configuration, and acceptance gates.
 
 Official references: https://docs.whop.com/developer/quickstart, https://docs.whop.com/developer/guides/webhooks, and https://docs.whop.com/api-reference/withdrawals/retrieve-withdrawal.
+\n\n## 12. FIN-4 implementation increment\n\nThe current working branch adds migration 0029 and `app/revenue_ledger.py`. It recognizes four source classes (advertising, marketplace commission, venture management fee, and venture participation share) with integer cents, exact gross allocation across platform revenue/partner payable/tax, immutable idempotency, same-workspace venture checks, and balanced FIN-1 journal entries. Owner/admin APIs expose event creation/listing and dashboard source totals. This is accounting infrastructure only; it does not activate ads, marketplace checkout, seller payouts, advertiser billing, or equity. See `MONETIZATION_REVENUE_LEDGER_V1.md`.\n
