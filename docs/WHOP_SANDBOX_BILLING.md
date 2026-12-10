@@ -13,7 +13,7 @@
 - Confirmed payment receipts create a double-entry debit to Whop processor clearing and credit to the appropriate deferred liability/revenue account.
 - AI-credit purchases create a corresponding credit-liability journal entry and append-only credit grant event. Credit units remain a non-spendable stored balance until an explicit credit-to-cost conversion and reserve/capture/release policy is approved.
 - Membership activation/update/deactivation synchronizes local subscription and entitlement records.
-- Only a Whop refund with `status=succeeded` is considered for ledger reversal. Pending/failed/canceled refunds do not reverse the payment. A full refund reverses the original journal; partial refunds and mismatched currencies/amounts are flagged for finance reconciliation. A full subscription refund deactivates the entitlement.
+- Only a Whop refund with `status=succeeded` is considered for ledger reversal. Pending/failed/canceled refunds do not reverse the payment. A full refund reverses the original journal; partial refunds and mismatched currencies/amounts are flagged for finance reconciliation. A full subscription refund deactivates the entitlement. Authentication-required and failed payment events are retained on the order status so renewal recovery is visible.
 - Dispute events mark the order disputed and suspend the associated entitlement.
 - Authenticated order status and entitlement endpoints, plus an operator-only billing reconciliation exception endpoint.
 - Financial command UI and `GET /api/finance/dashboard`: gross/net cash receipts, confirmed refunds, exact metered AI cost, contribution estimate, budgets, costs by agent and venture, subscriptions, credit balances, and billing order statuses.
@@ -55,6 +55,7 @@ Create a webhook in the sandbox dashboard with API version `v1`, pin the date to
 Subscribe to:
 - `payment.succeeded`
 - `payment.failed`
+- `payment.requires_action`
 - `membership.activated`
 - `membership.updated`
 - `refund.created`
