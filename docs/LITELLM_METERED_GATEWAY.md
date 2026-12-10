@@ -1,6 +1,6 @@
 # MiFounders LiteLLM Metered Gateway
 
-**Status:** the gateway, provider catalog, cache-aware settlement, and original price-tier guard passed CI run #208 (74 SQLite tests, 74 PostgreSQL 17 tests, Docker build). Provider expense GL posting, Whop billing, venture attribution, and migrations 0021–0022 have been added since that run and are awaiting a fresh full CI result. Live provider validation remains outstanding.  
+**Status:** CI run #276 passed on code commit `bb92d4453e1a1499cbc81d53a8bf1e3349cc882e`: 93 SQLite tests, 93 PostgreSQL 17 tests, and the application/worker Docker build. The run includes provider expense GL posting, Whop billing, venture attribution, migrations 0021–0022, and cumulative sub-cent AI expense accrual. A documentation-only follow-up commit is undergoing its own CI run. Live provider validation remains outstanding.  
 **Scope:** MiFounders only.
 
 ## Selected architecture
