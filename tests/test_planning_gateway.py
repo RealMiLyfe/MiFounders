@@ -189,3 +189,35 @@ def test_reserved_request_claimed_for_dispatch_cannot_be_dispatched_twice(monkey
         gateway.generate_plan("Plan a local service", workspace_id="ws", user_id="u",
                               idempotency_key="claimed-before-crash")
     assert FakeClient.calls == []
+
+
+
+def test_anthropic_cache_read_usage_is_added_to_uncached_prompt_tokens(monkeypatch, db):
+    configured(monkeypatch)
+    FakeClient.response = FakeResponse({
+        "id": "anthropic-cache-read",
+        "usage": {"prompt_tokens": 60, "completion_tokens": 50, "cache_read_input_tokens": 40},
+        "choices": [{"message": {"content": json.dumps({"tasks": [
+            {"title": "Confirm the customer segment", "division_id": "venture-studio"}
+        ]})}}],
+    })
+    gateway.generate_plan("Plan a local cleaning service", workspace_id="ws", user_id="u", idempotency_key="anthropic-cache")
+    request = db.execute("SELECT actual_input_tokens,actual_micro_usd FROM ai_model_requests WHERE idempotency_key='anthropic-cache'").fetchone()
+    settlement = db.execute("SELECT cached_input_tokens,actual_micro_usd FROM ai_usage_settlements WHERE request_id=(SELECT id FROM ai_model_requests WHERE idempotency_key='anthropic-cache')").fetchone()
+    assert request["actual_input_tokens"] == 100
+    assert settlement["cached_input_tokens"] == 40
+    assert settlement["actual_micro_usd"] == 114
+
+
+def test_unpriced_cache_creation_usage_is_held_for_reconciliation(monkeypatch, db):
+    configured(monkeypatch)
+    FakeClient.response = FakeResponse({
+        "id": "cache-write-unpriced",
+        "usage": {"prompt_tokens": 60, "completion_tokens": 50, "cache_read_input_tokens": 40, "cache_creation_input_tokens": 10},
+        "choices": [{"message": {"content": "{}"}}],
+    })
+    with pytest.raises(gateway.GatewayUnavailable):
+        gateway.generate_plan("Plan a local cleaning service", workspace_id="ws", user_id="u", idempotency_key="cache-write")
+    row = db.execute("SELECT status FROM ai_model_requests WHERE idempotency_key='cache-write'").fetchone()
+    assert row["status"] == "unreconciled"
+    assert db.execute("SELECT reserved_micro_usd FROM ai_cost_budgets WHERE id='w'").fetchone()[0] > 0
