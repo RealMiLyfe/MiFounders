@@ -79,8 +79,14 @@ def _response_usage(envelope: dict) -> tuple[int, int, str | None]:
     completion = usage.get("completion_tokens")
     if any(isinstance(value, bool) or not isinstance(value, int) or value < 0 for value in (prompt, completion)):
         raise ValueError("provider usage is invalid")
+    details = usage.get("prompt_tokens_details")
+    cached = details.get("cached_tokens", 0) if isinstance(details, dict) else 0
+    if not cached:
+        cached = usage.get("cache_read_input_tokens", usage.get("cached_content_token_count", 0))
+    if isinstance(cached, bool) or not isinstance(cached, int) or cached < 0 or cached > prompt:
+        raise ValueError("provider cached-input usage is invalid")
     receipt = envelope.get("id")
-    return prompt, completion, receipt if isinstance(receipt, str) else None
+    return prompt, completion, receipt if isinstance(receipt, str) else None, cached
 
 
 def generate_plan(objective: str, *, workspace_id: str, user_id: str, idempotency_key: str) -> tuple[list[dict], str]:
@@ -134,10 +140,10 @@ def generate_plan(objective: str, *, workspace_id: str, user_id: str, idempotenc
             )
             response.raise_for_status()
             envelope = response.json()
-        input_tokens, output_tokens, receipt_id = _response_usage(envelope)
+        input_tokens, output_tokens, receipt_id, cached_input_tokens = _response_usage(envelope)
         with connect() as conn:
             settle_request(conn, request_id=request_id, input_tokens=input_tokens,
-                           output_tokens=output_tokens, provider_receipt_id=receipt_id)
+                           output_tokens=output_tokens, cached_input_tokens=cached_input_tokens, provider_receipt_id=receipt_id)
     except Exception as exc:
         _mark_unreconciled(request_id, "provider_outcome_uncertain")
         raise GatewayUnavailable("The provider outcome or usage could not be reconciled; the reserved budget remains held for review") from exc
