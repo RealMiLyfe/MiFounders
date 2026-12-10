@@ -63,3 +63,20 @@ def test_metered_agent_tool_is_registered_and_granted_to_all_founders():
     required_grants = {"agent.model.execute", "workspace.tasks.read",
                        "workspace.projects.read", "workspace.sops.read"}
     assert all(required_grants.issubset(set(agent["capability_grants"])) for agent in agents)
+
+
+def test_staging_ai_dispatch_requires_runtime_approval(monkeypatch):
+    from app.planning_gateway import settings
+    monkeypatch.setenv("MIFOUNDERS_ENV","staging")
+    monkeypatch.setenv("MIFOUNDERS_AI_ENABLED","true")
+    monkeypatch.setenv("MIFOUNDERS_AI_STAGING_APPROVED","false")
+    monkeypatch.setenv("MIFOUNDERS_MODEL_BASE_URL","https://litellm.example.test/v1")
+    monkeypatch.setenv("MIFOUNDERS_MODEL_NAME","mifounders-openai-economy")
+    monkeypatch.setenv("MIFOUNDERS_MODEL_API_KEY","test-key")
+    monkeypatch.setenv("MIFOUNDERS_MODEL_ID","model-openai-economy")
+    monkeypatch.setenv("MIFOUNDERS_MODEL_PRICE_VERSION_ID","price-openai-economy-20261210-v2")
+    monkeypatch.setenv("MIFOUNDERS_MODEL_TIMEOUT_SECONDS","12")
+    monkeypatch.setenv("MIFOUNDERS_AI_DAILY_LIMIT","5")
+    assert settings()["enabled"] is False
+    monkeypatch.setenv("MIFOUNDERS_AI_STAGING_APPROVED","true")
+    assert settings()["enabled"] is True
