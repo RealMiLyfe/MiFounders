@@ -2088,18 +2088,18 @@ def _process_whop_event(conn, event):
                 (renewal_id,order["workspace_id"],order["user_id"],order["venture_id"],order["product_key"],data.get("membership_id") or order.get("whop_membership_id"),"whop-renewal:"+payment_id,json.dumps({"renewal_of":order["id"]}),now(),now()))
             order=one(conn,"SELECT * FROM billing_orders WHERE id=?",(renewal_id,))
         try: amount_minor=_minor_units(data.get("amount"),data.get("currency",""),int(data.get("decimals",2)))
-        except (ValueError,InvalidOperation,TypeError): 
-            conn.execute("UPDATE billing_orders SET status='reconciliation_required',updated_at=? WHERE id=?",(now(),order_id)); return "reconciliation_required"
+        except (ValueError,InvalidOperation,TypeError):
+            conn.execute("UPDATE billing_orders SET status='reconciliation_required',updated_at=? WHERE id=?",(now(),order["id"])); return "reconciliation_required"
         _post_billing_receipt(conn,order,data,amount_minor)
         conn.execute("UPDATE billing_orders SET amount_minor=?,currency='USD',status='paid',whop_payment_id=?,whop_membership_id=?,updated_at=? WHERE id=?",
-            (amount_minor,data["id"],data.get("membership_id"),now(),order_id))
+            (amount_minor,data["id"],data.get("membership_id"),now(),order["id"]))
         if order["order_type"]=="ai_credits":
             current=one(conn,"SELECT * FROM ai_credit_accounts WHERE workspace_id=? AND user_id=?",(order["workspace_id"],order["user_id"]))
             balance=(current["balance_units"] if current else 0)+order["credit_units"]
             if current: conn.execute("UPDATE ai_credit_accounts SET balance_units=?,updated_at=? WHERE id=?",(balance,now(),current["id"]))
             else: conn.execute("INSERT INTO ai_credit_accounts(id,workspace_id,user_id,balance_units,updated_at) VALUES(?,?,?,?,?)",(uid(),order["workspace_id"],order["user_id"],balance,now()))
             conn.execute("INSERT INTO ai_credit_events(id,workspace_id,user_id,event_type,units,balance_after,order_id,idempotency_key,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
-                (uid(),order["workspace_id"],order["user_id"],"purchase_grant",order["credit_units"],balance,order_id,"whop-credit-grant:"+data["id"],now()))
+                (uid(),order["workspace_id"],order["user_id"],"purchase_grant",order["credit_units"],balance,order["id"],"whop-credit-grant:"+data["id"],now()))
         return "processed"
     if event_type in {"membership.activated","membership.updated","membership.deactivated"}:
         membership_id=data.get("id")
