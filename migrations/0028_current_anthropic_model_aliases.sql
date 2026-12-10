@@ -19,6 +19,6 @@ SELECT 'price-anthropic-standard-20261210-v3',id,'USD',2000000,10000000,200000,'
 FROM model_catalog WHERE id='model-anthropic-standard';
 
 INSERT INTO model_price_versions(id,model_id,currency,input_micro_usd_per_million,output_micro_usd_per_million,cached_input_micro_usd_per_million,effective_from,source_url,created_at)
-SELECT 'price-anthropic-premium-20261210-v3',id,'USD',4000000,20000000,400000,'2026-12-10T20:30:00+00:00',
+SELECT 'price-anthropic-premium-20261210-v3',id,'USD',4000000,20000000,200000,'2026-12-10T20:30:00+00:00',
  'https://platform.claude.com/docs/en/models/overview','2026-12-10T20:30:00+00:00'
 FROM model_catalog WHERE id='model-anthropic-premium';
