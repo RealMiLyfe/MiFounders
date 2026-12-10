@@ -1263,7 +1263,7 @@ def test_whop_membership_entitlement_and_full_refund_reverse_ledger(client,monke
         order=conn.execute("SELECT status FROM billing_orders WHERE id=?",(order_id,)).fetchone()
         entitlement=conn.execute("SELECT status FROM billing_entitlements WHERE source_membership_id='mem_refund_test'").fetchone()
         entries=conn.execute("SELECT status FROM finance_journal_entries WHERE workspace_id=? AND source_type='whop_payment'",(wid,)).fetchone()
-    assert order["status"]=="refunded" and entitlement["status"]=="active" and entries["status"]=="reversed"
+    assert order["status"]=="refunded" and entitlement["status"]=="inactive" and entries["status"]=="reversed"
 
 
 def test_whop_refund_dispute_and_entitlement_events_are_deduplicated(client,monkeypatch):
