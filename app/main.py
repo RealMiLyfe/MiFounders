@@ -2535,7 +2535,7 @@ def admin_allocate_whop_payout(payout_id: str, body: dict, _operator=Depends(req
                 raise HTTPException(409,"Workspace processor-clearing balance is insufficient for this allocation.")
         posted=[]
         for item,order,net,clearing_credit,fees in prepared:
-            wid=order["workspace_id"]; actor=order["user_id"]
+            wid=order["workspace_id"]
             clearing=_ledger_account(conn,wid,"1010","Whop processor clearing","asset",None)
             bank=_ledger_account(conn,wid,"1000","Bank cash","asset",None)
             lines=[{"account_id":bank,"debit_minor":net,"credit_minor":0,"memo":"Matched Whop withdrawal deposit"}]
