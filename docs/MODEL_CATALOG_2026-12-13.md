@@ -1,43 +1,45 @@
-# MiFounders model catalog seed — 2026-12-13
+# MiFounders model catalog refresh — 2026-12-13
 
-Migration: `0017_model_catalog_seed.sql`
+Migration: `0029_current_provider_catalog_refresh.sql`
 
-## Safety state
+## Catalog structure and safety
 
-All 11 model records are inserted with `status='disabled'`. The migration does not enable provider execution, add provider credentials, or change the FIN-2 reservation/settlement path. Enablement requires provider-account verification and a successful end-to-end metered smoke test.
+MiFounders retains its existing nine stable internal LiteLLM aliases (economy, standard, premium for each of the three providers). This migration updates the concrete `provider_model_name` behind each alias and appends immutable provider price versions. It does not add duplicate catalog rows.
 
-## Catalog
+All nine aliases remain `disabled`, and prices remain unapproved. No API keys are stored in the repository. Provider execution stays disabled until credentials, account access, provider-specific usage capture, and end-to-end FIN-2 reserve/settle tests are verified.
 
-Standard global API list prices, USD per 1 million tokens. The migration stores micro-USD per million tokens (USD × 1,000,000).
+## Current provider mapping
 
-| Provider | Exact model ID | Tier | Input USD/MTok | Output USD/MTok | Cached input USD/MTok |
-|---|---|---:|---:|---:|---:|
-| OpenAI | `gpt-6-luna` | economy | 0.10 | 0.50 | 0.01 |
-| OpenAI | `gpt-6.1-terra` | standard | 1.00 | 5.00 | 0.05 |
-| OpenAI | `gpt-6.2-sol` | advanced | 2.00 | 10.00 | 0.10 |
-| OpenAI | `gpt-6.3-astra` | advanced | 8.00 | 40.00 | 0.40 |
-| Anthropic | `claude-haiku-5-5` | economy | 0.10 | 0.50 | 0.01 |
-| Anthropic | `claude-sonnet-5-5` | standard | 2.00 | 10.00 | 0.10 |
-| Anthropic | `claude-opus-5-5` | advanced | 4.00 | 20.00 | 0.20 |
-| Anthropic | `claude-fable-5-2` | advanced | 8.00 | 40.00 | 0.20 |
-| Google Vertex AI | `gemini-4-hydrogen` | standard | 1.50 | 7.50 | 0.075 |
-| Google Vertex AI | `gemini-4-carbon` | advanced | 4.00 | 20.00 | 0.20 |
-| Google Vertex AI | `gemini-4-argon` | advanced | 4.00 | 20.00 | 0.20 |
+Standard global text-token list prices, USD per 1 million tokens. Database rates are integer micro-USD per million tokens.
 
-## Source and pricing qualifications
+| Internal alias | Provider | Exact provider model ID | Input USD/MTok | Output USD/MTok | Cached input USD/MTok |
+|---|---|---|---:|---:|---:|
+| OpenAI economy | OpenAI | `gpt-6-luna` | 0.10 | 0.50 | 0.01 |
+| OpenAI standard | OpenAI | `gpt-6.1-terra` | 1.00 | 5.00 | 0.05 |
+| OpenAI premium | OpenAI | `gpt-6.3-astra` | 8.00 | 40.00 | 0.40 |
+| Anthropic economy | Anthropic | `claude-haiku-5-5` | 0.10 | 0.50 | 0.01 |
+| Anthropic standard | Anthropic | `claude-sonnet-5-5` | 2.00 | 10.00 | 0.10 |
+| Anthropic premium | Anthropic | `claude-opus-5-5` | 4.00 | 20.00 | 0.20 |
+| Google economy | Google Vertex AI | `gemini-4-hydrogen` | 1.50 | 7.50 | 0.075 |
+| Google standard | Google Vertex AI | `gemini-4-carbon` | 4.00 | 20.00 | 0.20 |
+| Google premium | Google Vertex AI | `gemini-4-argon` | 4.00 | 20.00 | 0.20 |
 
-- OpenAI: https://platform.openai.com/pricing
+## Official sources
+
+- OpenAI model pricing: https://platform.openai.com/pricing/
 - Anthropic model IDs: https://platform.claude.com/docs/en/models/overview
-- Anthropic prices and cache-hit rates: https://platform.claude.com/docs/en/about-claude/pricing
+- Anthropic prices and prompt-cache rates: https://platform.claude.com/docs/en/about-claude/pricing
 - Google model lifecycle: https://docs.cloud.google.com/gemini/platform/models/model-versions
 - Google Vertex AI Model Garden pricing: https://cloud.google.com/model-garden/pricing
 
-The Google prices above are Google Cloud / Vertex AI global endpoint rates, not a claim about Gemini API (AI Studio) billing. Route those catalog entries through Vertex AI only. The Gemini 4 Carbon and Argon rates reflect the schedule effective December 1, 2026. The Hydrogen rate is the listed global rate.
+Google pricing in this catalog is specifically the Google Cloud / Vertex AI global endpoint rate card. It is not a claim about Gemini API (AI Studio) pricing; the Google aliases must route through Vertex AI. Carbon and Argon reflect the rate schedule effective December 1, 2026.
 
-Claude Haiku 5.5 has a higher input/output rate for prompts over 100,000 tokens ($0.50/$2.50 per MTok); this catalog's base price is only valid at or below that threshold. Keep Haiku disabled until the metering layer can classify long-context pricing, or enforce the threshold before dispatch.
+Claude Haiku 5.5's $0.10/$0.50 base tier applies to prompts up to 100,000 input tokens. Above 100,000 tokens, the published rate is $0.50/$2.50 per MTok. The catalog caps the economy alias at 100,000 input tokens until a separate long-context price tier is implemented.
 
-## Metering follow-up required before enabling
+## Billing and dispatch safeguards
 
-The current FIN-2 settlement function calculates standard input and output token cost. Although this catalog stores cached-input prices, FIN-2 does not yet accept provider cached-input token counts, so cached-input rates must not be used for customer billing until that settlement path is extended and tested. Provider-specific long-context, batch, fast/priority, regional, multimodal, tool, and cache-write surcharges are not represented in this base text-token catalog.
-
-No model in this migration is enabled. No API keys are stored in the repository.
+- Existing MiFounders budget reservations, usage settlements, and financial ledger remain authoritative.
+- Price changes are new immutable rows in `model_price_versions`; historical price rows are retained.
+- Cached-input prices are recorded, and the existing cached-token settlement migration stores cache-read counts. The provider adapter must pass actual cached-input token counts into settlement before cached usage is billed at the discounted rate.
+- Long-context, batch, fast/priority, regional, multimodal, tool, and cache-write surcharges are not represented by these base text-token prices.
+- Open-weight models remain a roadmap item and are not enabled in this catalog refresh.
