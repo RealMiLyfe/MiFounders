@@ -49,7 +49,7 @@ def register(c, email="founder@example.com"):
 
 def test_health_and_auth_workspace(client):
     assert client.get('/health').json()['version']=='0.9.0-dev'
-    ready=client.get('/ready'); assert ready.status_code==200 and ready.json()['status']=='ready' and ready.json()['migrations_applied']==28
+    ready=client.get('/ready'); assert ready.status_code==200 and ready.json()['status']=='ready' and ready.json()['migrations_applied']==29
     data=register(client)
     me=client.get('/api/auth/me').json()
     assert me['user']['email']=='founder@example.com'
@@ -1126,7 +1126,7 @@ def test_migrations_are_idempotent_and_add_pending_invitation_index(client):
         else:
             index_row=db.execute("SELECT name FROM sqlite_master WHERE type='index' AND name='uq_org_invitations_pending_email'").fetchone()
         assert index_row is not None
-        assert len(versions)==len(set(versions)) and versions[-1]=='0028_current_anthropic_model_aliases'
+        assert len(versions)==len(set(versions)) and versions[-1]=='0029_current_provider_catalog_refresh'
         organization_id=db.execute('SELECT organization_id FROM workspaces WHERE id=?',(workspace_id,)).fetchone()['organization_id']
         owner_id=db.execute("SELECT id FROM users WHERE email='founder@example.com'").fetchone()['id']
         stamp='2026-12-09T00:00:00+00:00'
@@ -1202,12 +1202,12 @@ def test_project_edit_validation_and_history_is_not_duplicated(client):
 
 def test_initial_provider_catalog_is_seeded_disabled_and_unapproved(client):
     with connect() as conn:
-        models = conn.execute("SELECT provider,model_name,model_tier,status,max_input_tokens FROM model_catalog ORDER BY provider,model_tier").fetchall()
+        models = conn.execute("SELECT provider,model_name,provider_model_name,model_tier,status,max_input_tokens FROM model_catalog ORDER BY provider,model_tier").fetchall()
         prices = conn.execute("SELECT p.id,p.approved_by,p.source_url,p.input_micro_usd_per_million,p.output_micro_usd_per_million,p.cached_input_micro_usd_per_million,p.effective_to FROM model_price_versions p").fetchall()
     assert len(models) == 9
     # The corrected OpenAI economy rate is a new immutable price version;
     # the superseded seed price remains for historical usage reconciliation.
-    assert len(prices) == 21
+    assert len(prices) == 30
     by_price_id = {row["id"]: row for row in prices}
     assert by_price_id["price-openai-economy"]["effective_to"] is not None
     corrected = by_price_id["price-openai-economy-20261210-v2"]
@@ -1217,9 +1217,27 @@ def test_initial_provider_catalog_is_seeded_disabled_and_unapproved(client):
     assert {row["model_tier"] for row in models} == {"economy", "standard", "advanced"}
     assert all(row["status"] == "disabled" for row in models)
     caps = {row["model_name"]: row["max_input_tokens"] for row in models}
-    assert caps["mifounders-anthropic-economy"] == 200000
-    assert caps["mifounders-gemini-standard"] == 200000
+    assert caps["mifounders-anthropic-economy"] == 100000
+    assert caps["mifounders-anthropic-standard"] == 1000000
+    assert caps["mifounders-gemini-standard"] == 1000000
     assert caps["mifounders-openai-premium"] == 200000
+    provider_ids = {row["model_name"]: row["provider_model_name"] for row in models}
+    assert provider_ids == {
+        "mifounders-openai-economy": "gpt-6-luna",
+        "mifounders-openai-standard": "gpt-6.1-terra",
+        "mifounders-openai-premium": "gpt-6.3-astra",
+        "mifounders-anthropic-economy": "claude-haiku-5-5",
+        "mifounders-anthropic-standard": "claude-sonnet-5-5",
+        "mifounders-anthropic-premium": "claude-opus-5-5",
+        "mifounders-gemini-economy": "gemini-4-hydrogen",
+        "mifounders-gemini-standard": "gemini-4-carbon",
+        "mifounders-gemini-premium": "gemini-4-argon",
+    }
+    by_price_id = {row["id"]: row for row in prices}
+    assert by_price_id["price-openai-economy-20261213-v3"]["effective_to"] is None
+    assert (by_price_id["price-openai-economy-20261213-v3"]["input_micro_usd_per_million"], by_price_id["price-openai-economy-20261213-v3"]["output_micro_usd_per_million"]) == (100000, 500000)
+    assert by_price_id["price-gemini-standard-20261213-v3"]["effective_to"] == "2027-01-01T00:00:00+00:00"
+    assert by_price_id["price-gemini-standard-20270101-v3"]["input_micro_usd_per_million"] == 4000000
     assert all(row["approved_by"] is None and row["source_url"].startswith("https://") for row in prices)
     assert all(row["input_micro_usd_per_million"] > 0 and row["output_micro_usd_per_million"] > 0 for row in prices)
 
