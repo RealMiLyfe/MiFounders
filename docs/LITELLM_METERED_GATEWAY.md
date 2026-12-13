@@ -17,23 +17,23 @@ MiFounders calls a separately operated LiteLLM Proxy over HTTPS. LiteLLM normali
 
 ## Initial provider/model selection
 
-Migrations 0027–0028 add concrete provider API model IDs to each stable MiFounders LiteLLM alias and create dated price versions. All nine catalog entries remain disabled. All nine catalog entries remain disabled. The selected standard text-token prices below are USD per 1 million input/output tokens; cached-input prices are shown separately. Model context caps are conservatively set to 200,000 input tokens for this first pass.
+Migrations 0027–0030 add concrete provider API model IDs to each stable MiFounders LiteLLM alias and create dated price versions. All nine catalog entries remain disabled. The selected standard text-token prices below are USD per 1 million input/output tokens; cached-input prices are shown separately. Model context caps are conservatively set to 200,000 input tokens for this first pass.
 
 | Provider | Tier / LiteLLM alias | Provider API model | Input / output | Cached input |
 |---|---|---|---:|---:|
 | OpenAI | Economy | `gpt-6-luna` | $0.05 / $0.25 | $0.005 |
-| OpenAI | Standard | `gpt-6.1-sol` | $1.00 / $5.00 | $0.05 |
-| OpenAI | Premium | `gpt-6-astra` | $5.00 / $25.00 | $0.50 |
-| Anthropic | Economy | `claude-haiku-4-5-20251001` | $1.00 / $5.00 | $0.10 |
+| OpenAI | Standard | `gpt-6.2-sol` | $2.00 / $10.00 | $0.10 |
+| OpenAI | Premium | `gpt-6.3-astra` | $8.00 / $40.00 | $0.40 |
+| Anthropic | Economy | `claude-haiku-5-5` | $0.10 / $0.50 | $0.01 |
 | Anthropic | Standard | `claude-sonnet-5-5` | $2.00 / $10.00 | $0.10 |
 | Anthropic | Premium | `claude-opus-5-5` | $4.00 / $20.00 | $0.20 |
-| Google | Economy | `gemini-3.5-flash-lite` | $0.30 / $2.50 | $0.03 |
-| Google | Standard | `gemini-3.8-flash` | $0.75 / $3.75 through 2026-12-31; $1.50 / $7.50 from 2027-01-01 | $0.075 / $0.15 |
+| Google | Economy | `gemini-4-hydrogen` | $1.50 / $7.50 | $0.075 |
+| Google | Standard | `gemini-4-argon` | $4.00 / $20.00 | $0.20 |
 | Google | Premium | `gemini-4-carbon` | $4.00 / $20.00 | $0.20 |
 
 The aliases remain `mifounders-openai-economy/standard/premium`, `mifounders-anthropic-economy/standard/premium`, and `mifounders-gemini-economy/standard/premium`. The concrete provider IDs are recorded in `model_catalog.provider_model_name` and in `litellm.config.example.yaml`.
 
-The Google Gemini 3.8 Flash price changes on January 1, 2027; migration 0027 schedules the future price version so the meter selects the effective version automatically. Gemini 4 Argon is intentionally not selected: Google announced automatic routing to Gemini 4 Carbon effective December 15, 2026, at the same Standard and Batch rates. The config uses Carbon directly.
+The Google Gemini 3.8 Flash price changes on January 1, 2027; migration 0027 schedules the future price version so the meter selects the effective version automatically. Gemini 4 Argon is intentionally not selected: Google announced automatic routing to Gemini 4 Carbon effective December 15, 2026, at the same Standard and Batch rates. The config uses the Vertex AI `vertex_ai/` route for Hydrogen, Carbon, and Argon, with Vertex project/location/credentials rather than a Gemini Developer API key.
 
 These reference prices cover standard text input/output and cached-input tokens only. They do not include long-context surcharges where applicable, cache-write/storage fees, image/audio/video, grounding/search, batch/flex/priority modes, regional processing, or other tool charges. The current meter does not price those modalities/charges; keep those capabilities disabled until their costs are modeled. Confirm the provider account's billing tier, exact API access, region and current price page before enabling a model. These are reference versions, not a guarantee of the user's account-specific bill.
 
@@ -65,7 +65,7 @@ The model catalog row must be enabled by an authorized operator, its max_input_t
 
 Use the official container image ghcr.io/berriai/litellm:v1.113.0 as the evaluated baseline. Pin the image tag (or digest after pulling), verify its published cosign signature, and review release notes before upgrades. The proxy should have its own managed PostgreSQL database for virtual keys and configuration; do not couple LiteLLM schema migrations to MiFounders' database. Keep its management API private.
 
-The checked-in litellm.config.example.yaml contains the selected provider model IDs and aliases. Configure provider keys in the proxy's secret manager before deploying, then verify each model ID is enabled for the actual provider account. The nine provider aliases are intentionally separate; do not load-balance across models with different quality characteristics until MiFounders evaluations demonstrate equivalent task quality.
+The checked-in litellm.config.example.yaml contains the selected provider model IDs and aliases. Google is routed through Vertex AI with `VERTEXAI_PROJECT`, `VERTEXAI_LOCATION`, and `GOOGLE_APPLICATION_CREDENTIALS`. Configure provider keys in the proxy's secret manager before deploying, then verify each model ID is enabled for the actual provider account. The nine provider aliases are intentionally separate; do not load-balance across models with different quality characteristics until MiFounders evaluations demonstrate equivalent task quality.
 
 LiteLLM's model cost map is useful for diagnostics, but it is not authoritative for MiFounders financial enforcement. MiFounders' versioned price table and integer micro-USD meter remain the source of truth. Verify that every enabled alias has a corresponding approved MiFounders price version. A missing or zero LiteLLM cost-map price must never be interpreted as a free model.
 
@@ -73,7 +73,7 @@ LiteLLM's model cost map is useful for diagnostics, but it is not authoritative 
 
 Migration 0017 adds dispatch_started_at so a process crash between provider dispatch and settlement cannot turn a retry into a duplicate paid call. A reservation with no dispatch marker may be safely claimed; a marked request cannot be dispatched again.
 
-Migration 0020 adds max_input_tokens to the model catalog and enforces the configured price-tier ceiling during reservation. The three provider families now use conservative 200,000-token input caps. This is intentionally below the advertised context windows and avoids crossing long-context price tiers in the first release. New models default to 1,000,000 but operators must set a lower limit where the provider price tier changes sooner. A request whose conservative input-token cap exceeds the model limit is rejected before reservation or dispatch.
+Migration 0020 adds max_input_tokens to the model catalog and enforces the configured price-tier ceiling during reservation. The three provider families now use conservative 200,000-token input caps. Migration 0030 corrects OpenAI Standard to `gpt-6.2-sol` and appends its $2/$10/$0.10 standard/cached-input price version. This is intentionally below the advertised context windows and avoids crossing long-context price tiers in the first release. New models default to 1,000,000 but operators must set a lower limit where the provider price tier changes sooner. A request whose conservative input-token cap exceeds the model limit is rejected before reservation or dispatch.
 
 Migration 0027 adds concrete provider model IDs, conservative input caps, and versioned standard text/cached-input rates, including the scheduled Gemini 3.8 Flash January 2027 price change. Migration 0028 aligns Anthropic standard and premium aliases to the current stable Claude Sonnet 5.5 and Opus 5.5 API IDs and their published base token rates; the Haiku 4.5 economy tier remains pinned with its matching price version. Migration 0019 records cached_input_tokens in the usage settlement. The adapter uses LiteLLM's normalized usage format: prompt_tokens already includes cache-hit and cache-miss tokens, and prompt_tokens_details.cached_tokens reports the cache-hit subset across supported providers. Cached reads settle at the cached-input rate from the exact price version; if no cached-token count is returned, all input is charged at the normal input rate. If the cached rate is zero or unspecified, it falls back to the normal input rate. Provider cache-creation/write tokens (Anthropic cache_creation_input_tokens or OpenAI cache_write_tokens_details) are currently not priced; if returned, the request is marked unreconciled and its reservation stays held rather than risking an undercharge. The reservation still covers the full input cap at the normal rate, so cache discounts reduce actual settlement without weakening the pre-call reserve.
 
