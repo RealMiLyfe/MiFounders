@@ -6,7 +6,7 @@ UPDATE model_catalog
  WHERE id='model-openai-standard';
 
 UPDATE model_price_versions
- SET effective_to='2026-12-13T19:45:00+00:00'
+ SET effective_to='2026-12-13T19:36:30+00:00'
  WHERE id='price-openai-standard-20261213-v4'
    AND effective_to IS NULL;
 
@@ -18,9 +18,9 @@ INSERT INTO model_price_versions(
 SELECT
  'price-openai-standard-20261213-v5',id,'USD',
  2000000,10000000,100000,
- '2026-12-13T19:45:00+00:00',
+ '2026-12-13T19:36:30+00:00',
  'https://developers.openai.com/api/docs/pricing',
- '2026-12-13T19:45:00+00:00'
+ '2026-12-13T19:36:30+00:00'
 FROM model_catalog
 WHERE id='model-openai-standard'
  AND NOT EXISTS(
