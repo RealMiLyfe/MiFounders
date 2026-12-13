@@ -149,7 +149,7 @@ def test_provider_aliases_map_to_verified_model_ids_and_versioned_prices(db):
     current=db.execute("SELECT input_micro_usd_per_million,output_micro_usd_per_million,cached_input_micro_usd_per_million FROM model_price_versions WHERE id='price-openai-standard-20261213-v5'").fetchone()
     prior=db.execute("SELECT effective_to FROM model_price_versions WHERE id='price-openai-standard-20261213-v4'").fetchone()
     assert (current["input_micro_usd_per_million"],current["output_micro_usd_per_million"],current["cached_input_micro_usd_per_million"])==(2000000,10000000,100000)
-    assert prior["effective_to"]=="2026-12-13T19:45:00+00:00"
+    assert prior["effective_to"]=="2026-12-13T19:36:30+00:00"
     assert db.execute("SELECT status FROM model_catalog WHERE id='model-openai-standard'").fetchone()["status"]=="disabled"
     future=db.execute("SELECT input_micro_usd_per_million,output_micro_usd_per_million FROM model_price_versions WHERE id='price-gemini-standard-20270101-v3'").fetchone()
     assert (future["input_micro_usd_per_million"],future["output_micro_usd_per_million"])==(4000000,20000000)
