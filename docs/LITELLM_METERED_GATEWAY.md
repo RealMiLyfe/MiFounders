@@ -1,6 +1,6 @@
 # MiFounders LiteLLM Metered Gateway
 
-**Status:** GitHub Actions run [#48619170390](https://github.com/RealMiLyfe/MiFounders/actions/runs/48619170390) passed SQLite, PostgreSQL 17 and the application/worker Docker build on implementation commit `6d5a09456b8d6b1536b214796abfa662903d3ee4`. The exact-head documentation follow-up [#48619627004](https://github.com/RealMiLyfe/MiFounders/actions/runs/48619627004) also passed. Live provider validation remains outstanding.  
+**Status:** The prior implementation and catalog baseline passed SQLite, PostgreSQL 17, and the application/worker Docker build. The current corrective catalog wave is committed on PR #2; the first push-triggered workflow run [#49154246631](https://github.com/RealMiLyfe/MiFounders/actions/runs/49154246631) ended in a GitHub Actions startup failure before any jobs ran, so exact-head validation is still pending. No live provider credentials or real provider calls have been supplied. All model rows remain disabled.  
 **Scope:** MiFounders only.
 
 ## Selected architecture
