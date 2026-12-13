@@ -29,6 +29,10 @@ UPDATE model_price_versions SET effective_to='2026-12-13T19:30:00+00:00'
   'price-gemini-standard-20261210-v2',
   'price-gemini-premium-20261210-v2'
  ) AND effective_to IS NULL;
+-- The prior Gemini standard price was pre-scheduled to expire on Jan 1, 2027;
+-- close it now because the alias now maps to Carbon at the Dec 13 list rate.
+UPDATE model_price_versions SET effective_to='2026-12-13T19:30:00+00:00'
+ WHERE id='price-gemini-standard-20261210-v2' AND effective_to>'2026-12-13T19:30:00+00:00';
 
 -- A future Gemini standard-tier price was already scheduled for Jan 1, 2027.
 -- It now represents Carbon at $4/$20 (not Hydrogen), so correct that not-yet-effective row.
