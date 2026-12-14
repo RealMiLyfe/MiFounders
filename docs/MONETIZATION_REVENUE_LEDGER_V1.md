@@ -33,7 +33,7 @@ Journal entries are balanced and immutable through the existing FIN-1 ledger. Co
 - `GET /api/finance/revenue-events?workspace_id=...`: owner/admin lists recent events.
 - `GET /api/finance/dashboard?workspace_id=...`: includes gross recognized monetization, platform revenue, partner payable, tax liability and source breakdown.
 
-Required fields include workspace, source type/reference, idempotency key, gross amount, platform revenue, partner payable, tax liability and settlement state. Venture source types additionally require a same-workspace venture ID and approved agreement/statement reference.
+Required fields include workspace, source type/reference, idempotency key, gross amount, platform revenue, partner payable, tax liability and settlement state. Venture source types additionally require a same-workspace venture ID and a bounded owner/admin-supplied approval-reference string. The current service stores that reference but does not verify an executed contract or external approval record; contract review remains a manual prerequisite.
 
 ## Explicit non-capabilities
 
