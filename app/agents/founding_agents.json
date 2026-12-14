@@ -42,9 +42,9 @@
       "workspace.tasks.read",
       "workspace.task.create",
       "workspace.projects.read",
-      "workspace.sops.read"
-    ,
-      "agent.delegate"]
+      "workspace.sops.read",
+      "agent.delegate"
+    ]
   },
   {
     "id": "venture-research",
@@ -86,7 +86,8 @@
       "division.workflow.draft",
       "agent.model.execute",
       "workspace.tasks.read",
-      "workspace.projects.read"
+      "workspace.projects.read",
+      "agent.delegate"
     ]
   },
   {
@@ -131,7 +132,8 @@
       "workspace.tasks.read",
       "workspace.task.create",
       "workspace.projects.read",
-      "workspace.sops.read"
+      "workspace.sops.read",
+      "agent.delegate"
     ]
   },
   {
@@ -174,7 +176,8 @@
       "division.workflow.draft",
       "agent.model.execute",
       "workspace.tasks.read",
-      "workspace.projects.read"
+      "workspace.projects.read",
+      "agent.delegate"
     ]
   },
   {
@@ -217,7 +220,8 @@
       "division.workflow.draft",
       "agent.model.execute",
       "workspace.tasks.read",
-      "workspace.projects.read"
+      "workspace.projects.read",
+      "agent.delegate"
     ]
   },
   {
@@ -259,7 +263,8 @@
       "division.workflow.draft",
       "agent.model.execute",
       "workspace.tasks.read",
-      "workspace.projects.read"
+      "workspace.projects.read",
+      "agent.delegate"
     ]
   },
   {
@@ -304,7 +309,8 @@
       "workspace.tasks.read",
       "workspace.task.create",
       "workspace.projects.read",
-      "workspace.sops.read"
+      "workspace.sops.read",
+      "agent.delegate"
     ]
   },
   {
@@ -345,7 +351,8 @@
     "capability_grants": [
       "division.workflow.draft",
       "agent.model.execute",
-      "workspace.tasks.read"
+      "workspace.tasks.read",
+      "agent.delegate"
     ]
   },
   {
@@ -389,9 +396,9 @@
       "workspace.tasks.read",
       "workspace.task.create",
       "workspace.projects.read",
-      "workspace.sops.read"
-    ,
-      "agent.delegate"]
+      "workspace.sops.read",
+      "agent.delegate"
+    ]
   },
   {
     "id": "automation-engineer",
@@ -434,7 +441,8 @@
       "workspace.tasks.read",
       "workspace.task.create",
       "workspace.projects.read",
-      "workspace.sops.read"
+      "workspace.sops.read",
+      "agent.delegate"
     ]
   },
   {
@@ -477,7 +485,8 @@
       "agent.model.execute",
       "workspace.tasks.read",
       "workspace.projects.read",
-      "workspace.sops.read"
+      "workspace.sops.read",
+      "agent.delegate"
     ]
   },
   {
@@ -519,7 +528,8 @@
       "division.workflow.draft",
       "agent.model.execute",
       "workspace.tasks.read",
-      "workspace.projects.read"
+      "workspace.projects.read",
+      "agent.delegate"
     ]
   }
 ]
