@@ -1790,6 +1790,50 @@ def test_division_specialist_plans_are_generated_for_all_twelve_divisions(client
         assert all(item['agent_spec_id'] in {a['id'] for a in SPEC_BY_ID.values()} for item in generated['tasks'])
 
 
+def test_all_divisions_dispatch_policy_generated_specialists(client):
+    from app.division_workflows import DIVISION_WORKFLOWS
+    from app.tool_executor import SPEC_BY_ID, execute_approved_job
+    from app.db import connect
+    from datetime import datetime,timedelta,timezone
+    from pathlib import Path
+    import json
+    wid=register(client)['workspace_id']
+    for spec in SPEC_BY_ID.values():
+        created=client.post('/api/agents',json={'workspace_id':wid,'spec_id':spec['id']})
+        assert created.status_code==200,created.text
+    reviewer=client.get('/api/auth/me').json()['user']['id']
+    worker='division-policy-test-worker'
+    expiry=(datetime.now(timezone.utc)+timedelta(minutes=10)).isoformat()
+    stamp=datetime.now(timezone.utc).isoformat()
+    policies=json.loads(Path('app/agents/specialist_plans.json').read_text())
+    for workflow in DIVISION_WORKFLOWS:
+        response=client.post(f"/api/divisions/{workflow['division_id']}/workflows",json={
+            'workspace_id':wid,'objective':f"Evaluate {workflow['name']} for controlled rollout",
+            'inputs':{'founder_context':'Only use this workspace-provided summary.'}
+        })
+        assert response.status_code==201,response.text
+        job=response.json()['job']
+        with connect() as db:
+            db.execute("""UPDATE agent_jobs SET status='running',approval_required=1,reviewer_id=?,
+                approval_decision='approve',approved_at=?,lease_worker_id=?,lease_expires_at=?
+                WHERE workspace_id=? AND id=?""",(reviewer,stamp,worker,expiry,wid,job['id']))
+        result=execute_approved_job(wid,job['id'],worker_id=worker)
+        plan=result['specialist_plan']
+        assert plan['generated_by']=='deterministic_policy'
+        assert plan['model_used'] is False
+        assert result['specialist_jobs']
+        assert len(result['specialist_jobs'])<=4
+        assert all(item['approval_required'] is True for item in result['specialist_jobs'])
+        allowed={target for target,_ in policies[workflow['division_id']]}
+        assert {item['agent_spec_id'] for item in result['specialist_jobs']}.issubset(allowed)
+        child_ids=[item['job_id'] for item in result['specialist_jobs']]
+        with connect() as db:
+            rows=db.execute("SELECT status,capability_id,action FROM agent_jobs WHERE workspace_id=? AND id IN ("+
+                ",".join("?" for _ in child_ids)+")",(wid,*child_ids)).fetchall()
+        assert len(rows)==len(child_ids)
+        assert all(row['status']=='awaiting_approval' and row['capability_id']=='agent.model.execute'
+                   and row['action']=='generate_model_output' for row in rows)
+
 def test_agent_delegation_persists_child_and_waits_for_required_completion(client,monkeypatch):
     wid=register(client)['workspace_id']
     parent,parent_agent,target_agent=_delegation_parent_and_target(client,wid)
