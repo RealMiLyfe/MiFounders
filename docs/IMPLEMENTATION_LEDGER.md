@@ -76,3 +76,6 @@ A whole-project audit is recorded in [PROJECT_AUDIT_2026-12-14.md](PROJECT_AUDIT
 - **Agent specialization:** metered agent prompts now include the trusted versioned role/mission/instructions/skills/context policy/output criteria from the founding-agent registry; unknown or stale agent specs fail before budget reservation or dispatch.
 - **FIN-4 control note:** collected monetization receipts debit dedicated account 1020. Venture approval references are operator-supplied metadata only; contract execution/approval is not machine-verified.
 - **Validation:** the latest integrated changes remain unvalidated until an exact-head CI run completes all required stages.
+
+- **Agent specialization limitation:** model prompts now consume trusted versioned agent specs, but all 12 agents still share the same six capability grants and generic summary/recommendation schema. Division-specific domain tools and cross-agent orchestration remain unfinished; no local/open-weight inference backend is implemented.
+- **Provider catalog caution:** all entries remain disabled. Anthropic/Vertex exact model IDs and account eligibility must be rechecked against provider documentation before activation; the checked-in mapping is not proof of live availability.
