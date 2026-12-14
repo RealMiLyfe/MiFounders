@@ -1,8 +1,5 @@
 import pytest
 
-from app import agent_job_store
-from app.agent_job_store import JobStoreError
-
 
 class _FakeDB:
     def __enter__(self):
@@ -24,6 +21,9 @@ class _FakeDB:
     ],
 )
 def test_idempotency_key_is_bound_to_agent_spec_scope_and_requester(monkeypatch, field, new_value):
+    # Import after test_app.py has configured its isolated database path.
+    from app import agent_job_store
+    from app.agent_job_store import JobStoreError
     existing = {
         "payload_sha256": "same-payload-hash",
         "agent_id": "agent-instance-1",
