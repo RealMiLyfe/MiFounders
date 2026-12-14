@@ -1711,11 +1711,12 @@ def _delegation_parent_and_target(client, wid):
     from app.db import connect
     from datetime import datetime,timedelta,timezone
     stamp=datetime.now(timezone.utc).isoformat()
+    reviewer_id=client.get('/api/auth/me').json()['user']['id']
     with connect() as db:
-        db.execute("""UPDATE agent_jobs SET status='running',approval_required=1,reviewer_id='reviewer',
+        db.execute("""UPDATE agent_jobs SET status='running',approval_required=1,reviewer_id=?,
             approval_decision='approve',approved_at=?,lease_worker_id='delegation-worker',lease_expires_at=?
             WHERE workspace_id=? AND id=?""",
-            (stamp,(datetime.now(timezone.utc)+timedelta(minutes=5)).isoformat(),wid,job['id']))
+            (reviewer_id,stamp,(datetime.now(timezone.utc)+timedelta(minutes=5)).isoformat(),wid,job['id']))
     return job,parent_agent.json(),target_agent.json()
 
 
