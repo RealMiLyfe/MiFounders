@@ -101,3 +101,6 @@ Before enabling this in staging:
 7. Verify timeout/unknown outcomes stay held and have an operator reconciliation procedure.
 
 No provider call or live AI spend is performed by CI tests. No provider credentials are included in the repository.
+
+
+Paid provider activation is deferred. Keep every model catalog entry disabled and do not configure provider credentials until the founder explicitly resumes that work.
