@@ -133,3 +133,20 @@ After the initial audit, worker operations and FIN-4 were ported into `mifounder
 
 ### Remaining AI Workforce product gap
 The metered gateway now uses role/mission/instruction-specific trusted prompts and validates the agent spec version. However, the 12 founding agents still share the same broad six-capability grant set and the same `summary + recommendations` output schema. Cross-agent delegation/swarm coordination and division-specific domain tools (finance, CRM, marketing, people, analytics, etc.) are not implemented. The model path is provider-only and disabled; there is no local/open-weight inference runtime yet. Do not present the registry as 12 fully autonomous specialist agents until these controls and tools exist.
+
+
+## Cross-source audit: Dropbox handoff, roadmap and architecture
+
+Read-only review of the MiFounders Dropbox folder found the latest project handoff at `/MiFounders/04 - Documentation & Roadmap/MiFounders — December 9 Build & Execution Handoff.paper` (modified 2026-12-10), plus the 2026-12-08 roadmap, architecture baseline, project overview and open-source repository audit.
+
+- The December 10 handoff identifies `mifounders/swarm-wave-1` / PR #14 as the active integrated branch and records the same six-tool, metered-worker, credit-lot, browser and staging-gate work. This corroborates selecting PR #14's branch as the current consolidation line.
+- The older Project Overview lists 20 specialist roles; the later handoff and current repository use 12 founding agents mapped to 12 divisions. Treat 12 as the current product scope; the 20-role list is an older aspiration, not implemented scope.
+- The Dropbox Architecture Baseline and Open-Source Repository Audit select PostgreSQL + FastAPI + Next.js, LangGraph for agent coordination, and Temporal for durable business execution; ERPNext is optional. The current repository has no Next.js manifest, no LangGraph/Temporal dependency or service, and instead uses static HTML/JavaScript served by FastAPI plus a custom database-backed polling worker. This is an explicit architecture divergence to resolve before v1.0; do not blindly add frameworks without a migration plan.
+- The December 10 handoff recommends evaluating Railway for persistent PostgreSQL/API/worker hosting and says Vercel team scope was not authorized. The current PR stack does not establish an approved deployment host. Hosting remains undecided; no deployment is authorized.
+- Dropbox's v0.9.0-final ZIP and handoff are historical artifacts. The GitHub source import is a 54-text-file reconstruction, not a byte-identical archive; the official binary logo and nested release ZIP/Git bundle were not imported. GitHub confirms `app/static/official-logo.webp` is absent. The current HTML uses a text-based Mi mark.
+- PR #1, the import baseline, is still draft/unmerged. PR #14 targets that unmerged import branch. Therefore the safe merge order is PR #1 baseline first, then the validated PR #14 integration branch; do not merge feature stacks directly to main out of order.
+
+### Current integration validation — exact implementation head
+- Full run #49356501310 passed on `a95fb17b44d19aecd83215765287b5181dc47f24`: SQLite 136 passed; Chromium/local-SMTP browser regression passed; PostgreSQL 17 136 passed; application/worker Docker build and cleanup passed.
+- Security run #49356501238 passed both the pinned dependency audit and staging-preflight/AI-approval tests.
+- One upstream Starlette/AnyIO deprecation warning and the GitHub Actions Node 20-to-24 transition warning remain. This validates that exact implementation head only; subsequent documentation-only changes need a fresh exact-head run.
