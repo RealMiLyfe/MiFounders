@@ -431,6 +431,10 @@ def test_approved_agent_output_uses_meter_settlement_ledger_and_one_provider_dis
     )
     first=agent_gateway.generate_agent_output(job)
     assert first["summary"].startswith("The target segment")
+    system_message=FakeClient.calls[0][2]["json"]["messages"][0]["content"]
+    assert "Strategic planning and founder support" in system_message
+    assert "Translate founder goals into prioritized, measurable plans" in system_message
+    assert "Clarify assumptions before making recommendations." in system_message
     assert len(FakeClient.calls)==1
     assert FakeClient.calls[0][0]=="https://litellm.internal/v1/chat/completions"
     request=db.execute("SELECT id,status,actual_micro_usd FROM ai_model_requests WHERE idempotency_key=?",
@@ -465,3 +469,14 @@ def test_provider_aliases_map_to_latest_disabled_models_and_price_versions(db):
     prior = db.execute("SELECT effective_to FROM model_price_versions WHERE id='price-openai-standard-20261213-v4'").fetchone()
     assert tuple(current) == (2000000,10000000,100000)
     assert prior["effective_to"] == "2026-12-13T19:36:30+00:00"
+
+
+def test_agent_gateway_rejects_unknown_or_changed_agent_spec_before_dispatch(monkeypatch,db):
+    configured(monkeypatch)
+    monkeypatch.setattr(agent_gateway,"connect",lambda:db)
+    job={"id":"agent-job-invalid-spec","workspace_id":"ws","requested_by":"u",
+         "agent_id":"not-a-founding-agent","agent_version":"1.0.0",
+         "payload":{"arguments":{"objective":"Assess the market opportunity","context":""}}}
+    with pytest.raises(agent_gateway.GatewayUnavailable,match="specification"):
+        agent_gateway.generate_agent_output(job)
+    assert FakeClient.calls == []
