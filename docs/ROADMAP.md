@@ -234,3 +234,8 @@ Financial Command displays actual recorded receipts/refunds, metered AI expenses
 The Whop adapter and gateway are covered by repository tests, but there has not yet been a live sandbox checkout/webhook drill or live provider request. Sandbox credentials, Whop account/variant IDs, public HTTPS staging URL, private LiteLLM deployment, and provider keys still need to be configured in the staging secret manager. The branch's latest CI result is the authority for the current test count; staging and beta remain NO-GO until those external checks and the security/accounting review pass.
 
 See [LITELLM_METERED_GATEWAY.md](LITELLM_METERED_GATEWAY.md), [WHOP_SANDBOX_BILLING.md](WHOP_SANDBOX_BILLING.md), [TOKEN_EFFICIENCY_AND_OPEN_WEIGHTS.md](TOKEN_EFFICIENCY_AND_OPEN_WEIGHTS.md), and [DEPLOYMENT.md](DEPLOYMENT.md).
+
+
+## 2026-12-14 continuation — integration work in progress
+
+The whole-project audit is documented in [PROJECT_AUDIT_2026-12-14.md](PROJECT_AUDIT_2026-12-14.md). The integrated `swarm-wave-1` line now includes worker heartbeat/lease pulse and FIN-4 revenue recognition as forward-only migrations 0031 and 0032. These additions are implemented but require exact-head SQLite, PostgreSQL 17, browser, Docker and security validation before they can be considered complete. Paid model providers remain disabled; deterministic workflow tools are the no-paid-inference baseline. Staging and controlled beta remain NO-GO.
