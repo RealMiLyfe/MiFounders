@@ -20,7 +20,7 @@ All values are USD integer minor units (cents), never floats. Each event must sa
 
 The service rejects unbalanced inputs, unknown source types, duplicate source references, changed idempotency payloads, cross-workspace venture references, and venture events without an approval/agreement reference.
 
-- Collected event: debit Whop processor clearing (1010).
+- Collected event: debit monetization settlement clearing (1020).
 - Receivable event: debit accounts receivable (1200).
 - Credit the source-specific platform revenue account (advertising 4400, marketplace 4500, venture management 4600, venture participation 4610).
 - Credit partner/publisher payable (2300) and tax payable (2400) only when amounts are nonzero.
