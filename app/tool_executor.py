@@ -12,6 +12,7 @@ from app.divisions import DIVISIONS
 from app.division_workflows import WORKFLOW_BY_ID
 from app.agent_job_store import _json, _now
 from app.agent_model_gateway import generate_agent_output, GatewayUnavailable
+from app.agent_delegation import delegate_job, DelegationError, DELEGATION_BY_ID
 
 ROOT=Path(__file__).resolve().parent
 AGENT_SPECS=json.loads((ROOT/"agents"/"founding_agents.json").read_text(encoding="utf-8"))
@@ -156,6 +157,60 @@ def _list_sops(db, job, arguments):
     return {"kind":"sop_index","workspace_id":job["workspace_id"],"items":[dict(row) for row in rows]}
 
 
+def _dispatch_specialist_plan(job, specialist_tasks):
+    """Create bounded, idempotent model-analysis child jobs from an approved founder plan."""
+    if not isinstance(specialist_tasks, list) or not 1 <= len(specialist_tasks) <= 4:
+        raise ToolExecutionError("invalid_specialist_plan","Specialist plan must contain one to four tasks.")
+    with connect() as db:
+        parent_spec = one(db, "SELECT spec_id FROM agents WHERE id=? AND workspace_id=?",
+                          (job["agent_id"], job["workspace_id"]))
+    if not parent_spec or parent_spec["spec_id"] != "chief-strategy":
+        raise ToolExecutionError("delegation_source_denied","Only the Chief Strategy agent may dispatch this workflow's specialist plan.")
+    policy = DELEGATION_BY_ID.get(parent_spec["spec_id"], {})
+    allowed_targets = set(policy.get("allowed_targets", []))
+    validated = []
+    seen = set()
+    for index, item in enumerate(specialist_tasks):
+        if not isinstance(item, dict) or set(item) - {"agent_spec_id","objective","context","required"}:
+            raise ToolExecutionError("invalid_specialist_plan","Each specialist task must use only agent_spec_id, objective, context, and required.")
+        target_spec = item.get("agent_spec_id")
+        objective = item.get("objective")
+        context = item.get("context", "")
+        required = item.get("required", True)
+        if target_spec not in allowed_targets or target_spec in seen:
+            raise ToolExecutionError("invalid_specialist_target","Specialist target is not allowlisted or is duplicated.")
+        if not isinstance(objective, str) or not 5 <= len(objective.strip()) <= 8000:
+            raise ToolExecutionError("invalid_specialist_objective","Each specialist objective must contain 5–8,000 characters.")
+        if not isinstance(context, str) or len(context.encode("utf-8")) > 12000:
+            raise ToolExecutionError("invalid_specialist_context","Specialist context must be text no larger than 12 KB.")
+        if not isinstance(required, bool):
+            raise ToolExecutionError("invalid_specialist_required","Specialist required flag must be boolean.")
+        seen.add(target_spec)
+        validated.append((index,target_spec,objective.strip(),context,required))
+    with connect() as db:
+        active = {}
+        for _, target_spec, _, _, _ in validated:
+            target = one(db, "SELECT id FROM agents WHERE workspace_id=? AND spec_id=? AND status='active' ORDER BY created_at LIMIT 1",
+                         (job["workspace_id"], target_spec))
+            if not target:
+                raise ToolExecutionError("specialist_inactive","A selected specialist is not active in this workspace.")
+            active[target_spec] = target["id"]
+    created = []
+    for index, target_spec, objective, context, required in validated:
+        try:
+            child = delegate_job(
+                job["workspace_id"], job["id"], worker_id=job["lease_worker_id"],
+                target_agent_id=active[target_spec], capability_id="agent.model.execute",
+                action="generate_model_output", data_scope="workspace_summary",
+                payload={"arguments":{"objective":objective,"context":context}},
+                required=required, idempotency_key=f"orchestration:{job['id']}:{index}",
+            )
+        except DelegationError as exc:
+            raise ToolExecutionError("specialist_delegation_denied",str(exc)) from exc
+        created.append({"agent_spec_id":target_spec,**child})
+    return created
+
+
 def execute_approved_job(workspace_id, job_id, *, worker_id):
     """Execute one approved allowlisted job and atomically persist its idempotency receipt."""
     model_job=None
@@ -174,6 +229,9 @@ def execute_approved_job(workspace_id, job_id, *, worker_id):
         else:
             if tool["id"]=="division.workflow.draft":
                 result=_draft_division(job,arguments)
+                specialist_tasks = arguments.get("inputs",{}).get("specialist_tasks",[]) if isinstance(arguments.get("inputs",{}),dict) else []
+                if specialist_tasks:
+                    result["specialist_jobs"] = _dispatch_specialist_plan(job,specialist_tasks)
             elif tool["id"]=="workspace.task.create":
                 result=_create_task(db,job,arguments)
             elif tool["id"]=="workspace.task.list":
