@@ -76,3 +76,20 @@ No shell, arbitrary Python, unrestricted HTTP, external email, CRM outreach, pub
 The 12 founding agents now have version-matched output contracts in `app/agents/output_schemas.json`. Each contract requires three division-specific deliverables in addition to the shared bounded summary and recommendations. The model gateway includes the trusted contract in the system prompt and rejects missing, extra, oversized, or wrong-agent deliverables before storing a successful output receipt. The contract version must match the assigned agent spec version; a future spec change must update its output contract and tests together.
 
 This is an output-validation boundary, not an inference backend. Paid provider execution remains disabled by default; no provider calls or charges are implied by these contracts. Deterministic workflow drafts remain explicitly labeled as deterministic.
+
+
+## Bounded agent-to-agent delegation (migration 0036)
+
+The workforce now supports persisted parent/child job relationships. Delegation is available only through the authenticated worker route:
+
+- `POST /internal/agent-jobs/{job_id}/delegate` creates a child job under the active parent worker lease.
+- `GET /api/agent-jobs/{job_id}/children?workspace_id=...` lists child jobs within the authorized workspace.
+- `POST /api/agent-jobs/{job_id}/cancel` lets an owner/admin cancel an unstarted job and its unstarted descendants. A parent with a running child cannot be cancelled; the child must first finish or fail.
+
+The source agent must have the explicit `agent.delegate` permission in `app/agents/delegation_policy.json`; the target agent must be active in the same workspace, be explicitly listed in the source agent's allowed-target set, run the current founding-agent version, and hold the requested capability in the capability catalog. The requested action and data scope are revalidated using the same policy as ordinary job preparation. A child is a normal durable job and retains its own approval requirement; delegation does not approve the child.
+
+The current hard limits are three delegation levels and four children per parent. Child records carry parent lineage and the requested/approved capability. Required children gate parent completion: a parent that finishes its own work moves to a non-claimable waiting state until all required children succeed. A required child failure or cancellation fails the parent; successful completion of the final required child closes the waiting parent. Optional children do not block parent success.
+
+The append-only hash-linked job event stream records child creation, delegated lineage, parent waiting, required-child failure, aggregate parent completion, review decisions, and cancellation. The owner/admin cancellation route also writes the workspace audit record. A running child is never silently orphaned by parent cancellation.
+
+**Integration boundary:** this delivers the authenticated delegation API, persistence, policy enforcement, and parent/child lifecycle. It does not yet make every agent autonomously decide when to delegate; an orchestrator policy/runtime must call the worker delegation route with an explicit target, capability, action, scope, and bounded payload. Provider execution remains disabled unless separately configured and approved.
