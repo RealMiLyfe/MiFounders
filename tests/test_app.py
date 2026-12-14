@@ -1760,6 +1760,37 @@ def test_founder_workflow_dispatches_approved_specialist_plan(client,monkeypatch
     assert parent['status']=='queued' and parent['waiting_for_children']==1
 
 
+def test_division_specialist_plans_are_generated_for_all_twelve_divisions(client):
+    from app.division_workflows import DIVISION_WORKFLOWS
+    from app.tool_executor import SPECIALIST_PLANS
+    from app.divisions import DIVISIONS
+    assert set(SPECIALIST_PLANS)=={d['id'] for d in DIVISIONS}
+    assert len(DIVISION_WORKFLOWS)==12
+    for workflow in DIVISION_WORKFLOWS:
+        plan=SPECIALIST_PLANS[workflow['division_id']]
+        assert 1<=len(plan)<=4
+        assert all(target!=workflow['agent_spec_id'] for target,_ in plan)
+        assert len({target for target,_ in plan})==len(plan)
+    from app.tool_executor import _generate_specialist_plan
+    wid=register(client)['workspace_id']
+    from app.db import connect
+    from app.agents import __file__ as unused
+    from app.tool_executor import SPEC_BY_ID
+    for spec in SPEC_BY_ID.values():
+        created=client.post('/api/agents',json={'workspace_id':wid,'spec_id':spec['id']})
+        assert created.status_code==200,created.text
+    for workflow in DIVISION_WORKFLOWS:
+        with connect() as db:
+            parent=db.execute("SELECT id FROM agents WHERE workspace_id=? AND spec_id=? AND status='active'",
+                              (wid,workflow['agent_spec_id'])).fetchone()
+        generated=_generate_specialist_plan({'agent_id':parent['id'],'workspace_id':wid},
+            workflow['id'],f"Evaluate {workflow['name']} for this workspace",{})
+        assert generated['generated_by']=='deterministic_policy'
+        assert generated['model_used'] is False
+        assert 1<=len(generated['tasks'])<=4
+        assert all(item['agent_spec_id'] in {a['id'] for a in SPEC_BY_ID.values()} for item in generated['tasks'])
+
+
 def test_agent_delegation_persists_child_and_waits_for_required_completion(client,monkeypatch):
     wid=register(client)['workspace_id']
     parent,parent_agent,target_agent=_delegation_parent_and_target(client,wid)
