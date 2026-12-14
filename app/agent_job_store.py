@@ -113,13 +113,14 @@ def _settle_parent_after_child(db, workspace_id, child_job_id, actor_id):
     if not relation:
         return
     parent_id = relation["parent_job_id"]
-    parent = one(db, "SELECT status,waiting_for_children FROM agent_jobs WHERE workspace_id=? AND id=?",
+    parent = one(db, "SELECT status,waiting_for_children,result_json FROM agent_jobs WHERE workspace_id=? AND id=?",
                  (workspace_id, parent_id))
     if not parent:
         return
-    required = many(db, """SELECT j.id,j.status FROM agent_job_children c
+    required = many(db, """SELECT j.id,j.agent_id,j.status,j.result_json FROM agent_job_children c
                            JOIN agent_jobs j ON j.id=c.child_job_id AND j.workspace_id=c.workspace_id
-                           WHERE c.workspace_id=? AND c.parent_job_id=? AND c.required=1""",
+                           WHERE c.workspace_id=? AND c.parent_job_id=? AND c.required=1
+                           ORDER BY c.created_at,j.id""",
                     (workspace_id, parent_id))
     if any(row["status"] in {"failed", "cancelled"} for row in required):
         if parent["status"] not in {"failed", "cancelled", "succeeded"}:
@@ -128,10 +129,27 @@ def _settle_parent_after_child(db, workspace_id, child_job_id, actor_id):
             _event(db, workspace_id, parent_id, actor_id, "agent.parent_failed_required_child",
                    {"child_job_id": child_job_id})
     elif parent["waiting_for_children"] and all(row["status"] == "succeeded" for row in required):
-        db.execute("UPDATE agent_jobs SET status='succeeded',waiting_for_children=0,updated_at=? WHERE workspace_id=? AND id=? AND waiting_for_children=1",
-                   (_now(), workspace_id, parent_id))
-        _event(db, workspace_id, parent_id, actor_id, "agent.parent_completed_all_children",
-               {"required_child_count": len(required)})
+        parent_result = json.loads(parent["result_json"]) if parent["result_json"] else {}
+        specialist_results = []
+        for row in required:
+            specialist_results.append({
+                "job_id": row["id"],
+                "agent_id": row["agent_id"],
+                "result": json.loads(row["result_json"]) if row["result_json"] else None,
+            })
+        parent_result["specialist_results"] = specialist_results
+        encoded_result = _json(parent_result)
+        if len(encoded_result.encode("utf-8")) > 32000:
+            db.execute("UPDATE agent_jobs SET status='failed',waiting_for_children=0,error_code='specialist_result_overflow',updated_at=? WHERE workspace_id=? AND id=? AND waiting_for_children=1",
+                       (_now(), workspace_id, parent_id))
+            _event(db, workspace_id, parent_id, actor_id, "agent.parent_failed_result_overflow",
+                   {"required_child_count": len(required)})
+        else:
+            db.execute("UPDATE agent_jobs SET status='succeeded',waiting_for_children=0,result_json=?,updated_at=? WHERE workspace_id=? AND id=? AND waiting_for_children=1",
+                       (encoded_result, _now(), workspace_id, parent_id))
+            _event(db, workspace_id, parent_id, actor_id, "agent.parent_completed_all_children",
+                   {"required_child_count": len(required),
+                    "specialist_job_ids": [row["id"] for row in required]})
 
 def complete_job(workspace_id,job_id,*,worker_id,result):
     if not isinstance(result,dict) or len(_json(result))>32000: raise JobStoreError("Result must be an object no larger than 32 KB.")
