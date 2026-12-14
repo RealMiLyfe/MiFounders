@@ -51,7 +51,7 @@ def test_advertising_revenue_posts_balanced_gross_partner_tax_and_platform_share
     assert sum(x["debit_minor"] for x in lines) == 10_000
     assert sum(x["credit_minor"] for x in lines) == 10_000
     assert {x["code"]: (x["debit_minor"], x["credit_minor"]) for x in lines} == {
-        "1010": (10_000, 0), "2300": (0, 2_500), "2400": (0, 500), "4400": (0, 7_000)
+        "1020": (10_000, 0), "2300": (0, 2_500), "2400": (0, 500), "4400": (0, 7_000)
     }
     assert verify_audit_chain(db, "ws")["valid"] is True
 
