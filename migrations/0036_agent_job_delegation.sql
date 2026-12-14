@@ -6,7 +6,7 @@ CREATE TABLE IF NOT EXISTS agent_job_children (
   parent_job_id TEXT NOT NULL REFERENCES agent_jobs(id) ON DELETE CASCADE,
   child_job_id TEXT NOT NULL UNIQUE REFERENCES agent_jobs(id) ON DELETE CASCADE,
   required INTEGER NOT NULL DEFAULT 1 CHECK(required IN (0,1)),
-  delegated_by TEXT NOT NULL REFERENCES users(id),
+  delegated_by TEXT NOT NULL,
   created_at TEXT NOT NULL,
   PRIMARY KEY(parent_job_id, child_job_id),
   CHECK(parent_job_id <> child_job_id)
