@@ -30,3 +30,10 @@ Migration 0036 and the integration branch now include an explicit founding-agent
 New API surfaces: `POST /internal/agent-jobs/{job_id}/delegate`, `GET /api/agent-jobs/{job_id}/children`, and `POST /api/agent-jobs/{job_id}/cancel`. The approved Founder HQ workflow now accepts an explicit bounded `specialist_tasks` plan and dispatches model-analysis child jobs with stable idempotency keys. Required child results are consolidated into the parent job. Chief Strategy and AI Workforce Manager carry the explicit `agent.delegate` grant; the runtime rechecks it. Specialist jobs remain separately approval-gated, and no paid provider is activated. Other divisions still need their own routing/orchestration policies; this does not amount to unrestricted autonomous planning.
 
 Exact-head validation for the current delegation wave is running; do not treat it as passed until SQLite, browser, PostgreSQL, Docker and security jobs all complete.
+
+## 2026-12-14 — All-division controlled orchestration
+
+- Added deterministic, policy-generated specialist plans for all 12 division workflows. Plans select up to four mapped specialist roles, use bounded objective/metadata context, and do not call a model.
+- Granted agent.delegate to all 12 founding agents and replaced broad target lists with division-specific allowlists.
+- Child jobs continue to use agent.model.execute, require separate owner/admin approval, and are idempotent by parent/target. Inactive mapped specialists are surfaced as unavailable rather than fabricated.
+- Added cross-division integration coverage and documentation that policy generation is deterministic, not LLM inference.
