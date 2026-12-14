@@ -1769,6 +1769,14 @@ def test_agent_delegation_denies_unlisted_target_and_depth_limit(client,monkeypa
               'capability_id':'division.workflow.draft','action':'draft_division_workflow',
               'data_scope':'workspace_summary','payload':{'objective':'Exceed depth'}})
     assert response.status_code==409 and 'depth' in response.text.lower()
+    with connect() as db:
+        db.execute("UPDATE agent_jobs SET delegation_depth=0 WHERE id=?",(parent['id'],))
+    denied=client.post(f"/internal/agent-jobs/{parent['id']}/delegate",
+        headers={'X-MiFounders-Worker-Token':'x'*48},
+        json={'workspace_id':wid,'target_agent_id':target_agent['id'],
+              'capability_id':'workspace.task.create','action':'create_task',
+              'data_scope':'task_context','payload':{'title':'Unauthorized task'}})
+    assert denied.status_code==403 and 'capability' in denied.text.lower()
 
 
 def test_required_child_failure_fails_parent_and_cancellation_is_audited(client,monkeypatch):
