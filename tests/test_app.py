@@ -1680,3 +1680,19 @@ def test_finance_revenue_event_api_is_owner_scoped_and_audited(client):
     after_reversal = client.get("/api/finance/dashboard", params={"workspace_id": workspace_id})
     assert after_reversal.json()["recognized_platform_revenue_minor"] == 0
     assert client.get("/api/finance/revenue-events", params={"workspace_id": workspace_id}).json()[0]["journal_status"] == "reversed"
+
+
+def test_founding_agent_capability_migration_upgrades_existing_instances(client):
+    from pathlib import Path
+    from app.db import connect, one
+    user=register(client,"capability-upgrade@example.com")
+    workspace_id=user["workspace_id"]
+    created=client.post("/api/agents",json={"workspace_id":workspace_id,"spec_id":"finance"})
+    assert created.status_code==200,created.text
+    agent_id=created.json()["id"]
+    with connect() as conn:
+        conn.execute("UPDATE agents SET spec_version='1.0.0' WHERE id=?",(agent_id,))
+        migration=Path(__file__).resolve().parents[1]/"migrations"/"0035_agent_capability_matrix.sql"
+        conn.executescript(migration.read_text(encoding="utf-8"))
+        upgraded=one(conn,"SELECT spec_version FROM agents WHERE id=?",(agent_id,))
+    assert upgraded["spec_version"]=="1.1.0"
