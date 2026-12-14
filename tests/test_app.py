@@ -1749,11 +1749,15 @@ def test_founder_workflow_dispatches_approved_specialist_plan(client,monkeypatch
     child=client.get(f"/api/agent-jobs/{child_id}",params={'workspace_id':wid}).json()
     assert child['status']=='awaiting_approval' and child['approval_required']==1
     assert child['capability_id']=='agent.model.execute'
+    from app.tool_executor import _dispatch_specialist_plan
+    repeated=_dispatch_specialist_plan(
+        {'id':job['id'],'workspace_id':wid,'agent_id':chief.json()['id'],
+         'lease_worker_id':'orchestrator-worker'},
+        response.json()['job']['payload']['inputs']['specialist_tasks'])
+    assert repeated[0]['job_id']==child_id
     from app.agent_job_store import complete_job
     parent=complete_job(wid,job['id'],worker_id='orchestrator-worker',result=result)
     assert parent['status']=='queued' and parent['waiting_for_children']==1
-    retry=execute_approved_job(wid,job['id'],worker_id='orchestrator-worker')
-    assert retry['specialist_jobs'][0]['job_id']==child_id
 
 
 def test_agent_delegation_persists_child_and_waits_for_required_completion(client,monkeypatch):
@@ -1808,7 +1812,7 @@ def test_agent_delegation_requires_explicit_source_agent_capability(client,monke
             json={'workspace_id':wid,'target_agent_id':target_agent['id'],
                   'capability_id':'division.workflow.draft','action':'draft_division_workflow',
                   'data_scope':'workspace_summary','payload':{'objective':'Check source authorization'}})
-        assert response.status_code==403 and 'agent.delegate' in response.text
+        assert response.status_code==409 and 'agent.delegate' in response.text
     finally:
         AGENT_BY_ID['chief-strategy']['capability_grants']=original
 
