@@ -1,0 +1,178 @@
+{
+  "founder-hq": [
+    [
+      "venture-research",
+      "Validate the market, target customer, and evidence gaps"
+    ],
+    [
+      "business-architect",
+      "Review business-model feasibility, operating dependencies, and launch sequence"
+    ],
+    [
+      "finance",
+      "Identify financial assumptions, cost drivers, and cash-flow risks"
+    ],
+    [
+      "governance",
+      "Identify legal, privacy, and governance questions requiring human review"
+    ]
+  ],
+  "venture-studio": [
+    [
+      "business-architect",
+      "Assess business-model fit, operating feasibility, and monetization hypotheses"
+    ],
+    [
+      "marketing",
+      "Assess audience, positioning, and customer acquisition hypotheses"
+    ],
+    [
+      "finance",
+      "Identify market economics, pricing assumptions, and validation costs"
+    ]
+  ],
+  "business-builder": [
+    [
+      "venture-research",
+      "Validate customer problem, segment, and market assumptions"
+    ],
+    [
+      "operations",
+      "Identify operating processes, dependencies, and execution bottlenecks"
+    ],
+    [
+      "marketing",
+      "Review customer journey, positioning, and launch messaging"
+    ],
+    [
+      "finance",
+      "Identify startup costs, cash requirements, and financial assumptions"
+    ]
+  ],
+  "financial-command": [
+    [
+      "business-intelligence",
+      "Identify useful financial metrics, data quality gaps, and reporting caveats"
+    ],
+    [
+      "operations",
+      "Review process controls, cash operations, and reconciliation dependencies"
+    ],
+    [
+      "governance",
+      "Flag financial-control, privacy, and compliance questions for human review"
+    ]
+  ],
+  "marketing-studio": [
+    [
+      "venture-research",
+      "Validate audience needs, category context, and evidence for campaign claims"
+    ],
+    [
+      "sales",
+      "Align campaign intent with pipeline stages and customer follow-up"
+    ],
+    [
+      "business-intelligence",
+      "Define campaign metrics, attribution caveats, and experiments"
+    ]
+  ],
+  "sales-growth": [
+    [
+      "marketing",
+      "Review acquisition positioning, channel fit, and campaign handoff"
+    ],
+    [
+      "business-intelligence",
+      "Define pipeline conversion metrics and reporting gaps"
+    ],
+    [
+      "finance",
+      "Assess revenue assumptions, collection risks, and unit-economics questions"
+    ]
+  ],
+  "operations-center": [
+    [
+      "automation-engineer",
+      "Identify safe workflow automation opportunities, triggers, and failure handling"
+    ],
+    [
+      "people",
+      "Review role ownership, training, and change-management needs"
+    ],
+    [
+      "governance",
+      "Review operational controls, access boundaries, and rollback requirements"
+    ]
+  ],
+  "people-teams": [
+    [
+      "governance",
+      "Review job-related access, privacy boundaries, and policy risks"
+    ],
+    [
+      "operations",
+      "Map onboarding processes, ownership, and continuity dependencies"
+    ],
+    [
+      "business-intelligence",
+      "Define onboarding and training outcome measures without personal profiling"
+    ]
+  ],
+  "ai-workforce": [
+    [
+      "governance",
+      "Review agent permissions, approval boundaries, auditability, and risk controls"
+    ],
+    [
+      "automation-engineer",
+      "Review orchestration, worker reliability, retries, and recovery design"
+    ],
+    [
+      "business-intelligence",
+      "Define workforce quality, reliability, and cost-control metrics"
+    ]
+  ],
+  "automation-engine": [
+    [
+      "operations",
+      "Validate process ownership, operational dependencies, and rollback needs"
+    ],
+    [
+      "governance",
+      "Review permissions, human approvals, audit, and safety constraints"
+    ],
+    [
+      "ai-workforce-manager",
+      "Review agent routing, workload boundaries, and workforce lifecycle impacts"
+    ]
+  ],
+  "legal-governance": [
+    [
+      "finance",
+      "Identify financial-control and ledger implications requiring review"
+    ],
+    [
+      "people",
+      "Review role, training, and workforce-policy implications"
+    ],
+    [
+      "operations",
+      "Identify operational implementation controls and evidence requirements"
+    ]
+  ],
+  "intelligence-analytics": [
+    [
+      "finance",
+      "Validate financial metric definitions, accounting boundaries, and source quality"
+    ],
+    [
+      "venture-research",
+      "Identify external benchmark evidence and research limitations"
+    ],
+    [
+      "sales",
+      "Validate commercial funnel definitions and pipeline data gaps"
+    ]
+  ]
+}
