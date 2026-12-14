@@ -39,7 +39,7 @@ def test_agent_model_gateway_is_closed_by_default(monkeypatch):
             "payload": {"arguments": {"objective": "Assess the market"}},
         })
 
-def test_metered_agent_tool_is_registered_and_granted_to_all_founders():
+def test_metered_agent_tool_is_registered_and_founders_have_role_scoped_grants():
     import json
     from pathlib import Path
 
@@ -60,9 +60,16 @@ def test_metered_agent_tool_is_registered_and_granted_to_all_founders():
     assert {"agent.model.execute", "workspace.tasks.read",
             "workspace.projects.read", "workspace.sops.read"}.issubset(capability_ids)
     assert len(agents) == 12
-    required_grants = {"agent.model.execute", "workspace.tasks.read",
-                       "workspace.projects.read", "workspace.sops.read"}
-    assert all(required_grants.issubset(set(agent["capability_grants"])) for agent in agents)
+    assert all(agent["version"] == "1.1.0" for agent in agents)
+    for agent in agents:
+        grants=set(agent["capability_grants"])
+        assert {"division.workflow.draft","agent.model.execute","workspace.tasks.read"}.issubset(grants)
+        assert grants.issubset(capability_ids)
+    task_writers={agent["id"] for agent in agents if "workspace.task.create" in agent["capability_grants"]}
+    assert task_writers == {"chief-strategy","business-architect","operations","ai-workforce-manager","automation-engineer"}
+    sop_readers={agent["id"] for agent in agents if "workspace.sops.read" in agent["capability_grants"]}
+    assert sop_readers == {"chief-strategy","business-architect","operations","ai-workforce-manager","automation-engineer","governance"}
+    assert "workspace.sops.read" not in next(a for a in agents if a["id"]=="people")["capability_grants"]
 
 
 def test_staging_ai_dispatch_requires_runtime_approval(monkeypatch):
