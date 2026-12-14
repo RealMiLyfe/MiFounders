@@ -19,13 +19,14 @@ from .divisions import DIVISIONS
 from .planning_gateway import GatewayUnavailable, generate_plan as generate_ai_plan, settings as planning_gateway_settings
 from .division_workflows import DIVISION_WORKFLOWS, WORKFLOW_BY_DIVISION
 from .agent_runtime import prepare_job, RuntimePolicyError
+from .agent_delegation import delegate_job as create_delegated_job, list_child_jobs, DelegationError
 from .ai_credit_meter import grant_credit_lot, expire_credit_lots, reverse_purchased_credit_lots, revoke_subscription_allowances
 from .tool_executor import TOOLS as REGISTERED_TOOLS
 from .agent_job_store import (JobStoreError, create_job as persist_agent_job, get_job as read_agent_job,
     list_jobs as read_agent_jobs, list_job_events as read_agent_job_events,
     review_job as review_persisted_job, claim_job as claim_persisted_job,
     complete_job as complete_persisted_job, fail_job as fail_persisted_job,
-    list_worker_heartbeats)
+    list_worker_heartbeats, cancel_job as cancel_persisted_job)
 
 ROOT = Path(__file__).resolve().parent.parent
 AGENT_SPECS = json.loads((Path(__file__).parent / "agents" / "founding_agents.json").read_text(encoding="utf-8"))
@@ -450,6 +451,17 @@ class WorkerCompleteIn(BaseModel):
 class WorkerFailIn(BaseModel):
     workspace_id: str
     error_code: str = Field(min_length=1, max_length=80)
+class AgentDelegateIn(BaseModel):
+    workspace_id: str
+    target_agent_id: str = Field(min_length=1, max_length=128)
+    capability_id: str = Field(min_length=1, max_length=128)
+    action: str = Field(min_length=1, max_length=128)
+    data_scope: str = Field(min_length=1, max_length=128)
+    payload: dict = Field(default_factory=dict)
+    required: bool = True
+class AgentJobCancelIn(BaseModel):
+    workspace_id: str
+    reason: str = Field(default="", max_length=500)
 class AgentToolJobIn(BaseModel):
     workspace_id: str
     agent_id: str
@@ -785,6 +797,28 @@ def create_agent_tool_job(body: AgentToolJobIn,
               {"job_id":job["id"],"agent_id":agent["id"],"tool_id":tool["id"],"payload_sha256":job["payload_sha256"]})
         return {"job":job,"tool":tool,"execution_enabled":False,"approval_required":True}
 
+@app.get("/api/agent-jobs/{job_id}/children")
+def get_agent_job_children(job_id: str, workspace_id: str, user=Depends(get_user)):
+    with connect() as conn:
+        member_workspace(conn,user["id"],workspace_id)
+    try:
+        return list_child_jobs(workspace_id,job_id)
+    except DelegationError as exc:
+        raise HTTPException(404,str(exc))
+
+@app.post("/api/agent-jobs/{job_id}/cancel")
+def cancel_agent_job(job_id: str, body: AgentJobCancelIn, user=Depends(get_user)):
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],body.workspace_id)
+        owner_required(ws)
+        try:
+            result=cancel_persisted_job(body.workspace_id,job_id,actor_id=user["id"],reason=body.reason)
+        except JobStoreError as exc:
+            raise HTTPException(409,str(exc))
+        audit(conn,user["id"],ws["organization_id"],body.workspace_id,"agent_job.cancellation_requested",
+              {"job_id":job_id,"cancelled_job_ids":result["cancelled_job_ids"]})
+        return result
+
 @app.post("/api/agent-jobs/{job_id}/review")
 def review_agent_job(job_id: str, body: AgentJobReviewIn, user=Depends(get_user)):
     with connect() as conn:
@@ -808,6 +842,17 @@ def require_worker(x_worker_token: Optional[str] = Header(default=None, alias="X
     if not x_worker_token or not hmac.compare_digest(x_worker_token, configured):
         raise HTTPException(401, "Worker authentication required")
     return worker_id
+
+@app.post("/internal/agent-jobs/{job_id}/delegate", status_code=201)
+def worker_delegate_agent_job(job_id: str, body: AgentDelegateIn, worker_id=Depends(require_worker)):
+    try:
+        return create_delegated_job(body.workspace_id, job_id, worker_id=worker_id,
+            target_agent_id=body.target_agent_id, capability_id=body.capability_id,
+            action=body.action, data_scope=body.data_scope, payload=body.payload,
+            required=body.required)
+    except DelegationError as exc:
+        message=str(exc)
+        raise HTTPException(403 if "capability" in message or "allowlist" in message else 409,message)
 
 @app.post("/internal/agent-jobs/{job_id}/claim")
 def worker_claim_agent_job(job_id: str, body: WorkerClaimIn, worker_id=Depends(require_worker)):
