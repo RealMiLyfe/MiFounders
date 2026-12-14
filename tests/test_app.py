@@ -1774,7 +1774,6 @@ def test_division_specialist_plans_are_generated_for_all_twelve_divisions(client
     from app.tool_executor import _generate_specialist_plan
     wid=register(client)['workspace_id']
     from app.db import connect
-    from app.agents import __file__ as unused
     from app.tool_executor import SPEC_BY_ID
     for spec in SPEC_BY_ID.values():
         created=client.post('/api/agents',json={'workspace_id':wid,'spec_id':spec['id']})
