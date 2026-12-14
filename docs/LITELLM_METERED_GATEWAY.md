@@ -17,7 +17,7 @@ MiFounders calls a separately operated LiteLLM Proxy over HTTPS. LiteLLM normali
 
 ## Initial provider/model selection
 
-Migrations 0027–0028 add concrete provider API model IDs to each stable MiFounders LiteLLM alias and create dated price versions. All nine catalog entries remain disabled. All nine catalog entries remain disabled. The selected standard text-token prices below are USD per 1 million input/output tokens; cached-input prices are shown separately. Model context caps are conservatively set to 200,000 input tokens for this first pass.
+Migrations 0027–0028 add concrete provider API model IDs to each stable MiFounders LiteLLM alias and create dated price versions. All nine catalog entries remain disabled. All nine catalog entries remain disabled. The selected standard text-token prices below are USD per 1 million input/output tokens; cached-input prices are shown separately. Input caps are model-specific: OpenAI aliases remain at 200,000; Anthropic Haiku is 100,000 and Sonnet/Opus are 1,000,000; Vertex AI aliases are 1,000,000. All model rows remain disabled, so these are reference limits only.
 
 | Provider | Tier / LiteLLM alias | Provider API model | Input / output | Cached input |
 |---|---|---|---:|---:|
@@ -104,3 +104,10 @@ No provider call or live AI spend is performed by CI tests. No provider credenti
 
 
 Paid provider activation is deferred. Keep every model catalog entry disabled and do not configure provider credentials until the founder explicitly resumes that work.
+
+
+## Founding-agent specialization
+
+The metered agent gateway loads the assigned, versioned specification from `app/agents/founding_agents.json` and includes its role, mission, instructions, skills, context/memory policy, expected outputs and success criteria in the trusted system message. It rejects unknown or stale agent versions before reserving budget or credits. User objective and approved context remain untrusted data. The model has no tools; side effects still require separate approved deterministic tools.
+
+Paid provider activation remains deferred. Keep all model rows disabled and do not provision provider credentials until the founder explicitly resumes that work.
