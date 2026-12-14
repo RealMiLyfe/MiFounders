@@ -79,3 +79,7 @@ A whole-project audit is recorded in [PROJECT_AUDIT_2026-12-14.md](PROJECT_AUDIT
 
 - **Agent specialization limitation:** model prompts now consume trusted versioned agent specs, but all 12 agents still share the same six capability grants and generic summary/recommendation schema. Division-specific domain tools and cross-agent orchestration remain unfinished; no local/open-weight inference backend is implemented.
 - **Provider catalog caution:** all entries remain disabled. Anthropic/Vertex exact model IDs and account eligibility must be rechecked against provider documentation before activation; the checked-in mapping is not proof of live availability.
+
+
+- **Whole-project source reconciliation:** Dropbox's December 10 handoff confirms `swarm-wave-1` / PR #14 as the integrated branch. PR #1 remains the unmerged source-import base; merge PR #1 before PR #14. Dropbox architecture decisions for Next.js/LangGraph/Temporal remain unimplemented and require an explicit ADR decision.
+- **Exact-head validation:** run #49356501310 passed SQLite 136, Chromium/local-SMTP browser regression, PostgreSQL 17 136, application/worker Docker build and cleanup on implementation head `a95fb17b44d19aecd83215765287b5181dc47f24`. Security run #49356501238 passed dependency audit and staging-preflight/AI-approval tests.
