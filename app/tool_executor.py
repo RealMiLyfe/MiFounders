@@ -10,12 +10,12 @@ import json, uuid
 from app.db import connect, one
 from app.divisions import DIVISIONS
 from app.division_workflows import WORKFLOW_BY_ID
-SPECIALIST_PLANS=json.loads((ROOT/"agents"/"specialist_plans.json").read_text(encoding="utf-8"))
 from app.agent_job_store import _json, _now
 from app.agent_model_gateway import generate_agent_output, GatewayUnavailable
 from app.agent_delegation import delegate_job, DelegationError, DELEGATION_BY_ID
 
 ROOT=Path(__file__).resolve().parent
+SPECIALIST_PLANS=json.loads((ROOT/"agents"/"specialist_plans.json").read_text(encoding="utf-8"))
 AGENT_SPECS=json.loads((ROOT/"agents"/"founding_agents.json").read_text(encoding="utf-8"))
 CAPABILITIES=json.loads((ROOT/"agents"/"capability_catalog.json").read_text(encoding="utf-8"))
 TOOLS=json.loads((ROOT/"agents"/"tool_registry.json").read_text(encoding="utf-8"))
