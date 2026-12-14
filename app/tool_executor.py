@@ -214,6 +214,7 @@ def _dispatch_specialist_plan(job, specialist_tasks):
 def execute_approved_job(workspace_id, job_id, *, worker_id):
     """Execute one approved allowlisted job and atomically persist its idempotency receipt."""
     model_job=None
+    division_work=None
     with connect() as db:
         row=one(db,"SELECT * FROM agent_jobs WHERE workspace_id=? AND id=?",(workspace_id,job_id))
         if not row: raise ToolExecutionError("job_not_found","Job not found.")
@@ -226,13 +227,12 @@ def execute_approved_job(workspace_id, job_id, *, worker_id):
         arguments=_validate_arguments(tool,job["payload"] if job["action"]=="draft_division_workflow" else job["payload"].get("arguments"))
         if tool["id"]=="agent.model.generate":
             model_job=job
+        elif tool["id"]=="division.workflow.draft":
+            result=_draft_division(job,arguments)
+            specialist_tasks = arguments.get("inputs",{}).get("specialist_tasks",[]) if isinstance(arguments.get("inputs",{}),dict) else []
+            division_work=(job,tool,result,specialist_tasks)
         else:
-            if tool["id"]=="division.workflow.draft":
-                result=_draft_division(job,arguments)
-                specialist_tasks = arguments.get("inputs",{}).get("specialist_tasks",[]) if isinstance(arguments.get("inputs",{}),dict) else []
-                if specialist_tasks:
-                    result["specialist_jobs"] = _dispatch_specialist_plan(job,specialist_tasks)
-            elif tool["id"]=="workspace.task.create":
+            if tool["id"]=="workspace.task.create":
                 result=_create_task(db,job,arguments)
             elif tool["id"]=="workspace.task.list":
                 result=_list_tasks(db,job,arguments)
@@ -245,6 +245,17 @@ def execute_approved_job(workspace_id, job_id, *, worker_id):
             db.execute("INSERT INTO agent_tool_executions(id,workspace_id,job_id,tool_name,tool_version,result_json,created_at) VALUES(?,?,?,?,?,?,?)",
                 (str(uuid.uuid4()),workspace_id,job_id,tool["id"],tool["version"],_json(result),_now()))
             return result
+
+    if division_work is not None:
+        job,tool,result,specialist_tasks=division_work
+        if specialist_tasks:
+            result["specialist_jobs"] = _dispatch_specialist_plan(job,specialist_tasks)
+        with connect() as db:
+            existing=_receipt(db,workspace_id,job_id)
+            if existing is not None: return existing
+            db.execute("INSERT INTO agent_tool_executions(id,workspace_id,job_id,tool_name,tool_version,result_json,created_at) VALUES(?,?,?,?,?,?,?)",
+                (str(uuid.uuid4()),workspace_id,job_id,tool["id"],tool["version"],_json(result),_now()))
+        return result
 
     # The provider call occurs outside the DB transaction. The gateway persists a
     # job-keyed response receipt together with settlement, so a worker retry can
