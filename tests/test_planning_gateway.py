@@ -418,7 +418,7 @@ def test_approved_agent_output_uses_meter_settlement_ledger_and_one_provider_dis
             "recommendations":["Interview ten target customers","Test willingness to pay"]
         })}}],
     })
-    job={"id":"agent-job-metered-1","workspace_id":"ws","requested_by":"u","agent_id":"chief-strategy",
+    job={"id":"agent-job-metered-1","workspace_id":"ws","requested_by":"u","agent_id":"chief-strategy","agent_version":"1.0.0",
          "payload":{"workflow_id":"venture-validation","arguments":{
              "objective":"Assess the first customer segment and recommend validation steps.",
              "context":"Only use this approved workspace context."
