@@ -415,7 +415,12 @@ def test_approved_agent_output_uses_meter_settlement_ledger_and_one_provider_dis
                  "prompt_tokens_details":{"cached_tokens":20}},
         "choices":[{"message":{"content":json.dumps({
             "summary":"The target segment is promising but needs validation.",
-            "recommendations":["Interview ten target customers","Test willingness to pay"]
+            "recommendations":["Interview ten target customers","Test willingness to pay"],
+            "deliverables":{
+                "objective_brief":"Assess the first customer segment.",
+                "prioritized_plan":"Interview ten target customers, then test willingness to pay.",
+                "risks_and_assumptions":"Demand and willingness to pay remain unverified."
+            }
         })}}],
     })
     job={"id":"agent-job-metered-1","workspace_id":"ws","requested_by":"u","agent_id":"chief-strategy","agent_version":"1.1.0",
