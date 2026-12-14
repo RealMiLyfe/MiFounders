@@ -83,3 +83,8 @@ A whole-project audit is recorded in [PROJECT_AUDIT_2026-12-14.md](PROJECT_AUDIT
 
 - **Whole-project source reconciliation:** Dropbox's December 10 handoff confirms `swarm-wave-1` / PR #14 as the integrated branch. PR #1 remains the unmerged source-import base; merge PR #1 before PR #14. Dropbox architecture decisions for Next.js/LangGraph/Temporal remain unimplemented and require an explicit ADR decision.
 - **Exact-head validation:** run #49356501310 passed SQLite 136, Chromium/local-SMTP browser regression, PostgreSQL 17 136, application/worker Docker build and cleanup on implementation head `a95fb17b44d19aecd83215765287b5181dc47f24`. Security run #49356501238 passed dependency audit and staging-preflight/AI-approval tests.
+
+
+- **Agent spec v1.1.0:** migration 0035 upgrades built-in agent instances; capability grants are now role-scoped. Task creation is limited to five roles and SOP reads to six roles, always behind the existing approval gate. Stale v1.0.0 jobs fail closed.
+- **Idempotency hardening:** replay keys now bind agent spec version, capability, action, data scope, requester and payload hash.
+- **Exact-head validation:** run #49359454404 passed SQLite 143, Chromium/local-SMTP browser regression, PostgreSQL 17 143, Docker build and cleanup on `85642c4bc1dfedc9e58cdf7456c7fef1c58be729`; security run #49359454379 passed dependency audit and staging preflight.
