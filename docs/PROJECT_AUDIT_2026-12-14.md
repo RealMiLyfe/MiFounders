@@ -150,3 +150,16 @@ Read-only review of the MiFounders Dropbox folder found the latest project hando
 - Full run #49356501310 passed on `a95fb17b44d19aecd83215765287b5181dc47f24`: SQLite 136 passed; Chromium/local-SMTP browser regression passed; PostgreSQL 17 136 passed; application/worker Docker build and cleanup passed.
 - Security run #49356501238 passed both the pinned dependency audit and staging-preflight/AI-approval tests.
 - One upstream Starlette/AnyIO deprecation warning and the GitHub Actions Node 20-to-24 transition warning remain. This validates that exact implementation head only; subsequent documentation-only changes need a fresh exact-head run.
+
+
+## Wave 1.1 — per-agent capability and idempotency hardening
+
+- All 12 founding specs are now version 1.1.0 with role-scoped grants. Every agent has workflow drafting, model execution (still disabled) and task-context reads. Project reads are granted to 11 roles; People does not receive project or SOP reads. SOP reads are limited to Chief Strategy, Business Architect, Operations, AI Workforce Manager, Automation Engineer and Governance. Task creation is limited to Chief Strategy, Business Architect, Operations, AI Workforce Manager and Automation Engineer, and remains human-approval-gated.
+- Migration `0035_agent_capability_matrix.sql` upgrades existing built-in agent instances from spec 1.0.0 to 1.1.0. Custom specs and unrelated agent IDs are untouched. Jobs carrying stale 1.0.0 versions fail closed in both model dispatch and tool execution; resubmit them under the current spec.
+- Job idempotency now binds not only payload hash/agent/capability/action but also agent spec version, data scope and requester. Replaying an idempotency key across a spec or permission change is rejected.
+- Added tests for version-upgrade migration, role-scoped grant sets, stale-spec rejection, tool execution authorization and idempotency replay boundaries.
+
+### Latest exact-head validation
+- Full run #49359454404 passed on `85642c4bc1dfedc9e58cdf7456c7fef1c58be729`: SQLite 143 passed; Chromium/local-SMTP browser regression passed; PostgreSQL 17 143 passed; application/worker Docker build and cleanup passed.
+- Security run #49359454379 passed the staging-preflight tests and pinned dependency audit.
+- The current agent capability foundation is now role-scoped. Division-specific domain tools, cross-agent delegation/swarm coordination and specialized output schemas remain open.
