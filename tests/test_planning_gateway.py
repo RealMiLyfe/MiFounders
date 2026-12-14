@@ -147,27 +147,27 @@ def test_metered_litellm_success_reserves_then_settles_and_attributes(monkeypatc
 
 
 
-def test_provider_aliases_map_to_verified_model_ids_and_versioned_prices(db):
+def test_provider_aliases_map_to_latest_disabled_models_and_versioned_prices(db):
     expected={
         "mifounders-openai-economy":"gpt-6-luna",
-        "mifounders-openai-standard":"gpt-6.1-sol",
-        "mifounders-openai-premium":"gpt-6-astra",
-        "mifounders-anthropic-economy":"claude-haiku-4-5-20251001",
+        "mifounders-openai-standard":"gpt-6.2-sol",
+        "mifounders-openai-premium":"gpt-6.3-astra",
+        "mifounders-anthropic-economy":"claude-haiku-5-5",
         "mifounders-anthropic-standard":"claude-sonnet-5-5",
         "mifounders-anthropic-premium":"claude-opus-5-5",
-        "mifounders-gemini-economy":"gemini-3.5-flash-lite",
-        "mifounders-gemini-standard":"gemini-3.8-flash",
-        "mifounders-gemini-premium":"gemini-4-carbon",
+        "mifounders-gemini-economy":"gemini-4-hydrogen",
+        "mifounders-gemini-standard":"gemini-4-carbon",
+        "mifounders-gemini-premium":"gemini-4-argon",
     }
     rows=db.execute("SELECT model_name,provider_model_name,status FROM model_catalog WHERE provider_model_name IS NOT NULL").fetchall()
     assert {row["model_name"]:row["provider_model_name"] for row in rows}==expected
     assert all(row["status"]=="disabled" for row in rows)
-    current=db.execute("SELECT input_micro_usd_per_million,output_micro_usd_per_million FROM model_price_versions WHERE id='price-gemini-standard-20261210-v2'").fetchone()
+    current=db.execute("SELECT input_micro_usd_per_million,output_micro_usd_per_million FROM model_price_versions WHERE id='price-gemini-standard-20261213-v3'").fetchone()
     future=db.execute("SELECT input_micro_usd_per_million,output_micro_usd_per_million FROM model_price_versions WHERE id='price-gemini-standard-20270101-v3'").fetchone()
-    assert (current["input_micro_usd_per_million"],current["output_micro_usd_per_million"])==(750000,3750000)
-    assert (future["input_micro_usd_per_million"],future["output_micro_usd_per_million"])==(1500000,7500000)
-    sonnet=db.execute("SELECT input_micro_usd_per_million,output_micro_usd_per_million,cached_input_micro_usd_per_million FROM model_price_versions WHERE id='price-anthropic-standard-20261210-v3'").fetchone()
-    opus=db.execute("SELECT input_micro_usd_per_million,output_micro_usd_per_million,cached_input_micro_usd_per_million FROM model_price_versions WHERE id='price-anthropic-premium-20261210-v3'").fetchone()
+    assert (current["input_micro_usd_per_million"],current["output_micro_usd_per_million"])==(4000000,20000000)
+    assert (future["input_micro_usd_per_million"],future["output_micro_usd_per_million"])==(4000000,20000000)
+    sonnet=db.execute("SELECT input_micro_usd_per_million,output_micro_usd_per_million,cached_input_micro_usd_per_million FROM model_price_versions WHERE id='price-anthropic-standard-20261213-v4'").fetchone()
+    opus=db.execute("SELECT input_micro_usd_per_million,output_micro_usd_per_million,cached_input_micro_usd_per_million FROM model_price_versions WHERE id='price-anthropic-premium-20261213-v4'").fetchone()
     assert tuple(sonnet)==(2000000,10000000,100000)
     assert tuple(opus)==(4000000,20000000,200000)
 
