@@ -4,7 +4,7 @@ This runbook applies only to the standalone MiFounders application. It does not 
 
 ## Staging release sequence
 
-1. Connect the Vercel project to the MiFounders repository and confirm the project root/build settings.
+1. Select a container host that supports two long-running services (API and worker), managed PostgreSQL, private service networking, HTTPS termination, persistent secrets, backups, and deploy rollback. Vercel alone is not the worker host for this architecture.
 2. Configure a dedicated staging PostgreSQL database and a unique staging-only MIFOUNDERS_SECRET_KEY.
 3. Set MIFOUNDERS_ENV=staging, an exact HTTPS MIFOUNDERS_PUBLIC_BASE_URL, and MIFOUNDERS_COOKIE_SECURE=true.
 4. Run the application and worker preflight independently:
@@ -12,7 +12,7 @@ This runbook applies only to the standalone MiFounders application. It does not 
    - python -m app.staging_preflight --worker
 5. Keep model execution disabled until a server-side LiteLLM endpoint, provider key, enabled MiFounders catalog entry, current price version, and both workspace/platform budgets are verified. If staging AI is enabled, also require MIFOUNDERS_AI_STAGING_APPROVED=true after that review; both staging preflight and the runtime gateway reject an unapproved enablement.
 6. Keep Whop in sandbox. Production checkout remains locked.
-7. Deploy a preview/staging build only after CI is green. Run browser + SMTP capture, PostgreSQL migration/integration, worker lease/recovery, auth/session, tenant-isolation, and finance reconciliation smoke tests against staging.
+7. Validate the Compose deployment contract with `docker compose --env-file .env.staging -f compose.yaml config`, build the API/worker image, and run both fail-closed preflight commands. Deploy the exact reviewed commit only after the host and all secrets are configured; then run browser + SMTP capture, PostgreSQL migration/integration, worker lease/recovery, auth/session, tenant-isolation, and finance reconciliation smoke tests against staging.
 8. Verify logs, error reporting, database backup/restore, migration rollback/forward strategy, and a named incident owner before accepting beta users.
 
 ## Security gates
