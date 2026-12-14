@@ -42,9 +42,9 @@ def _agent_system_prompt(agent_id: str, agent_version: str) -> str:
             "success_criteria", "failure_handling",
         )
     }
-    return _SYSTEM + "\\n\\nTrusted founding-agent specification (repository-controlled configuration):\\n" + json.dumps(
+    return _SYSTEM + "\n\nTrusted founding-agent specification (repository-controlled configuration):\n" + json.dumps(
         trusted_spec, sort_keys=True, separators=(",", ":"), ensure_ascii=False
-    ) + "\\n\\nRequired structured output contract:\\n" + json.dumps(
+    ) + "\n\nRequired structured output contract:\n" + json.dumps(
         output_schema, sort_keys=True, separators=(",", ":"), ensure_ascii=False
     )
 
@@ -105,7 +105,7 @@ def generate_agent_output(job: dict) -> dict:
     system_prompt = _agent_system_prompt(agent_id, agent_version)
     messages = [
         {"role": "system", "content": system_prompt},
-        {"role": "user", "content": "Agent: " + agent_id + "\\nObjective: " + objective.strip() + "\\nApproved context:\\n" + context},
+        {"role": "user", "content": "Agent: " + agent_id + "\nObjective: " + objective.strip() + "\nApproved context:\n" + context},
     ]
     input_cap = sum(len(item["content"].encode("utf-8")) for item in messages) + 64
     output_cap = 1800
