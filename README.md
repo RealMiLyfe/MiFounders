@@ -21,7 +21,7 @@ MiFounders is a standalone, cloud-first operating system for founders and busine
 ## What is not finished
 
 - No free local/open-weight inference backend is implemented. Deterministic workflow/task tools remain usable; they are not LLM inference.
-- Role-scoped per-agent grants are implemented in v1.1.0. Domain tools for finance/CRM/marketing/people/analytics, cross-agent delegation, swarm coordination and division-specific output schemas remain open.
+- Role-scoped per-agent grants and version-matched division-specific output schemas are implemented. Bounded cross-agent delegation now persists parent/child jobs, checks explicit source/target permissions, caps depth/children, gates parent completion on required specialists, and records lifecycle audit events. Autonomous orchestration policy and additional finance/CRM/marketing/people/analytics domain tools remain open.
 - The Dropbox architecture decisions identify LangGraph for agent coordination, Temporal for durable execution, and Next.js for the web UI. The current repository does not include LangGraph, Temporal or a Next.js app; it uses a custom database-backed polling worker and static HTML/JavaScript served by FastAPI. This architecture divergence must be consciously resolved before v1.0.
 - FIN-4 records owner/admin-entered revenue recognition; it does not serve ads, run marketplace checkout, pay sellers, or distribute venture proceeds. Venture approval references are stored as text and are not contract-verified.
 - The imported source archive was reconstructed from text files. The original binary `app/static/official-logo.webp` was not imported; the current UI uses a text-based mark.
