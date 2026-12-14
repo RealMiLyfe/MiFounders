@@ -163,8 +163,9 @@ def _generate_specialist_plan(job, workflow_id, objective, inputs):
     workflow = WORKFLOW_BY_ID.get(workflow_id)
     if not workflow:
         raise ToolExecutionError("workflow_not_found","Cannot generate a specialist plan for an unknown workflow.")
-    source = one(connect(), "SELECT spec_id FROM agents WHERE id=? AND workspace_id=?",
-                 (job["agent_id"],job["workspace_id"]))
+    with connect() as db:
+        source = one(db, "SELECT spec_id FROM agents WHERE id=? AND workspace_id=?",
+                     (job["agent_id"],job["workspace_id"]))
     if not source:
         raise ToolExecutionError("delegation_source_denied","Orchestrating agent is not active in this workspace.")
     policy = DELEGATION_BY_ID.get(source["spec_id"],{})
@@ -187,7 +188,7 @@ def _generate_specialist_plan(job, workflow_id, objective, inputs):
             "workflow_id": workflow_id,
             "workflow_name": workflow["name"],
             "founder_objective": objective,
-            "workflow_inputs": inputs,
+            "provided_input_keys": sorted(inputs.keys()) if isinstance(inputs,dict) else [],
             "specialist_instruction": instruction,
             "guardrail": "Use only supplied workspace context. Distinguish facts, assumptions, and unknowns. Do not take external actions."
         }
