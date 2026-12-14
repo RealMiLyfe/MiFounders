@@ -57,3 +57,16 @@ This addendum supersedes older statements above that agent execution, credit lot
 - **Staging/security:** exact-head security run #48648541187 passed the invite-only/verified-email/TLS staging preflight tests, runtime AI-approval test, and pinned dependency audit. The exact-head full suite #48648541343 also passed SQLite, Chromium/local SMTP, PostgreSQL 17, and Docker. GitHub repository rulesets currently return an empty list; branch-protection status could not be read with the connected GitHub permission, so the repository owner must review/enable branch protection, secret scanning and Dependabot.
 - **Controlled beta:** registration now enforces `MIFOUNDERS_BETA_INVITE_ONLY=true` against the normalized `MIFOUNDERS_BETA_ALLOWED_EMAILS` allowlist; an empty allowlist blocks all new accounts. Staging preflight requires invite-only mode, verified email, and STARTTLS transactional email. The admission/rollback runbook is updated, but beta is not open and no staging deployment has occurred. Vercel team discovery returned no accessible teams; the subsequent project lookup requires approval for the Vercel team scope `officialmilyfe-6622s-projects`. Do not proceed with Vercel project creation/deployment until the owner approves that scope and confirms it is the intended MiFounders deployment team. No MiLyfe project or deployment is part of this work.
 - **Still gated:** no live provider call, no enabled production model catalog entry, no live Whop checkout/payout, no production money movement, no public invitations, and no external agent side effects. These remain disabled pending secrets, owner approvals, staging verification, and beta go/no-go.
+
+
+
+## 2026-12-14 integration audit and continuation
+
+A whole-project audit is recorded in [PROJECT_AUDIT_2026-12-14.md](PROJECT_AUDIT_2026-12-14.md). The active integrated branch remains `mifounders/swarm-wave-1`; competing PR stacks must not be merged without migration reconciliation.
+
+- Migration 0031 adds worker process heartbeats. The worker now pulses lease renewal during long-running work, records coarse counters, and refuses completion after lease loss. The API exposes owner/admin global worker health telemetry without job payloads.
+- Migration 0032 adds FIN-4 monetization revenue recognition events linked to balanced FIN-1 journal entries. Owner/admin APIs record/list events and the finance dashboard reports recognized gross/platform revenue, partner payable, tax liability and source breakdown.
+- The integrated migration sequence is now 0001–0032 on this branch. PR #2/#7/#10/#11/#12 contain overlapping alternative migration numbers; do not merge those files directly.
+- Tests were added for lease pulse/lost lease, heartbeat health/API, revenue journal balance, idempotency, venture approval references, workspace boundaries and dashboard reversal.
+- Exact-head validation for these new commits is pending. Prior PR #14 green CI applies only to its earlier head; do not treat it as evidence for the current 0032 head.
+- Paid provider dispatch remains deferred and disabled. No provider credentials, live provider usage, Whop live sandbox drill, deployment, or beta admission is authorized by this addendum.
