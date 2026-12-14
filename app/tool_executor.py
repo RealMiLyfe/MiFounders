@@ -255,7 +255,7 @@ def _dispatch_specialist_plan(job, specialist_tasks):
                 target_agent_id=active[target],capability_id="agent.model.execute",
                 action="generate_model_output",data_scope="workspace_summary",
                 payload={"arguments":{"objective":objective,"context":context}},
-                required=required,idempotency_key=f"orchestration:{job['id']}:{index}")
+                required=required,idempotency_key=f"orchestration:{job['id']}:{target}")
         except DelegationError as exc:
             raise ToolExecutionError("specialist_delegation_denied",str(exc)) from exc
         created.append({"agent_spec_id":target,**child})
