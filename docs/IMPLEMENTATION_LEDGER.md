@@ -70,3 +70,9 @@ A whole-project audit is recorded in [PROJECT_AUDIT_2026-12-14.md](PROJECT_AUDIT
 - Tests were added for lease pulse/lost lease, heartbeat health/API, revenue journal balance, idempotency, venture approval references, workspace boundaries and dashboard reversal.
 - Exact-head validation for these new commits is pending. Prior PR #14 green CI applies only to its earlier head; do not treat it as evidence for the current 0032 head.
 - Paid provider dispatch remains deferred and disabled. No provider credentials, live provider usage, Whop live sandbox drill, deployment, or beta admission is authorized by this addendum.
+
+
+- **Model catalog continuation:** migrations 0033/0034 add the current nine-alias mapping and effective-dated reference price versions. All nine model records remain disabled. Google LiteLLM routing uses Vertex AI. The dormant staging price-version example points at the current OpenAI economy version.
+- **Agent specialization:** metered agent prompts now include the trusted versioned role/mission/instructions/skills/context policy/output criteria from the founding-agent registry; unknown or stale agent specs fail before budget reservation or dispatch.
+- **FIN-4 control note:** collected monetization receipts debit dedicated account 1020. Venture approval references are operator-supplied metadata only; contract execution/approval is not machine-verified.
+- **Validation:** the latest integrated changes remain unvalidated until an exact-head CI run completes all required stages.
