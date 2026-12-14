@@ -1755,6 +1755,25 @@ def test_agent_delegation_persists_child_and_waits_for_required_completion(clien
     assert verify_job_event_chain(wid,parent['id'])['valid'] is True
 
 
+def test_agent_delegation_requires_explicit_source_agent_capability(client,monkeypatch):
+    wid=register(client)['workspace_id']
+    parent,parent_agent,target_agent=_delegation_parent_and_target(client,wid)
+    monkeypatch.setenv('MIFOUNDERS_WORKER_TOKEN','c'*48)
+    monkeypatch.setenv('MIFOUNDERS_WORKER_ID','delegation-worker')
+    from app.agent_delegation import AGENT_BY_ID
+    original=list(AGENT_BY_ID['chief-strategy']['capability_grants'])
+    AGENT_BY_ID['chief-strategy']['capability_grants']=[x for x in original if x!='agent.delegate']
+    try:
+        response=client.post(f"/internal/agent-jobs/{parent['id']}/delegate",
+            headers={'X-MiFounders-Worker-Token':'c'*48},
+            json={'workspace_id':wid,'target_agent_id':target_agent['id'],
+                  'capability_id':'division.workflow.draft','action':'draft_division_workflow',
+                  'data_scope':'workspace_summary','payload':{'objective':'Check source authorization'}})
+        assert response.status_code==403 and 'agent.delegate' in response.text
+    finally:
+        AGENT_BY_ID['chief-strategy']['capability_grants']=original
+
+
 def test_agent_delegation_denies_unlisted_target_and_depth_limit(client,monkeypatch):
     wid=register(client)['workspace_id']
     parent,parent_agent,target_agent=_delegation_parent_and_target(client,wid)
