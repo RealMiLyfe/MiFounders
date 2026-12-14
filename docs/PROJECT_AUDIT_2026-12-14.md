@@ -116,3 +116,11 @@ After the initial audit, worker operations and FIN-4 were ported into `mifounder
 - The first CI run after porting worker operations and FIN-4, run #49355022675, failed during test collection because the new finance-dashboard query block had an indentation error in `app/main.py`.
 - The exact error was corrected in commit `3afba8fd83646c47d7c38cf8020f643b2be21abf`.
 - No test, browser, PostgreSQL, or Docker stage ran on the failed attempt. A successful exact-head run on the corrected commit is still required; do not treat the earlier PR #14 green run as validation of these additions.
+
+
+### Further consolidation after the first CI correction
+- Forward-only catalog migrations `0033_current_provider_catalog_refresh.sql` and `0034_correct_openai_standard_model_and_price.sql` are now on this line. The sequence is 0001–0034. They refresh the nine stable provider aliases and effective-dated reference prices, correct OpenAI Standard to GPT-6.2 Sol, and retain all models disabled.
+- The LiteLLM example now routes Google through Vertex AI (not the Gemini Developer API), matching the documented Vertex price basis.
+- The metered agent gateway now loads each founding-agent's trusted role, mission, instructions, skills, context/memory policy, expected outputs and success criteria from `founding_agents.json`; it rejects unknown or version-mismatched specs before reservation/dispatch. This removes the prior generic-prompt-only gap.
+- FIN-4 collected revenue uses a dedicated monetization settlement clearing account (1020), not the Whop clearing account. Venture `approval_reference` is currently a bounded owner/admin-supplied reference string; the application does not yet verify an executed contract or external approval record. Keep this recognition foundation manual and do not imply legal/contract validation.
+- Current exact branch head after these changes is being held for CI verification. The only observed run for the integration additions (#49355022675) failed on the earlier indentation defect; the code correction and subsequent catalog/prompt changes do not yet have a confirmed green exact-head run.
