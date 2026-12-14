@@ -31,7 +31,7 @@ Migrations 0027–0028 add concrete provider API model IDs to each stable MiFoun
 | Google | Standard | `gemini-3.8-flash` | $0.75 / $3.75 through 2026-12-31; $1.50 / $7.50 from 2027-01-01 | $0.075 / $0.15 |
 | Google | Premium | `gemini-4-carbon` | $4.00 / $20.00 | $0.20 |
 
-The aliases remain `mifounders-openai-economy/standard/premium`, `mifounders-anthropic-economy/standard/premium`, and `mifounders-gemini-economy/standard/premium`. The concrete provider IDs are recorded in `model_catalog.provider_model_name` and in `litellm.config.example.yaml`.
+The aliases remain `mifounders-openai-economy/standard/premium`, `mifounders-anthropic-economy/standard/premium`, and `mifounders-gemini-economy/standard/premium`. The candidate provider IDs are recorded in `model_catalog.provider_model_name` and in `litellm.config.example.yaml`.
 
 The Google Gemini 3.8 Flash price changes on January 1, 2027; migration 0027 schedules the future price version so the meter selects the effective version automatically. Gemini 4 Argon is intentionally not selected: Google announced automatic routing to Gemini 4 Carbon effective December 15, 2026, at the same Standard and Batch rates. The config uses Carbon directly.
 
