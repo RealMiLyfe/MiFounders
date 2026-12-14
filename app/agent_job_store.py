@@ -90,6 +90,8 @@ def review_job(workspace_id,job_id,*,reviewer_id,decision,notes=""):
         WHERE id=? AND workspace_id=? AND status='awaiting_approval'""",(status,reviewer_id,decision,notes[:2000],now,now,job_id,workspace_id))
         if cur.rowcount!=1: raise JobStoreError("Job approval state changed; reload and retry.")
         _event(db,workspace_id,job_id,reviewer_id,"job.approved" if decision=="approve" else "job.rejected",{"decision":decision,"payload_sha256":row["payload_sha256"]})
+        if decision == "reject":
+            _settle_parent_after_child(db,workspace_id,job_id,reviewer_id)
         return _decode(one(db,"SELECT * FROM agent_jobs WHERE workspace_id=? AND id=?",(workspace_id,job_id)))
 
 def claim_job(workspace_id,job_id,*,worker_id,lease_seconds=60):
