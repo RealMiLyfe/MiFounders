@@ -4,7 +4,7 @@ Migrations: `0033_current_provider_catalog_refresh.sql` and `0034_correct_openai
 
 ## Catalog structure and safety
 
-MiFounders retains nine stable internal LiteLLM aliases: economy, standard, and premium for OpenAI, Anthropic, and Google Vertex AI. The database stores the concrete provider model ID and effective-dated, immutable price versions. Migration 0034 corrects the OpenAI standard alias from GPT-6.1 Terra to GPT-6.2 Sol without rewriting historical price records.
+MiFounders retains nine stable internal LiteLLM aliases: economy, standard, and premium for OpenAI, Anthropic, and Google Vertex AI. The database stores the candidate provider model ID and effective-dated, immutable reference-price versions. These rows are disabled and unapproved. Migration 0034 corrects the OpenAI standard alias from GPT-6.1 Terra to GPT-6.2 Sol without rewriting historical price records.
 
 All nine aliases remain **disabled** and prices remain unapproved. No API keys are stored in the repository. Provider execution remains disabled until provider account access, credentials, usage normalization, and end-to-end FIN-2 reserve/settle tests are verified.
 
@@ -24,7 +24,7 @@ Standard global text-token list prices in USD per 1 million tokens. Database rat
 | Google standard | Google Vertex AI | `gemini-4-carbon` | $4.00 | $20.00 | $0.20 |
 | Google premium | Google Vertex AI | `gemini-4-argon` | $4.00 | $20.00 | $0.20 |
 
-Prices above are reference standard global text-token rates, not a guarantee of account-specific billing. The OpenAI values are sourced from the official model and pricing pages. Anthropic values use the official Claude API pricing schedule. Google values use the Google Cloud Vertex AI Model Garden global-endpoint rate card; the Google aliases must route through Vertex AI, not the separate Gemini Developer API.
+Prices above are reference standard global text-token rates, not a guarantee of account-specific billing. The OpenAI Standard correction is based on the official model and pricing pages. Anthropic and Vertex price bases reference official rate cards, but the exact model IDs, availability, and account eligibility still require re-verification before activation. Google aliases must route through Vertex AI, not the separate Gemini Developer API. No model is enabled.
 
 ## Corrective OpenAI standard price version
 
