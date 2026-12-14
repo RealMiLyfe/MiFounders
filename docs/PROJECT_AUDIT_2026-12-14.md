@@ -100,3 +100,13 @@ Keep paid-provider catalog entries disabled. Do not create paid accounts or cred
 
 ## Scope and financial invariants
 All work applies only to the standalone MiFounders repository. Do not change MiLyfe runtime/services or unrelated projects. Preserve FIN-1 as the authoritative double-entry ledger, FIN-2 as the authoritative model cost meter, and FIN-3 as the prepaid credit control. Do not fabricate provider spend, subscription allowance amounts, ad revenue, marketplace commission, venture revenue, refunds or payments.
+
+
+## Post-audit continuation actions (same integration branch)
+
+After the initial audit, worker operations and FIN-4 were ported into `mifounders/swarm-wave-1` without reusing migration numbers:
+- `0031_agent_worker_heartbeats.sql`: heartbeat persistence, owner/admin telemetry endpoint, container healthcheck.
+- `0032_monetization_revenue_events.sql`: FIN-4 recognition records and balanced journal linkage.
+- Worker lease renewal runs on a bounded background pulse; a lost lease prevents successful job completion.
+- Added heartbeat/health, worker lease pulse, revenue ledger and API/dashboard tests.
+- These code/doc commits are not yet validated by an exact-head workflow run. The earlier PR #14 green runs apply only to the prior head. A local clone could not be obtained in this environment, so no local test pass is claimed.
