@@ -49,7 +49,7 @@ def register(c, email="founder@example.com"):
 
 def test_health_and_auth_workspace(client):
     assert client.get('/health').json()['version']=='0.9.0-dev'
-    ready=client.get('/ready'); assert ready.status_code==200 and ready.json()['status']=='ready' and ready.json()['migrations_applied']==35
+    ready=client.get('/ready'); assert ready.status_code==200 and ready.json()['status']=='ready' and ready.json()['migrations_applied']==36
     data=register(client)
     me=client.get('/api/auth/me').json()
     assert me['user']['email']=='founder@example.com'
@@ -1696,3 +1696,110 @@ def test_founding_agent_capability_migration_upgrades_existing_instances(client)
         conn.executescript(migration.read_text(encoding="utf-8"))
         upgraded=one(conn,"SELECT spec_version FROM agents WHERE id=?",(agent_id,))
     assert upgraded["spec_version"]=="1.1.0"
+
+
+def _delegation_parent_and_target(client, wid):
+    parent_agent=client.post('/api/agents',json={'workspace_id':wid,'spec_id':'chief-strategy'})
+    target_agent=client.post('/api/agents',json={'workspace_id':wid,'spec_id':'venture-research'})
+    assert parent_agent.status_code==200,parent_agent.text
+    assert target_agent.status_code==200,target_agent.text
+    response=client.post('/api/divisions/founder-hq/workflows',json={
+        'workspace_id':wid,'objective':'Coordinate a market validation plan','inputs':{}
+    })
+    assert response.status_code==201,response.text
+    job=response.json()['job']
+    from app.db import connect
+    from datetime import datetime,timedelta,timezone
+    stamp=datetime.now(timezone.utc).isoformat()
+    with connect() as db:
+        db.execute("""UPDATE agent_jobs SET status='running',approval_required=1,reviewer_id='reviewer',
+            approval_decision='approve',approved_at=?,lease_worker_id='delegation-worker',lease_expires_at=?
+            WHERE workspace_id=? AND id=?""",
+            (stamp,(datetime.now(timezone.utc)+timedelta(minutes=5)).isoformat(),wid,job['id']))
+    return job,parent_agent.json(),target_agent.json()
+
+
+def test_agent_delegation_persists_child_and_waits_for_required_completion(client,monkeypatch):
+    wid=register(client)['workspace_id']
+    parent,parent_agent,target_agent=_delegation_parent_and_target(client,wid)
+    monkeypatch.setenv('MIFOUNDERS_WORKER_TOKEN','w'*48)
+    monkeypatch.setenv('MIFOUNDERS_WORKER_ID','delegation-worker')
+    response=client.post(f"/internal/agent-jobs/{parent['id']}/delegate",
+        headers={'X-MiFounders-Worker-Token':'w'*48},
+        json={'workspace_id':wid,'target_agent_id':target_agent['id'],
+              'capability_id':'division.workflow.draft','action':'draft_division_workflow',
+              'data_scope':'workspace_summary','required':True,
+              'payload':{'objective':'Validate the first customer segment'}})
+    assert response.status_code==201,response.text
+    child=response.json()
+    assert child['parent_job_id']==parent['id'] and child['approval_required'] is True
+    children=client.get(f"/api/agent-jobs/{parent['id']}/children",params={'workspace_id':wid})
+    assert children.status_code==200 and len(children.json())==1
+    assert children.json()[0]['id']==child['job_id'] and children.json()[0]['required'] is True
+
+    from app.agent_job_store import complete_job, _settle_parent_after_child, verify_job_event_chain
+    complete_job(wid,parent['id'],worker_id='delegation-worker',result={'summary':'Parent plan prepared'})
+    parent_row=client.get(f"/api/agent-jobs/{parent['id']}",params={'workspace_id':wid}).json()
+    assert parent_row['status']=='queued' and parent_row['waiting_for_children']==1
+    from app.db import connect
+    with connect() as db:
+        db.execute("UPDATE agent_jobs SET status='succeeded' WHERE workspace_id=? AND id=?",(wid,child['job_id']))
+        _settle_parent_after_child(db,wid,child['job_id'],'delegation-worker')
+    parent_row=client.get(f"/api/agent-jobs/{parent['id']}",params={'workspace_id':wid}).json()
+    assert parent_row['status']=='succeeded' and parent_row['waiting_for_children']==0
+    events=client.get(f"/api/agent-jobs/{parent['id']}/events",params={'workspace_id':wid}).json()
+    assert any(e['event_type']=='agent.delegation_created' for e in events)
+    assert any(e['event_type']=='agent.parent_waiting_for_children' for e in events)
+    assert any(e['event_type']=='agent.parent_completed_all_children' for e in events)
+    assert verify_job_event_chain(wid,parent['id'])['valid'] is True
+
+
+def test_agent_delegation_denies_unlisted_target_and_depth_limit(client,monkeypatch):
+    wid=register(client)['workspace_id']
+    parent,parent_agent,target_agent=_delegation_parent_and_target(client,wid)
+    monkeypatch.setenv('MIFOUNDERS_WORKER_TOKEN','x'*48)
+    monkeypatch.setenv('MIFOUNDERS_WORKER_ID','delegation-worker')
+    from app.db import connect
+    with connect() as db:
+        db.execute("UPDATE agent_jobs SET delegation_depth=3 WHERE id=?",(parent['id'],))
+    response=client.post(f"/internal/agent-jobs/{parent['id']}/delegate",
+        headers={'X-MiFounders-Worker-Token':'x'*48},
+        json={'workspace_id':wid,'target_agent_id':target_agent['id'],
+              'capability_id':'division.workflow.draft','action':'draft_division_workflow',
+              'data_scope':'workspace_summary','payload':{'objective':'Exceed depth'}})
+    assert response.status_code==409 and 'depth' in response.text.lower()
+
+
+def test_required_child_failure_fails_parent_and_cancellation_is_audited(client,monkeypatch):
+    wid=register(client)['workspace_id']
+    parent,parent_agent,target_agent=_delegation_parent_and_target(client,wid)
+    monkeypatch.setenv('MIFOUNDERS_WORKER_TOKEN','z'*48)
+    monkeypatch.setenv('MIFOUNDERS_WORKER_ID','delegation-worker')
+    response=client.post(f"/internal/agent-jobs/{parent['id']}/delegate",
+        headers={'X-MiFounders-Worker-Token':'z'*48},
+        json={'workspace_id':wid,'target_agent_id':target_agent['id'],
+              'capability_id':'division.workflow.draft','action':'draft_division_workflow',
+              'data_scope':'workspace_summary','required':True,
+              'payload':{'objective':'Required specialist work'}})
+    assert response.status_code==201,response.text
+    child=response.json()['job_id']
+    from app.agent_job_store import complete_job, _settle_parent_after_child
+    from app.db import connect
+    complete_job(wid,parent['id'],worker_id='delegation-worker',result={'summary':'Parent work'})
+    with connect() as db:
+        db.execute("UPDATE agent_jobs SET status='failed' WHERE workspace_id=? AND id=?",(wid,child))
+        _settle_parent_after_child(db,wid,child,'delegation-worker')
+    failed=client.get(f"/api/agent-jobs/{parent['id']}",params={'workspace_id':wid}).json()
+    assert failed['status']=='failed' and failed['error_code']=='required_child_failed'
+
+    cancel_job=client.post('/api/divisions/founder-hq/workflows',json={
+        'workspace_id':wid,'objective':'Cancel this queued plan','inputs':{}
+    })
+    assert cancel_job.status_code==201,cancel_job.text
+    job_id=cancel_job.json()['job']['id']
+    cancelled=client.post(f'/api/agent-jobs/{job_id}/cancel',
+        json={'workspace_id':wid,'reason':'Founder cancelled the request'})
+    assert cancelled.status_code==200,cancelled.text
+    assert cancelled.json()['state']=='cancelled'
+    events=client.get(f'/api/agent-jobs/{job_id}/events',params={'workspace_id':wid}).json()
+    assert any(e['event_type']=='job.cancelled' for e in events)
