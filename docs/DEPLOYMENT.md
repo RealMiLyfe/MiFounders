@@ -39,13 +39,17 @@ The preflight command fails closed when required settings are missing or insecur
 - Run continuously: python -m app.worker --poll-seconds 2
 - Limit a process to a fixed batch: python -m app.worker --max-jobs 25
 
-Set MIFOUNDERS_WORKER_ENABLED=true only on the worker service. The process handles SIGTERM/SIGINT, logs job IDs/action names and result status, and does not log secrets or raw arguments.
+Set MIFOUNDERS_WORKER_ENABLED=true only on the worker service. The process handles SIGTERM/SIGINT, logs job IDs/action names and result status, and does not log secrets or raw arguments. Lease duration defaults to 120 seconds and the heartbeat pulse defaults to 20 seconds; configure MIFOUNDERS_WORKER_LEASE_SECONDS and MIFOUNDERS_WORKER_HEARTBEAT_SECONDS (or the equivalent CLI flags). The pulse must be shorter than the lease and no more than one third of its duration. A lost lease prevents the worker from marking the job successful. Compose checks the persisted heartbeat with app.worker_healthcheck.
 
 ## What the worker can execute
 
-The initial registry deliberately contains two tools:
-1. division.workflow.draft: prepares a deterministic draft from the approved division workflow definition. This is not an LLM call.
-2. workspace.task.create: creates one task in the same workspace as the job. It validates division, title, priority, due date, and assignee membership.
+The current registry contains six approval-bound tools:
+1. division.workflow.draft: deterministic draft from the approved division workflow definition; not an LLM call.
+2. workspace.task.create: creates one task in the job's workspace after validating division, title, priority, due date and assignee membership.
+3. agent.model.generate: bounded analysis through the metered LiteLLM gateway. It has no tools; it requires an enabled catalog model, budgets, prepaid credits and explicit approval. Keep it disabled while paid providers are deferred.
+4. workspace.task.list: bounded, workspace-scoped task read.
+5. workspace.project.list: bounded, workspace-scoped project read.
+6. workspace.sop.list: bounded, workspace-scoped SOP summary read.
 
 Every tool job must be approved by a workspace owner/admin who is not the requester. The worker rechecks the approval, agent status/version, capability grant, action/data scope, tool registry, and argument allowlist before execution. No email, public publishing, CRM outreach, payments, file deletion, permission changes, or third-party APIs are available to the worker.
 
@@ -56,6 +60,8 @@ Every tool job must be approved by a workspace owner/admin who is not the reques
 - Tool writes have a unique execution receipt by job ID, persisted in the same database transaction as the task and audit record. If a worker crashes after the write but before job completion, a later attempt returns the saved receipt rather than creating a duplicate.
 - Unexpected worker failures retry with bounded exponential backoff (5, 10, 20, 40, 80, 160, then capped at 300 seconds); after three attempts the job is dead-lettered (status=failed, dead_lettered_at set).
 - Expired worker leases are recovered and either rescheduled or dead-lettered. Stale workers cannot complete or fail a job after their lease expires.
+- During a long-running bounded tool call, a background pulse renews the lease and worker heartbeat. If renewal fails, the worker refuses successful completion.
+- Worker liveness is persisted in migration 0031. Owner/admin GET /api/admin/workers/health?workspace_id=... exposes coarse global process telemetry only; no job payloads or current job identifiers are returned.
 - The worker is a single-process poller in this milestone. Increase replicas only after load/concurrency tests and a dedicated least-privilege worker DB role.
 
 ## Audit trail
