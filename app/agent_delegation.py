@@ -23,7 +23,8 @@ class DelegationError(ValueError):
 
 def delegate_job(workspace_id: str, parent_job_id: str, *, worker_id: str,
                  target_agent_id: str, capability_id: str, action: str,
-                 data_scope: str, payload: dict, required: bool = True) -> dict:
+                 data_scope: str, payload: dict, required: bool = True,
+                 idempotency_key: str | None = None) -> dict:
     """Create one child job under a live parent lease, with bounded policy checks."""
     if not isinstance(payload, dict) or len(_json(payload)) > 12000:
         raise DelegationError("Delegated payload must be an object no larger than 12 KB.")
@@ -50,6 +51,20 @@ def delegate_job(workspace_id: str, parent_job_id: str, *, worker_id: str,
         source_spec = AGENT_BY_ID.get(source["spec_id"])
         if not source_spec or "agent.delegate" not in source_spec.get("capability_grants", []):
             raise DelegationError("Parent agent has not been granted agent.delegate in its versioned specification.")
+        if idempotency_key is not None:
+            if not isinstance(idempotency_key, str) or not idempotency_key.strip() or len(idempotency_key) > 200:
+                raise DelegationError("Delegation idempotency key is invalid.")
+            existing = one(db, "SELECT * FROM agent_jobs WHERE workspace_id=? AND idempotency_key=?",
+                           (workspace_id, idempotency_key))
+            if existing:
+                relation = one(db, "SELECT parent_job_id,required FROM agent_job_children WHERE workspace_id=? AND child_job_id=?",
+                               (workspace_id, existing["id"]))
+                if not relation or relation["parent_job_id"] != parent_job_id or existing["agent_id"] != target_agent_id:
+                    raise DelegationError("Delegation idempotency key was already used for different work.")
+                return {"job_id": existing["id"], "parent_job_id": parent_job_id,
+                        "status": existing["status"], "approval_required": existing["approval_required"] == 1,
+                        "required": relation["required"] == 1,
+                        "delegation_depth": int(existing.get("delegation_depth", depth))}
         if target_agent_id == parent["agent_id"]:
             raise DelegationError("An agent cannot delegate a child job to itself.")
         target = one(db, "SELECT id,spec_id,spec_version,status FROM agents WHERE id=? AND workspace_id=?",
@@ -92,7 +107,7 @@ def delegate_job(workspace_id: str, parent_job_id: str, *, worker_id: str,
                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (child_id, workspace_id, target_agent_id, target["spec_version"], capability_id, action,
              data_scope, parent["requested_by"], _json(prepared["payload"]), prepared["payload_sha256"],
-             prepared["state"], 1 if prepared["state"] == "awaiting_approval" else 0, 0, None,
+             prepared["state"], 1 if prepared["state"] == "awaiting_approval" else 0, 0, idempotency_key,
              stamp, stamp, stamp, depth + 1))
         db.execute(
             """INSERT INTO agent_job_children(workspace_id,parent_job_id,child_job_id,required,delegated_by,created_at)
