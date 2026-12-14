@@ -124,3 +124,12 @@ After the initial audit, worker operations and FIN-4 were ported into `mifounder
 - The metered agent gateway now loads each founding-agent's trusted role, mission, instructions, skills, context/memory policy, expected outputs and success criteria from `founding_agents.json`; it rejects unknown or version-mismatched specs before reservation/dispatch. This removes the prior generic-prompt-only gap.
 - FIN-4 collected revenue uses a dedicated monetization settlement clearing account (1020), not the Whop clearing account. Venture `approval_reference` is currently a bounded owner/admin-supplied reference string; the application does not yet verify an executed contract or external approval record. Keep this recognition foundation manual and do not imply legal/contract validation.
 - Current exact branch head after these changes is being held for CI verification. The only observed run for the integration additions (#49355022675) failed on the earlier indentation defect; the code correction and subsequent catalog/prompt changes do not yet have a confirmed green exact-head run.
+
+
+### Second exact-head validation findings
+- Security run #49356128172 passed both the pinned dependency audit and staging-preflight/AI-approval tests.
+- Test run #49356128140 reached the SQLite suite: 134 tests passed and 2 failed. Both failures were stale assertions after the migration/catalog reconciliation: the idempotent migration test still expected migration 0030 as the latest, and the planning-gateway test still expected the older provider model IDs/prices.
+- Those assertions were corrected in commits `62072f53ec5c876032651f5a75b7b6e6ef3c34a1` and `3dfbd21cb416e9478707508b41fc1033f84bc54c`. A new exact-head run is required; the failed run did not reach browser, PostgreSQL or Docker stages.
+
+### Remaining AI Workforce product gap
+The metered gateway now uses role/mission/instruction-specific trusted prompts and validates the agent spec version. However, the 12 founding agents still share the same broad six-capability grant set and the same `summary + recommendations` output schema. Cross-agent delegation/swarm coordination and division-specific domain tools (finance, CRM, marketing, people, analytics, etc.) are not implemented. The model path is provider-only and disabled; there is no local/open-weight inference runtime yet. Do not present the registry as 12 fully autonomous specialist agents until these controls and tools exist.
