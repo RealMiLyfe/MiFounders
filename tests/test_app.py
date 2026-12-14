@@ -1720,6 +1720,42 @@ def _delegation_parent_and_target(client, wid):
     return job,parent_agent.json(),target_agent.json()
 
 
+def test_founder_workflow_dispatches_approved_specialist_plan(client,monkeypatch):
+    wid=register(client)['workspace_id']
+    from app.db import connect, one
+    chief=client.post('/api/agents',json={'workspace_id':wid,'spec_id':'chief-strategy'})
+    research=client.post('/api/agents',json={'workspace_id':wid,'spec_id':'venture-research'})
+    assert chief.status_code==research.status_code==200
+    response=client.post('/api/divisions/founder-hq/workflows',json={
+        'workspace_id':wid,'objective':'Build a focused opportunity validation plan',
+        'inputs':{'specialist_tasks':[{'agent_spec_id':'venture-research',
+            'objective':'Research the target customer segment and list evidence gaps',
+            'context':'Founder-approved public-market research scope','required':True}]}
+    })
+    assert response.status_code==201,response.text
+    job=response.json()['job']
+    reviewer=client.get('/api/auth/me').json()['user']['id']
+    from datetime import datetime,timedelta,timezone
+    stamp=datetime.now(timezone.utc).isoformat()
+    with connect() as db:
+        db.execute("""UPDATE agent_jobs SET status='running',approval_required=1,reviewer_id=?,
+            approval_decision='approve',approved_at=?,lease_worker_id='orchestrator-worker',lease_expires_at=?
+            WHERE workspace_id=? AND id=?""",
+            (reviewer,stamp,(datetime.now(timezone.utc)+timedelta(minutes=5)).isoformat(),wid,job['id']))
+    from app.tool_executor import execute_approved_job
+    result=execute_approved_job(wid,job['id'],worker_id='orchestrator-worker')
+    assert len(result['specialist_jobs'])==1
+    child_id=result['specialist_jobs'][0]['job_id']
+    child=client.get(f"/api/agent-jobs/{child_id}",params={'workspace_id':wid}).json()
+    assert child['status']=='awaiting_approval' and child['approval_required']==1
+    assert child['capability_id']=='agent.model.execute'
+    from app.agent_job_store import complete_job
+    parent=complete_job(wid,job['id'],worker_id='orchestrator-worker',result=result)
+    assert parent['status']=='queued' and parent['waiting_for_children']==1
+    retry=execute_approved_job(wid,job['id'],worker_id='orchestrator-worker')
+    assert retry['specialist_jobs'][0]['job_id']==child_id
+
+
 def test_agent_delegation_persists_child_and_waits_for_required_completion(client,monkeypatch):
     wid=register(client)['workspace_id']
     parent,parent_agent,target_agent=_delegation_parent_and_target(client,wid)
