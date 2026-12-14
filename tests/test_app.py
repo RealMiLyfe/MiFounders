@@ -49,7 +49,7 @@ def register(c, email="founder@example.com"):
 
 def test_health_and_auth_workspace(client):
     assert client.get('/health').json()['version']=='0.9.0-dev'
-    ready=client.get('/ready'); assert ready.status_code==200 and ready.json()['status']=='ready' and ready.json()['migrations_applied']==32
+    ready=client.get('/ready'); assert ready.status_code==200 and ready.json()['status']=='ready' and ready.json()['migrations_applied']==34
     data=register(client)
     me=client.get('/api/auth/me').json()
     assert me['user']['email']=='founder@example.com'
@@ -418,7 +418,7 @@ def test_migrations_are_versioned(client):
     from app.db import connect, many, DATABASE_URL
     with connect() as db:
         versions=many(db,'SELECT version FROM schema_migrations ORDER BY version')
-        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps','0023_whop_payout_fee_and_net_fields','0024_whop_withdrawal_fee_type','0025_whop_payout_workspace_allocations','0026_ai_credit_usage_reservations','0027_verified_provider_model_ids_and_prices','0028_current_anthropic_model_aliases','0029_ai_agent_model_outputs','0030_ai_credit_lots_and_expiry','0031_agent_worker_heartbeats','0032_monetization_revenue_events']
+        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps','0023_whop_payout_fee_and_net_fields','0024_whop_withdrawal_fee_type','0025_whop_payout_workspace_allocations','0026_ai_credit_usage_reservations','0027_verified_provider_model_ids_and_prices','0028_current_anthropic_model_aliases','0029_ai_agent_model_outputs','0030_ai_credit_lots_and_expiry','0031_agent_worker_heartbeats','0032_monetization_revenue_events','0033_current_provider_catalog_refresh','0034_correct_openai_standard_model_and_price']
         if DATABASE_URL.startswith(("postgresql://", "postgres://")):
             table= db.execute("SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='auth_rate_limits'").fetchone()
         else:
@@ -1202,24 +1202,39 @@ def test_project_edit_validation_and_history_is_not_duplicated(client):
 
 def test_initial_provider_catalog_is_seeded_disabled_and_unapproved(client):
     with connect() as conn:
-        models = conn.execute("SELECT provider,model_name,model_tier,status,max_input_tokens FROM model_catalog ORDER BY provider,model_tier").fetchall()
+        models = conn.execute("SELECT provider,model_name,model_tier,status,max_input_tokens,provider_model_name FROM model_catalog ORDER BY provider,model_tier").fetchall()
         prices = conn.execute("SELECT p.id,p.approved_by,p.source_url,p.input_micro_usd_per_million,p.output_micro_usd_per_million,p.cached_input_micro_usd_per_million,p.effective_to FROM model_price_versions p").fetchall()
     assert len(models) == 9
     # The corrected OpenAI economy rate is a new immutable price version;
     # the superseded seed price remains for historical usage reconciliation.
-    assert len(prices) == 21
+    assert len(prices) == 31
     by_price_id = {row["id"]: row for row in prices}
     assert by_price_id["price-openai-economy"]["effective_to"] is not None
-    corrected = by_price_id["price-openai-economy-20261210-v2"]
+    prior_economy = by_price_id["price-openai-economy-20261210-v2"]
+    corrected = by_price_id["price-openai-economy-20261213-v3"]
+    assert prior_economy["effective_to"] == "2026-12-13T19:30:00+00:00"
     assert corrected["effective_to"] is None
-    assert (corrected["input_micro_usd_per_million"], corrected["output_micro_usd_per_million"], corrected["cached_input_micro_usd_per_million"]) == (50000, 250000, 5000)
+    assert (corrected["input_micro_usd_per_million"], corrected["output_micro_usd_per_million"], corrected["cached_input_micro_usd_per_million"]) == (100000, 500000, 10000)
     assert {row["provider"] for row in models} == {"openai", "anthropic", "google"}
     assert {row["model_tier"] for row in models} == {"economy", "standard", "advanced"}
     assert all(row["status"] == "disabled" for row in models)
     caps = {row["model_name"]: row["max_input_tokens"] for row in models}
-    assert caps["mifounders-anthropic-economy"] == 200000
-    assert caps["mifounders-gemini-standard"] == 200000
+    assert caps["mifounders-anthropic-economy"] == 100000
+    assert caps["mifounders-anthropic-standard"] == 1000000
+    assert caps["mifounders-gemini-standard"] == 1000000
     assert caps["mifounders-openai-premium"] == 200000
+    provider_models = {row["model_name"]: row["provider_model_name"] for row in models}
+    assert provider_models == {
+        "mifounders-openai-economy": "gpt-6-luna",
+        "mifounders-openai-standard": "gpt-6.2-sol",
+        "mifounders-openai-premium": "gpt-6.3-astra",
+        "mifounders-anthropic-economy": "claude-haiku-5-5",
+        "mifounders-anthropic-standard": "claude-sonnet-5-5",
+        "mifounders-anthropic-premium": "claude-opus-5-5",
+        "mifounders-gemini-economy": "gemini-4-hydrogen",
+        "mifounders-gemini-standard": "gemini-4-carbon",
+        "mifounders-gemini-premium": "gemini-4-argon",
+    }
     assert all(row["approved_by"] is None and row["source_url"].startswith("https://") for row in prices)
     assert all(row["input_micro_usd_per_million"] > 0 and row["output_micro_usd_per_million"] > 0 for row in prices)
 
@@ -1487,7 +1502,7 @@ def test_corrected_provider_price_versions_are_seeded_and_models_stay_disabled(c
         price=conn.execute("SELECT p.input_micro_usd_per_million,p.output_micro_usd_per_million,p.cached_input_micro_usd_per_million,p.effective_to,m.status FROM model_price_versions p JOIN model_catalog m ON m.id=p.model_id WHERE p.id='price-openai-economy-20261210-v2'").fetchone()
         old=conn.execute("SELECT effective_to FROM model_price_versions WHERE id='price-openai-economy'").fetchone()
     assert (price["input_micro_usd_per_million"],price["output_micro_usd_per_million"],price["cached_input_micro_usd_per_million"])==(50000,250000,5000)
-    assert price["effective_to"] is None and price["status"]=="disabled"
+    assert price["effective_to"] == "2026-12-13T19:30:00+00:00" and price["status"]=="disabled"
     assert old["effective_to"] is not None
 
 
