@@ -7,7 +7,7 @@ MiFounders is a standalone, cloud-first operating system for founders and busine
 ## Current implementation
 
 - FastAPI application with SQLite development/test support and PostgreSQL 17 integration; same-origin session, CSRF/origin protections, workspace authorization, and audit-backed business operations.
-- Twelve versioned founding-agent specifications and twelve division-specific workflow definitions.
+- Twelve versioned founding-agent specifications (v1.1.0) and twelve division-specific workflow definitions. Each agent now has a role-scoped capability grant set; task creation is limited to Chief Strategy, Business Architect, Operations, AI Workforce Manager and Automation Engineer, while SOP reads are limited to those roles plus Governance.
 - Persistent workspace-scoped agent jobs, independent owner/admin approval, payload-hash binding, idempotency, bounded leases, retries/backoff, expired-lease recovery, dead-letter handling, and hash-linked job audit events.
 - Six registered tools: division workflow drafting, task creation, model generation through the metered gateway, and bounded workspace task/project/SOP reads. Tools are allowlisted, argument-validated, capability-checked, workspace-scoped, lease-checked, and approval-bound.
 - Metered agent gateway loads the assigned agent's versioned role, mission, instructions, skills, memory/context policy and expected outputs from `app/agents/founding_agents.json`. It validates the agent version before budget reservation or dispatch. Model output still uses one shared summary/recommendations schema.
@@ -21,7 +21,7 @@ MiFounders is a standalone, cloud-first operating system for founders and busine
 ## What is not finished
 
 - No free local/open-weight inference backend is implemented. Deterministic workflow/task tools remain usable; they are not LLM inference.
-- The 12 agents still share the same broad six-capability grant set. Per-division least-privilege capability matrices, domain tools for finance/CRM/marketing/people/analytics, cross-agent delegation, swarm coordination and division-specific output schemas remain open.
+- Role-scoped per-agent grants are implemented in v1.1.0. Domain tools for finance/CRM/marketing/people/analytics, cross-agent delegation, swarm coordination and division-specific output schemas remain open.
 - The Dropbox architecture decisions identify LangGraph for agent coordination, Temporal for durable execution, and Next.js for the web UI. The current repository does not include LangGraph, Temporal or a Next.js app; it uses a custom database-backed polling worker and static HTML/JavaScript served by FastAPI. This architecture divergence must be consciously resolved before v1.0.
 - FIN-4 records owner/admin-entered revenue recognition; it does not serve ads, run marketplace checkout, pay sellers, or distribute venture proceeds. Venture approval references are stored as text and are not contract-verified.
 - The imported source archive was reconstructed from text files. The original binary `app/static/official-logo.webp` was not imported; the current UI uses a text-based mark.
@@ -36,19 +36,20 @@ The integrated branch has a unique forward-only migration sequence through `0034
 - `0032_monetization_revenue_events.sql`
 - `0033_current_provider_catalog_refresh.sql`
 - `0034_correct_openai_standard_model_and_price.sql`
+- `0035_agent_capability_matrix.sql`
 
 Other open PR stacks reuse migration numbers for different schemas. Do not merge PR #2/#7/#10/#11/#12 into this branch unchanged; reconcile only through forward-only unique migrations.
 
 ## Validation
 
-Full GitHub Actions run #49356501310 passed on implementation head `a95fb17b44d19aecd83215765287b5181dc47f24`:
-- SQLite: 136 passed.
+Full GitHub Actions run #49359454404 passed on implementation head `85642c4bc1dfedc9e58cdf7456c7fef1c58be729`:
+- SQLite: 143 passed.
 - Chromium + local SMTP browser regression: passed.
-- PostgreSQL 17: 136 passed.
+- PostgreSQL 17: 143 passed.
 - Application and worker Docker build: passed.
 - Cleanup: passed.
 
-Security run #49356501238 passed the pinned dependency audit and staging-preflight/AI-approval tests. One upstream Starlette/AnyIO deprecation warning and the GitHub Actions Node 20-to-24 transition warning remain. These CI results do not mean staging is deployed or that the independent security/beta gates have passed. Documentation-only updates after the validated head require a fresh exact-head run.
+Security run #49359454379 passed the pinned dependency audit and staging-preflight/AI-approval tests. One upstream Starlette/AnyIO deprecation warning and the GitHub Actions Node 20-to-24 transition warning remain. These CI results do not mean staging is deployed or that the independent security/beta gates have passed. Migration 0035 upgrades existing built-in agent instances from spec v1.0.0 to v1.1.0; pending v1.0.0 jobs fail closed at execution and should be resubmitted. Job idempotency is now bound to agent version, capability, action, data scope, requester and payload hash.
 
 ## Run locally
 
