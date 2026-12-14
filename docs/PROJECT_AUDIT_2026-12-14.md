@@ -1,0 +1,102 @@
+# MiFounders whole-project audit — 2026-12-14
+
+## Executive finding
+The project has substantial implemented functionality, but its GitHub history is split across two incompatible integration lines. The next task is consolidation and validation, not another parallel feature branch. Do not merge the lines unchanged: they reuse migration numbers for different schemas.
+
+This audit is based on live branch/PR metadata, changed-file inventories, source files, workflow results, and workflow logs inspected on 2026-12-14. It is not evidence of staging or production deployment.
+
+## Repository and branch inventory
+- 15 branches were visible: main, the import baseline, and 13 feature/workstream branches.
+- 9 open draft PRs were visible: #1, #2, #6, #7, #10, #11, #12, #13, #14.
+- PR #2 is the persistent AI Workforce/finance line, based on the import baseline.
+- PR #6 (staging gates) and PR #7 (credit lots) are based on PR #2.
+- PR #10 (FIN-4 revenue recognition) is stacked on PR #7.
+- PR #11 (worker liveness) is stacked on PR #10.
+- PR #12 (lease renewal) is stacked on PR #11.
+- PR #13 (browser regression) is based on PR #2.
+- PR #14 (swarm-wave-1) is a separate 71-file / 7,100-addition integration line based directly on the import baseline. It independently includes metered agent dispatch, browser regression, credit lots, staging gates and security workflow.
+
+The branches are not one linear stack. PR #14 does not include the later PR #2 catalog corrections, FIN-4 revenue ledger, or PR #11/#12 worker heartbeat/lease pulse.
+
+## Critical migration collision — do not merge as-is
+The same numbered migration paths have different meanings across active branches:
+
+| Migration | PR #2 line | PR #14 line | Other stacked line |
+|---|---|---|---|
+| 0028 | Current Anthropic aliases | Current Anthropic aliases | PR #7 uses 0028 for credit lots |
+| 0029 | Provider catalog refresh | Agent model output receipts | PR #10 uses 0029 for FIN-4 revenue events |
+| 0030 | OpenAI model/price correction | Credit lots and expiry | PR #11 uses 0030 for worker heartbeat |
+
+The migration runner records applied versions. Reusing a version for a different schema is unsafe: an installation that recorded one version may skip the other schema. Select one canonical sequence and give every distinct migration a unique, monotonically increasing number. Preserve already-released migration files; add forward-only migrations rather than rewriting applied history.
+
+Recommended consolidation: retain the credit-lot schema once after semantic comparison; retain agent-output receipts once; add provider catalog/price corrections, FIN-4 revenue events and worker heartbeat as unique forward migrations; update migration-count, catalog-count and historical-price assertions together.
+
+## Validation evidence
+
+### PR #14 — strongest integrated validation observed
+- Exact head: `bfe453b6377697e6cdea5a0ad32d1194d78ddc82`.
+- Full run #48648979801 passed SQLite, controlled Chromium + local SMTP browser smoke, PostgreSQL 17, and application/worker Docker build.
+- Security run #48648979721 passed pinned dependency audit and staging-preflight/AI-approval tests.
+- This validates PR #14 at that head only. It does not validate a merge with PR #2/#7/#10/#11/#12 or prove staging deployment.
+
+### PR #2 — current head not validated
+- Exact head: `b628734b2b6ac24cf2c6538c6c44e0fbf7ff993f`.
+- Latest associated push run #49154299221 ended in `startup_failure` before jobs were created. No successful exact-head full suite was found in the inspected run results.
+- Older green runs do not prove this head.
+
+### PR #13 — known failure
+- Exact head: `9dc25e445994328470360a2e676426654e940b3e`.
+- Run #48641106945 failed in SQLite before browser/PostgreSQL/Docker.
+- Two assertions failed: provider-price row count expected 19 but actual was 21; Anthropic Sonnet cached-input price expected 100,000 micro-USD but seeded value was 200,000.
+- PR #14's separate later green browser run does not retroactively validate PR #13 or PR #2's catalog branch.
+
+### Stacked PRs #6/#7/#10/#11/#12
+Their inspected exact-head test runs passed individually: #48623079279, #48623895539, #48625887501, #48626141013, and #48635250074. These are branch-local validations, not validation of the combined stack or a merge with PR #14.
+
+## Product and code audit
+
+### Implemented on PR #14
+- FastAPI same-origin app, SQLite/PostgreSQL adapters, ordered migrations, account/session/CSRF protections, workspace authorization and audit records.
+- 12 versioned founding-agent specifications and 12 division workflow definitions.
+- Persistent workspace-scoped jobs, independent owner/admin approvals, leases, retries/recovery, dead-letter state, and job event hash chain.
+- Six registered tools: task creation, workflow drafting, metered model analysis, and bounded workspace task/project/SOP reads.
+- Tool dispatcher rechecks agent version, capability grants, action/data scope, approval, worker lease and tool allowlist.
+- FIN-1 double-entry ledger; FIN-2 model usage metering/budget reservation; FIN-3 prepaid credit reserve/capture/release.
+- LiteLLM agent gateway reserves budget/credits before dispatch, settles provider-reported usage, posts expense to FIN-1, and stores job-keyed output receipts to prevent redispatch on retry.
+- Source-aware credit lots, zero-default subscription allowance amounts, expiry and source-specific refund/reconciliation handling.
+- Invite-only beta admission controls, verified-email/TLS SMTP staging preflight, browser regression and dependency audit.
+- Whop integration remains sandbox-only in code; no live sandbox drill or production payment movement is evidenced.
+
+### Implemented on separate PR stacks, not yet consolidated into PR #14
+- PR #10: FIN-4 advertising/marketplace/venture revenue recognition journal events.
+- PR #11: worker process heartbeat and health endpoint.
+- PR #12: background worker lease renewal/pulse for long-running work.
+- PR #2: latest provider ID/price corrections, including migration 0030.
+- PR #13: browser/account-flow changes, but its exact-head run failed.
+
+### Important gap under the no-paid-provider decision
+The PR #14 agent model gateway is a LiteLLM/provider HTTP path requiring a model API key, enabled catalog entry, budgets and prepaid credits. It is not a free local inference backend. The deterministic workflow/task tools remain usable; model generation cannot provide real LLM output while provider execution is disabled. Do not describe deterministic execution as AI inference.
+
+Keep paid-provider catalog entries disabled. Do not create paid accounts or credentials. FIN-1/FIN-2/FIN-3 remain authoritative; do not create fake usage, expenses or revenue. A future local/open-weight backend must be a separate explicit backend with resource/cost policy and must not masquerade as a metered paid-provider call.
+
+## Release and operational gaps
+- No staging deployment or controlled beta is evidenced.
+- No live provider calls, live Whop sandbox checkout/webhook/withdrawal drill, or production money movement is evidenced.
+- No backup/PITR restore drill, incident drill, independent security/privacy review, load test, or cross-browser/accessibility sign-off is evidenced.
+- Complete account/workspace deletion and retention/deletion propagation remain gaps.
+- MFA/SSO and broader account security capabilities remain incomplete.
+- Branch protection/required checks and secret-scanning/Dependabot settings need owner-level verification.
+- Staging requires real PostgreSQL, HTTPS origin, verified email and transactional SMTP. Passing preflight tests is not deployment proof.
+- A MiFounders-only Vercel deployment target has not been verified as approved.
+
+## Correct continuation order
+1. Freeze feature additions on competing branches; select one integration branch and migration authority.
+2. Consolidate PR #14 with PR #2 catalog corrections and PR #7/#10/#11/#12 additions. Resolve migration collisions using forward-only unique migrations; do not rewrite released migrations.
+3. Update migration/catalog/price tests and run SQLite + PostgreSQL 17 + browser smoke + Docker + dependency audit on the exact consolidated head.
+4. Keep paid model dispatch disabled. Add an optional local/open-weight adapter only when a viable runtime/hardware target exists; deterministic workflows remain the no-cost baseline.
+5. Complete worker heartbeat/lease recovery, FIN-4 integration and reconciliation tests on the consolidated head.
+6. Run staging only after an authorized MiFounders-only target, PostgreSQL, TLS, SMTP, backups and operational owner are confirmed.
+7. Keep controlled beta closed until staging drills, security/privacy review, deletion/retention policy and release sign-off are complete.
+
+## Scope and financial invariants
+All work applies only to the standalone MiFounders repository. Do not change MiLyfe runtime/services or unrelated projects. Preserve FIN-1 as the authoritative double-entry ledger, FIN-2 as the authoritative model cost meter, and FIN-3 as the prepaid credit control. Do not fabricate provider spend, subscription allowance amounts, ad revenue, marketplace commission, venture revenue, refunds or payments.
