@@ -77,6 +77,8 @@ def db(monkeypatch):
     conn.executescript((ROOT / "migrations/0028_current_anthropic_model_aliases.sql").read_text())
     conn.executescript((ROOT / "migrations/0029_ai_agent_model_outputs.sql").read_text())
     conn.executescript((ROOT / "migrations/0030_ai_credit_lots_and_expiry.sql").read_text())
+    conn.executescript((ROOT / "migrations/0033_current_provider_catalog_refresh.sql").read_text())
+    conn.executescript((ROOT / "migrations/0034_correct_openai_standard_model_and_price.sql").read_text())
     conn.execute("INSERT INTO organizations(id,name,created_at) VALUES('org','Org','2026-01-01')")
     conn.execute("INSERT INTO users(id,email,name,password_hash,created_at) VALUES('u','u@example.com','U','x','2026-01-01')")
     conn.execute("INSERT INTO workspaces(id,organization_id,name,created_at) VALUES('ws','org','Workspace','2026-01-01')")
@@ -442,3 +444,24 @@ def test_approved_agent_output_uses_meter_settlement_ledger_and_one_provider_dis
     assert output["status"]=="succeeded" and len(output["output_sha256"])==64
     second=agent_gateway.generate_agent_output(job)
     assert second==first and len(FakeClient.calls)==1 and len(ledger_posts)==1
+
+
+def test_provider_aliases_map_to_latest_disabled_models_and_price_versions(db):
+    expected = {
+        "mifounders-openai-economy": "gpt-6-luna",
+        "mifounders-openai-standard": "gpt-6.2-sol",
+        "mifounders-openai-premium": "gpt-6.3-astra",
+        "mifounders-anthropic-economy": "claude-haiku-5-5",
+        "mifounders-anthropic-standard": "claude-sonnet-5-5",
+        "mifounders-anthropic-premium": "claude-opus-5-5",
+        "mifounders-gemini-economy": "gemini-4-hydrogen",
+        "mifounders-gemini-standard": "gemini-4-carbon",
+        "mifounders-gemini-premium": "gemini-4-argon",
+    }
+    rows = db.execute("SELECT model_name,provider_model_name,status,max_input_tokens FROM model_catalog WHERE provider_model_name IS NOT NULL").fetchall()
+    assert {row["model_name"]: row["provider_model_name"] for row in rows} == expected
+    assert all(row["status"] == "disabled" for row in rows)
+    current = db.execute("SELECT input_micro_usd_per_million,output_micro_usd_per_million,cached_input_micro_usd_per_million FROM model_price_versions WHERE id='price-openai-standard-20261213-v5'").fetchone()
+    prior = db.execute("SELECT effective_to FROM model_price_versions WHERE id='price-openai-standard-20261213-v4'").fetchone()
+    assert tuple(current) == (2000000,10000000,100000)
+    assert prior["effective_to"] == "2026-12-13T19:36:30+00:00"
