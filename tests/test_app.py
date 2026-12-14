@@ -1744,10 +1744,13 @@ def test_agent_delegation_persists_child_and_waits_for_required_completion(clien
     assert parent_row['status']=='queued' and parent_row['waiting_for_children']==1
     from app.db import connect
     with connect() as db:
-        db.execute("UPDATE agent_jobs SET status='succeeded' WHERE workspace_id=? AND id=?",(wid,child['job_id']))
+        db.execute("UPDATE agent_jobs SET status='succeeded',result_json=? WHERE workspace_id=? AND id=?",
+                   ('{"summary":"Research result","deliverables":{"market":"Customer segment evidence"}}',wid,child['job_id']))
         _settle_parent_after_child(db,wid,child['job_id'],'delegation-worker')
     parent_row=client.get(f"/api/agent-jobs/{parent['id']}",params={'workspace_id':wid}).json()
     assert parent_row['status']=='succeeded' and parent_row['waiting_for_children']==0
+    assert parent_row['result']['specialist_results'][0]['agent_id']==target_agent['id']
+    assert parent_row['result']['specialist_results'][0]['result']['summary']=='Research result'
     events=client.get(f"/api/agent-jobs/{parent['id']}/events",params={'workspace_id':wid}).json()
     assert any(e['event_type']=='agent.delegation_created' for e in events)
     assert any(e['event_type']=='agent.parent_waiting_for_children' for e in events)
