@@ -1,5 +1,5 @@
 # MiFounders LiteLLM Proxy model-list template.
-# Concrete API model IDs verified against provider catalogs on 2026-12-13. Google models use Vertex AI global-endpoint pricing and Vertex credentials. Stable MiFounders aliases remain unchanged.
+# Candidate provider model IDs for disabled reference aliases. Confirm exact API availability and account-specific pricing before activation. Google aliases are configured for Vertex AI global-endpoint routing. Stable MiFounders aliases remain unchanged.
 # Configure provider API keys only in the LiteLLM Proxy secret manager.
 # The MiFounders app uses a restricted virtual key, never the proxy master key.
 model_list:
