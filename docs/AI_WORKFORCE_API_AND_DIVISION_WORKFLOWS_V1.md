@@ -69,3 +69,10 @@ The initial two internal tools have been expanded to six registered actions. Eve
 | `workspace.sop.list` | Read, approval required | Read at most 50 SOP titles/status/version summaries in the current workspace; SOP body content is not returned. |
 
 No shell, arbitrary Python, unrestricted HTTP, external email, CRM outreach, publishing, payment, or access-control mutation tool is registered. Adding an integration requires a dedicated capability, schema, permission review, tenant-scope check, idempotency receipt, and tests before it can be enabled.
+
+
+## Specialist output contracts
+
+The 12 founding agents now have version-matched output contracts in `app/agents/output_schemas.json`. Each contract requires three division-specific deliverables in addition to the shared bounded summary and recommendations. The model gateway includes the trusted contract in the system prompt and rejects missing, extra, oversized, or wrong-agent deliverables before storing a successful output receipt. The contract version must match the assigned agent spec version; a future spec change must update its output contract and tests together.
+
+This is an output-validation boundary, not an inference backend. Paid provider execution remains disabled by default; no provider calls or charges are implied by these contracts. Deterministic workflow drafts remain explicitly labeled as deterministic.
