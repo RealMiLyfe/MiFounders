@@ -243,6 +243,13 @@ def cancel_job(workspace_id,job_id,*,actor_id,reason=""):
         if not root: raise JobStoreError("Job not found.")
         if root["status"] in {"running","succeeded","failed"}:
             raise JobStoreError("Running or terminal jobs cannot be cancelled directly.")
+        running=many(db,"""WITH RECURSIVE descendants(id) AS (
+            SELECT child_job_id FROM agent_job_children WHERE workspace_id=? AND parent_job_id=?
+            UNION ALL SELECT c.child_job_id FROM agent_job_children c JOIN descendants d ON c.parent_job_id=d.id
+            WHERE c.workspace_id=?) SELECT j.id FROM descendants d JOIN agent_jobs j ON j.id=d.id
+            WHERE j.workspace_id=? AND j.status='running'""",(workspace_id,job_id,workspace_id,workspace_id))
+        if running:
+            raise JobStoreError("A running child must finish or fail before this job can be cancelled.")
         pending=[job_id]; cancelled=[]
         while pending:
             current=pending.pop()
