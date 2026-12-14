@@ -47,6 +47,9 @@ def delegate_job(workspace_id: str, parent_job_id: str, *, worker_id: str,
         source_policy = DELEGATION_BY_ID.get(source["spec_id"])
         if not source_policy or source_policy.get("delegation_capability") != "agent.delegate":
             raise DelegationError("Parent agent lacks the agent.delegate capability.")
+        source_spec = AGENT_BY_ID.get(source["spec_id"])
+        if not source_spec or "agent.delegate" not in source_spec.get("capability_grants", []):
+            raise DelegationError("Parent agent has not been granted agent.delegate in its versioned specification.")
         if target_agent_id == parent["agent_id"]:
             raise DelegationError("An agent cannot delegate a child job to itself.")
         target = one(db, "SELECT id,spec_id,spec_version,status FROM agents WHERE id=? AND workspace_id=?",
