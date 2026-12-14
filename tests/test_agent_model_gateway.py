@@ -3,28 +3,38 @@ from __future__ import annotations
 import pytest
 
 
-def test_agent_model_output_schema_accepts_bounded_json():
+def test_agent_model_output_schema_accepts_bounded_specialist_json():
     from app import agent_model_gateway
     result = agent_model_gateway._validated_output(
-        '{"summary":"A concise assessment.","recommendations":["Validate demand","Model unit economics"]}'
+        '{"summary":"A concise assessment.","recommendations":["Validate demand"],'
+        '"deliverables":{"objective_brief":"Assess the objective.",'
+        '"prioritized_plan":"1. Validate demand.",'
+        '"risks_and_assumptions":"Demand is unverified."}}',
+        "chief-strategy",
     )
     assert result == {
         "summary": "A concise assessment.",
-        "recommendations": ["Validate demand", "Model unit economics"],
+        "recommendations": ["Validate demand"],
+        "deliverables": {
+            "objective_brief": "Assess the objective.",
+            "prioritized_plan": "1. Validate demand.",
+            "risks_and_assumptions": "Demand is unverified.",
+        },
     }
 
 
 @pytest.mark.parametrize("content", [
     "not-json",
     "[]",
-    '{"summary":"","recommendations":[]}',
-    '{"summary":"ok","recommendations":"not-a-list"}',
-    '{"summary":"ok","recommendations":["x" * 501]}',
+    '{"summary":"","recommendations":[],"deliverables":{}}',
+    '{"summary":"ok","recommendations":"not-a-list","deliverables":{}}',
+    '{"summary":"ok","recommendations":[],"deliverables":{"wrong":"value"}}',
+    '{"summary":"ok","recommendations":[]}',
 ])
 def test_agent_model_output_schema_rejects_invalid_responses(content):
     from app import agent_model_gateway
     with pytest.raises((ValueError, TypeError)):
-        agent_model_gateway._validated_output(content)
+        agent_model_gateway._validated_output(content, "chief-strategy")
 
 
 def test_agent_model_gateway_is_closed_by_default(monkeypatch):
@@ -38,6 +48,7 @@ def test_agent_model_gateway_is_closed_by_default(monkeypatch):
             "agent_id": "chief-strategy",
             "payload": {"arguments": {"objective": "Assess the market"}},
         })
+
 
 def test_metered_agent_tool_is_registered_and_founders_have_role_scoped_grants():
     import json
@@ -62,28 +73,48 @@ def test_metered_agent_tool_is_registered_and_founders_have_role_scoped_grants()
     assert len(agents) == 12
     assert all(agent["version"] == "1.1.0" for agent in agents)
     for agent in agents:
-        grants=set(agent["capability_grants"])
-        assert {"division.workflow.draft","agent.model.execute","workspace.tasks.read"}.issubset(grants)
+        grants = set(agent["capability_grants"])
+        assert {"division.workflow.draft", "agent.model.execute", "workspace.tasks.read"}.issubset(grants)
         assert grants.issubset(capability_ids)
-    task_writers={agent["id"] for agent in agents if "workspace.task.create" in agent["capability_grants"]}
-    assert task_writers == {"chief-strategy","business-architect","operations","ai-workforce-manager","automation-engineer"}
-    sop_readers={agent["id"] for agent in agents if "workspace.sops.read" in agent["capability_grants"]}
-    assert sop_readers == {"chief-strategy","business-architect","operations","ai-workforce-manager","automation-engineer","governance"}
-    assert "workspace.sops.read" not in next(a for a in agents if a["id"]=="people")["capability_grants"]
+    task_writers = {agent["id"] for agent in agents if "workspace.task.create" in agent["capability_grants"]}
+    assert task_writers == {"chief-strategy", "business-architect", "operations", "ai-workforce-manager", "automation-engineer"}
+    sop_readers = {agent["id"] for agent in agents if "workspace.sops.read" in agent["capability_grants"]}
+    assert sop_readers == {"chief-strategy", "business-architect", "operations", "ai-workforce-manager", "automation-engineer", "governance"}
+    assert "workspace.sops.read" not in next(a for a in agents if a["id"] == "people")["capability_grants"]
+
+
+def test_all_twelve_agents_have_version_matched_specialist_output_contracts():
+    from app import agent_model_gateway
+    assert len(agent_model_gateway._OUTPUT_SCHEMA_BY_AGENT) == 12
+    for agent_id, schema in agent_model_gateway._OUTPUT_SCHEMA_BY_AGENT.items():
+        assert schema["agent_version"] == agent_model_gateway._AGENT_SPEC_BY_ID[agent_id]["version"]
+        assert len(schema["required_deliverables"]) == 3
+        prompt = agent_model_gateway._agent_system_prompt(agent_id, schema["agent_version"])
+        for key in schema["required_deliverables"]:
+            assert key in prompt
+
+
+def test_specialist_output_rejects_missing_or_extra_deliverables():
+    from app import agent_model_gateway
+    with pytest.raises(ValueError, match="specialist deliverables"):
+        agent_model_gateway._validated_output(
+            '{"summary":"ok","recommendations":[],"deliverables":{"objective_brief":"ok"}}',
+            "chief-strategy",
+        )
 
 
 def test_staging_ai_dispatch_requires_runtime_approval(monkeypatch):
     from app.planning_gateway import settings
-    monkeypatch.setenv("MIFOUNDERS_ENV","staging")
-    monkeypatch.setenv("MIFOUNDERS_AI_ENABLED","true")
-    monkeypatch.setenv("MIFOUNDERS_AI_STAGING_APPROVED","false")
-    monkeypatch.setenv("MIFOUNDERS_MODEL_BASE_URL","https://litellm.example.test/v1")
-    monkeypatch.setenv("MIFOUNDERS_MODEL_NAME","mifounders-openai-economy")
-    monkeypatch.setenv("MIFOUNDERS_MODEL_API_KEY","test-key")
-    monkeypatch.setenv("MIFOUNDERS_MODEL_ID","model-openai-economy")
-    monkeypatch.setenv("MIFOUNDERS_MODEL_PRICE_VERSION_ID","price-openai-economy-20261210-v2")
-    monkeypatch.setenv("MIFOUNDERS_MODEL_TIMEOUT_SECONDS","12")
-    monkeypatch.setenv("MIFOUNDERS_AI_DAILY_LIMIT","5")
+    monkeypatch.setenv("MIFOUNDERS_ENV", "staging")
+    monkeypatch.setenv("MIFOUNDERS_AI_ENABLED", "true")
+    monkeypatch.setenv("MIFOUNDERS_AI_STAGING_APPROVED", "false")
+    monkeypatch.setenv("MIFOUNDERS_MODEL_BASE_URL", "https://litellm.example.test/v1")
+    monkeypatch.setenv("MIFOUNDERS_MODEL_NAME", "mifounders-openai-economy")
+    monkeypatch.setenv("MIFOUNDERS_MODEL_API_KEY", "test-key")
+    monkeypatch.setenv("MIFOUNDERS_MODEL_ID", "model-openai-economy")
+    monkeypatch.setenv("MIFOUNDERS_MODEL_PRICE_VERSION_ID", "price-openai-economy-20261210-v2")
+    monkeypatch.setenv("MIFOUNDERS_MODEL_TIMEOUT_SECONDS", "12")
+    monkeypatch.setenv("MIFOUNDERS_AI_DAILY_LIMIT", "5")
     assert settings()["enabled"] is False
-    monkeypatch.setenv("MIFOUNDERS_AI_STAGING_APPROVED","true")
+    monkeypatch.setenv("MIFOUNDERS_AI_STAGING_APPROVED", "true")
     assert settings()["enabled"] is True
