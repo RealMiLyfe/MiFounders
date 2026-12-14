@@ -1,45 +1,80 @@
-# MiLyfe: MiFounders — v0.9.0-dev (unreleased)
+# MiFounders — v0.9.0-dev (unreleased)
 
-MiFounders is an independent product codebase and does not depend on MiLyfe runtime services. The current working-tree target is a controlled private-beta candidate, not a public release. Preserve released artifacts; PR #2 remains the implementation branch until reviewed and merged.
+MiFounders is a standalone, cloud-first operating system for founders and businesses. It has its own repository, data, identity, APIs, secrets, deployment, and operations. MiLyfe is only a conceptual/brand reference; no MiLyfe runtime or platform dependency is part of this build.
+
+**Release state:** development only. PR #1 (source import) and PR #14 (integrated Wave 1) remain draft/unmerged. The active integration branch is `mifounders/swarm-wave-1`; PR #14 is based on the unmerged import branch. This is not a deployed staging environment, private beta, or production release.
 
 ## Current implementation
 
-- FastAPI same-origin web application with SQLite and PostgreSQL adapters, session/CSRF/origin controls, workspace authorization, and audit-backed business operations.
+- FastAPI application with SQLite development/test support and PostgreSQL 17 integration; same-origin session, CSRF/origin protections, workspace authorization, and audit-backed business operations.
 - Twelve versioned founding-agent specifications and twelve division-specific workflow definitions.
-- Authenticated workspace agent registry, persisted approval-gated jobs, workspace-scoped event history, owner/admin review, and worker gateway.
-- Separate opt-in worker process with approved-job polling, bounded leases, retries/backoff, expired-lease recovery, and dead-letter marking.
-- Central allowlisted tool registry. Current executable tools are deterministic division workflow draft preparation and approved task creation inside the same workspace.
-- Idempotent tool execution receipts are committed atomically with task writes; job lifecycle events use a per-job SHA-256 hash chain and have an authenticated verification endpoint.
-- Docker Compose staging stack for PostgreSQL 17, API, and worker; staging preflight rejects missing PostgreSQL, weak secrets, insecure cookies, or a non-HTTPS public origin.
-- FIN-1/FIN-2 foundation: workspace-scoped double-entry ledger, reversals, hash-chained finance audit events, model price versions, nine disabled OpenAI/Anthropic/Google model catalog entries with dated reference prices, integer micro-USD usage metering, cached-input-aware settlements, per-model input-tier caps, workspace/platform budget reservations, and authenticated finance/usage APIs.
-- Metered LiteLLM Proxy adapter for planning previews: reserve-before-dispatch, provider usage and cached-input settlement, workspace/platform budget enforcement, held reservations for uncertain outcomes, and double-entry provider expense postings. Provider execution remains disabled unless an operator configures an approved model/price, private HTTPS proxy, scoped virtual key, and active budgets.
-- Whop sandbox billing adapter: server-created idempotent checkout, official signed webhook verification, event deduplication, confirmed payment ledger postings, subscription entitlement sync, full-refund reversals, dispute holds, and reconciliation APIs. Sandbox credentials and plan IDs are deployment configuration; production checkout is hard-locked.
-- Financial Command dashboard and API: confirmed cash receipts/refunds, exact AI usage cost, budgets, costs by agent/venture, subscriptions, credit balances, and billing exceptions.
+- Persistent workspace-scoped agent jobs, independent owner/admin approval, payload-hash binding, idempotency, bounded leases, retries/backoff, expired-lease recovery, dead-letter handling, and hash-linked job audit events.
+- Six registered tools: division workflow drafting, task creation, model generation through the metered gateway, and bounded workspace task/project/SOP reads. Tools are allowlisted, argument-validated, capability-checked, workspace-scoped, lease-checked, and approval-bound.
+- Metered agent gateway loads the assigned agent's versioned role, mission, instructions, skills, memory/context policy and expected outputs from `app/agents/founding_agents.json`. It validates the agent version before budget reservation or dispatch. Model output still uses one shared summary/recommendations schema.
+- Worker process heartbeat and health endpoint, with a bounded background lease-renewal pulse for long-running jobs. Losing the lease prevents successful completion.
+- FIN-1 double-entry finance ledger and hash-chained finance audit; FIN-2 authoritative AI cost meter and workspace/platform budget reservations; FIN-3 prepaid credit reservations, source-aware lots, expiry and refund reconciliation; FIN-4 monetization revenue recognition events linked to balanced FIN-1 journal entries.
+- Nine stable OpenAI/Anthropic/Google Vertex AI model aliases with effective-dated reference prices. All nine model rows remain disabled and unapproved. Anthropic/Vertex exact model IDs and account eligibility must be rechecked before activation.
+- LiteLLM-compatible provider gateway with reserve-before-dispatch, provider-reported usage settlement, prepaid-credit capture/release, provider-expense posting, and job-keyed output receipts. Paid provider execution is deferred and disabled; no provider credentials or paid accounts are required for the current build.
+- Whop sandbox billing adapter, verified webhook handling, event deduplication, entitlement/credit processing, refund/dispute controls and payout records. No live sandbox checkout/withdrawal drill or production money movement has been evidenced.
+- Docker Compose staging stack for PostgreSQL 17, API and worker, fail-closed staging preflight, invite-only beta controls, Chromium/local-SMTP browser regression, and dependency-audit workflow.
 
-## Execution limitations
+## What is not finished
 
-The division workflow draft tool is deterministic and does not call an LLM. Task creation is the only current business-data write available to the worker. No email, CRM outreach, public publishing, filesystem or shell tools, or permission changes are enabled. Whop sandbox checkout/webhook and local ledger processing are implemented but have not yet been tested against a live sandbox account; production checkout, payout reconciliation, partial-refund automation, and credit consumption remain disabled. The worker must be explicitly enabled in its own service.
+- No free local/open-weight inference backend is implemented. Deterministic workflow/task tools remain usable; they are not LLM inference.
+- The 12 agents still share the same broad six-capability grant set. Per-division least-privilege capability matrices, domain tools for finance/CRM/marketing/people/analytics, cross-agent delegation, swarm coordination and division-specific output schemas remain open.
+- The Dropbox architecture decisions identify LangGraph for agent coordination, Temporal for durable execution, and Next.js for the web UI. The current repository does not include LangGraph, Temporal or a Next.js app; it uses a custom database-backed polling worker and static HTML/JavaScript served by FastAPI. This architecture divergence must be consciously resolved before v1.0.
+- FIN-4 records owner/admin-entered revenue recognition; it does not serve ads, run marketplace checkout, pay sellers, or distribute venture proceeds. Venture approval references are stored as text and are not contract-verified.
+- The imported source archive was reconstructed from text files. The original binary `app/static/official-logo.webp` was not imported; the current UI uses a text-based mark.
+- No staging deployment, controlled beta, live provider call, live Whop sandbox drill, backup/restore drill, independent security/privacy review, load test, or production release has occurred.
+- MFA/SSO, full account/workspace deletion and retention propagation, operational alerting, support/incident ownership, accessibility sign-off, and rollback/restore rehearsals remain release gates.
+
+## Migration sequence
+
+The integrated branch has a unique forward-only migration sequence through `0034`:
+
+- `0031_agent_worker_heartbeats.sql`
+- `0032_monetization_revenue_events.sql`
+- `0033_current_provider_catalog_refresh.sql`
+- `0034_correct_openai_standard_model_and_price.sql`
+
+Other open PR stacks reuse migration numbers for different schemas. Do not merge PR #2/#7/#10/#11/#12 into this branch unchanged; reconcile only through forward-only unique migrations.
+
+## Validation
+
+Full GitHub Actions run #49356501310 passed on implementation head `a95fb17b44d19aecd83215765287b5181dc47f24`:
+- SQLite: 136 passed.
+- Chromium + local SMTP browser regression: passed.
+- PostgreSQL 17: 136 passed.
+- Application and worker Docker build: passed.
+- Cleanup: passed.
+
+Security run #49356501238 passed the pinned dependency audit and staging-preflight/AI-approval tests. One upstream Starlette/AnyIO deprecation warning and the GitHub Actions Node 20-to-24 transition warning remain. These CI results do not mean staging is deployed or that the independent security/beta gates have passed. Documentation-only updates after the validated head require a fresh exact-head run.
 
 ## Run locally
 
-PowerShell:
-    py -m venv .venv
-    .venv\Scripts\Activate.ps1
-    python -m pip install -r requirements.txt
-    uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+```powershell
+py -m venv .venv
+.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+```
 
-Run the worker separately only after setting up a PostgreSQL database and worker environment:
-    MIFOUNDERS_WORKER_ENABLED=true MIFOUNDERS_WORKER_ID=local-worker python -m app.worker
+Run the worker separately only after configuring PostgreSQL and worker settings:
 
-SQLite is for local development and tests; it is not a supported multi-process worker deployment.
+```powershell
+$env:MIFOUNDERS_WORKER_ENABLED="true"
+$env:MIFOUNDERS_WORKER_ID="local-worker"
+$env:MIFOUNDERS_WORKER_LEASE_SECONDS="120"
+$env:MIFOUNDERS_WORKER_HEARTBEAT_SECONDS="20"
+python -m app.worker
+```
 
-## Staging
+SQLite is for local development/tests, not a supported multi-process worker deployment.
 
-See docs/DEPLOYMENT.md for the Compose staging stack, required secrets, worker operations, audit verification, retry/recovery, and beta exit gates. Start from staging.env.example; never commit filled secret files.
+## Staging and release
 
-## Tests
+See `docs/DEPLOYMENT.md`, `docs/WORKER_HEARTBEATS_AND_OPERATIONS.md`, and `docs/PROJECT_AUDIT_2026-12-14.md`. A hosting target is not yet approved. The December 10 Dropbox handoff recommended evaluating Railway for the persistent PostgreSQL/API/worker stack and explicitly said Vercel team access was not authorized. Do not deploy until the founder approves a MiFounders-only target, database, secrets, TLS, backups and operational owner.
 
-    python -m pytest -q
-    docker build -t mifounders:local .
+## Project scope
 
-GitHub Actions validates SQLite and PostgreSQL 17 and builds the application/worker image. A green CI run does not mean staging has been deployed or that the independent security and beta gates have passed.
+All work in this repository is MiFounders only. Do not modify MiLyfe runtime/services or unrelated projects.
