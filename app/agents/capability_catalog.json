@@ -148,5 +148,19 @@
     "human_review_required_actions": [
       "list_sops"
     ]
+  },
+  {
+    "id": "agent.delegate",
+    "name": "Delegate specialist jobs",
+    "description": "Create bounded child jobs for explicitly allowlisted specialist agents inside the same workspace. Each child retains its own capability checks and human approval requirements.",
+    "allowed_data_scopes": [
+      "workspace_summary"
+    ],
+    "allowed_actions": [
+      "delegate_specialist_jobs"
+    ],
+    "human_review_required_actions": [
+      "delegate_specialist_jobs"
+    ]
   }
 ]
