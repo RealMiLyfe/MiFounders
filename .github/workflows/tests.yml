@@ -52,5 +52,7 @@ jobs:
         env:
           MIFOUNDERS_DATABASE_URL: postgresql://mifounders_app_test:ci-app-password@localhost:5432/mifounders_app_test
         run: python -m pytest -q
+      - name: Validate staging Compose deployment contract
+        run: docker compose --env-file staging.env.example -f compose.yaml config --quiet
       - name: Build application and worker container
         run: docker build --pull -t mifounders-ci:${{ github.sha }} .
