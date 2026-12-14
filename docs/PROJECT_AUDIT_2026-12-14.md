@@ -110,3 +110,9 @@ After the initial audit, worker operations and FIN-4 were ported into `mifounder
 - Worker lease renewal runs on a bounded background pulse; a lost lease prevents successful job completion.
 - Added heartbeat/health, worker lease pulse, revenue ledger and API/dashboard tests.
 - These code/doc commits are not yet validated by an exact-head workflow run. The earlier PR #14 green runs apply only to the prior head. A local clone could not be obtained in this environment, so no local test pass is claimed.
+
+
+### Integration validation correction
+- The first CI run after porting worker operations and FIN-4, run #49355022675, failed during test collection because the new finance-dashboard query block had an indentation error in `app/main.py`.
+- The exact error was corrected in commit `3afba8fd83646c47d7c38cf8020f643b2be21abf`.
+- No test, browser, PostgreSQL, or Docker stage ran on the failed attempt. A successful exact-head run on the corrected commit is still required; do not treat the earlier PR #14 green run as validation of these additions.
