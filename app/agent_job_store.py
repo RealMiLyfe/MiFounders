@@ -100,19 +100,58 @@ def claim_job(workspace_id,job_id,*,worker_id,lease_seconds=60):
         if not row: raise JobStoreError("Job not found.")
         cur=db.execute("""UPDATE agent_jobs SET status='running',lease_worker_id=?,lease_expires_at=?,attempt=attempt+1,available_at=NULL,updated_at=?
         WHERE workspace_id=? AND id=? AND (approval_required=0 OR approval_decision='approve')
-        AND ((status='queued' AND (available_at IS NULL OR available_at<=?)) OR (status='running' AND lease_expires_at<=?))""",(worker_id,expires,stamp,workspace_id,job_id,stamp,stamp))
+        AND ((status='queued' AND waiting_for_children=0 AND (available_at IS NULL OR available_at<=?)) OR (status='running' AND lease_expires_at<=?))""",(worker_id,expires,stamp,workspace_id,job_id,stamp,stamp))
         if cur.rowcount!=1: raise JobStoreError("Job is not queued or its lease is still active.")
         _event(db,workspace_id,job_id,worker_id,"job.claimed",{"worker_id":worker_id,"lease_expires_at":expires})
         return _decode(one(db,"SELECT * FROM agent_jobs WHERE workspace_id=? AND id=?",(workspace_id,job_id)))
+
+def _settle_parent_after_child(db, workspace_id, child_job_id, actor_id):
+    relation = one(db, "SELECT parent_job_id FROM agent_job_children WHERE workspace_id=? AND child_job_id=?",
+                   (workspace_id, child_job_id))
+    if not relation:
+        return
+    parent_id = relation["parent_job_id"]
+    parent = one(db, "SELECT status,waiting_for_children FROM agent_jobs WHERE workspace_id=? AND id=?",
+                 (workspace_id, parent_id))
+    if not parent:
+        return
+    required = many(db, """SELECT j.id,j.status FROM agent_job_children c
+                           JOIN agent_jobs j ON j.id=c.child_job_id AND j.workspace_id=c.workspace_id
+                           WHERE c.workspace_id=? AND c.parent_job_id=? AND c.required=1""",
+                    (workspace_id, parent_id))
+    if any(row["status"] in {"failed", "cancelled"} for row in required):
+        if parent["status"] not in {"failed", "cancelled", "succeeded"}:
+            db.execute("UPDATE agent_jobs SET status='failed',waiting_for_children=0,lease_worker_id=NULL,lease_expires_at=NULL,error_code='required_child_failed',updated_at=? WHERE workspace_id=? AND id=?",
+                       (_now(), workspace_id, parent_id))
+            _event(db, workspace_id, parent_id, actor_id, "agent.parent_failed_required_child",
+                   {"child_job_id": child_job_id})
+    elif parent["waiting_for_children"] and all(row["status"] == "succeeded" for row in required):
+        db.execute("UPDATE agent_jobs SET status='succeeded',waiting_for_children=0,updated_at=? WHERE workspace_id=? AND id=? AND waiting_for_children=1",
+                   (_now(), workspace_id, parent_id))
+        _event(db, workspace_id, parent_id, actor_id, "agent.parent_completed_all_children",
+               {"required_child_count": len(required)})
 
 def complete_job(workspace_id,job_id,*,worker_id,result):
     if not isinstance(result,dict) or len(_json(result))>32000: raise JobStoreError("Result must be an object no larger than 32 KB.")
     now=_now()
     with connect() as db:
-        cur=db.execute("""UPDATE agent_jobs SET status='succeeded',result_json=?,lease_worker_id=NULL,lease_expires_at=NULL,available_at=NULL,updated_at=?
-        WHERE workspace_id=? AND id=? AND status='running' AND lease_worker_id=? AND lease_expires_at>?""",(_json(result),now,workspace_id,job_id,worker_id,now))
-        if cur.rowcount!=1: raise JobStoreError("Only the worker holding an unexpired lease can complete this job.")
-        _event(db,workspace_id,job_id,worker_id,"job.succeeded",{"result_sha256":hashlib.sha256(_json(result).encode()).hexdigest()})
+        lease=one(db,"SELECT id FROM agent_jobs WHERE workspace_id=? AND id=? AND status='running' AND lease_worker_id=? AND lease_expires_at>?",(workspace_id,job_id,worker_id,now))
+        if not lease: raise JobStoreError("Only the worker holding an unexpired lease can complete this job.")
+        required=many(db,"""SELECT j.id,j.status FROM agent_job_children c
+                            JOIN agent_jobs j ON j.id=c.child_job_id AND j.workspace_id=c.workspace_id
+                            WHERE c.workspace_id=? AND c.parent_job_id=? AND c.required=1""",(workspace_id,job_id))
+        failed=any(row["status"] in {"failed","cancelled"} for row in required)
+        waiting=any(row["status"] not in {"succeeded"} for row in required) and not failed
+        status="failed" if failed else ("queued" if waiting else "succeeded")
+        error="required_child_failed" if failed else None
+        cur=db.execute("""UPDATE agent_jobs SET status=?,result_json=?,error_code=?,waiting_for_children=?,lease_worker_id=NULL,lease_expires_at=NULL,available_at=NULL,updated_at=?
+            WHERE workspace_id=? AND id=? AND status='running' AND lease_worker_id=? AND lease_expires_at>?""",
+            (status,_json(result),error,1 if waiting else 0,now,workspace_id,job_id,worker_id,now))
+        if cur.rowcount!=1: raise JobStoreError("Job lease changed before completion could be recorded.")
+        event="agent.parent_waiting_for_children" if waiting else ("agent.parent_failed_required_child" if failed else "job.succeeded")
+        _event(db,workspace_id,job_id,worker_id,event,{"result_sha256":hashlib.sha256(_json(result).encode()).hexdigest(),
+            "required_child_count":len(required),"pending_children":sum(1 for row in required if row["status"] not in {"succeeded","failed","cancelled"})})
+        _settle_parent_after_child(db,workspace_id,job_id,worker_id)
         return _decode(one(db,"SELECT * FROM agent_jobs WHERE workspace_id=? AND id=?",(workspace_id,job_id)))
 
 def _backoff_seconds(attempt):
@@ -124,7 +163,7 @@ def claim_next_job(*,worker_id,lease_seconds=60):
     for _ in range(5):
         with connect() as db:
             stamp=_now()
-            candidate=one(db,"SELECT workspace_id,id FROM agent_jobs WHERE status='queued' AND approval_decision='approve' AND (available_at IS NULL OR available_at<=?) ORDER BY COALESCE(available_at,created_at),created_at,id LIMIT 1",(stamp,))
+            candidate=one(db,"SELECT workspace_id,id FROM agent_jobs WHERE status='queued' AND waiting_for_children=0 AND approval_decision='approve' AND (available_at IS NULL OR available_at<=?) ORDER BY COALESCE(available_at,created_at),created_at,id LIMIT 1",(stamp,))
         if not candidate: return None
         try:
             return claim_job(candidate["workspace_id"],candidate["id"],worker_id=worker_id,lease_seconds=lease_seconds)
@@ -193,7 +232,31 @@ def fail_job(workspace_id,job_id,*,worker_id,error_code,retryable=False):
         if cur.rowcount!=1: raise JobStoreError("Job lease changed before failure could be recorded.")
         event="job.retry_scheduled" if schedule_retry else ("job.dead_lettered" if dead else "job.failed")
         _event(db,workspace_id,job_id,worker_id,event,{"error_code":code,"attempt":attempt,"available_at":available,"max_attempts":row["max_attempts"]})
+        if status == "failed":
+            _settle_parent_after_child(db,workspace_id,job_id,worker_id)
         return _decode(one(db,"SELECT * FROM agent_jobs WHERE workspace_id=? AND id=?",(workspace_id,job_id)))
+
+def cancel_job(workspace_id,job_id,*,actor_id,reason=""):
+    """Cancel an unstarted job and its unstarted descendants with audit events."""
+    with connect() as db:
+        root=one(db,"SELECT * FROM agent_jobs WHERE workspace_id=? AND id=?",(workspace_id,job_id))
+        if not root: raise JobStoreError("Job not found.")
+        if root["status"] in {"running","succeeded","failed"}:
+            raise JobStoreError("Running or terminal jobs cannot be cancelled directly.")
+        pending=[job_id]; cancelled=[]
+        while pending:
+            current=pending.pop()
+            row=one(db,"SELECT status FROM agent_jobs WHERE workspace_id=? AND id=?",(workspace_id,current))
+            if not row or row["status"] not in {"queued","awaiting_approval"}:
+                continue
+            children=many(db,"SELECT child_job_id FROM agent_job_children WHERE workspace_id=? AND parent_job_id=?",(workspace_id,current))
+            pending.extend(item["child_job_id"] for item in children)
+            cur=db.execute("UPDATE agent_jobs SET status='cancelled',waiting_for_children=0,updated_at=? WHERE workspace_id=? AND id=? AND status IN ('queued','awaiting_approval')",(_now(),workspace_id,current))
+            if cur.rowcount==1:
+                _event(db,workspace_id,current,actor_id,"job.cancelled",{"reason":(reason or "")[:500],"cancelled_by_parent":current!=job_id})
+                cancelled.append(current)
+        _settle_parent_after_child(db,workspace_id,job_id,actor_id)
+        return {"job_id":job_id,"cancelled_job_ids":cancelled,"state":one(db,"SELECT status FROM agent_jobs WHERE workspace_id=? AND id=?",(workspace_id,job_id))["status"]}
 
 
 def record_worker_heartbeat(*, worker_id, status="idle", current_job_id=None,
