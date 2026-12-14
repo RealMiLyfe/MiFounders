@@ -43,7 +43,8 @@
       "workspace.task.create",
       "workspace.projects.read",
       "workspace.sops.read"
-    ]
+    ,
+      "agent.delegate"]
   },
   {
     "id": "venture-research",
@@ -389,7 +390,8 @@
       "workspace.task.create",
       "workspace.projects.read",
       "workspace.sops.read"
-    ]
+    ,
+      "agent.delegate"]
   },
   {
     "id": "automation-engineer",
