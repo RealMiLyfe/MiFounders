@@ -475,7 +475,7 @@ def test_agent_gateway_rejects_unknown_or_changed_agent_spec_before_dispatch(mon
     configured(monkeypatch)
     monkeypatch.setattr(agent_gateway,"connect",lambda:db)
     job={"id":"agent-job-invalid-spec","workspace_id":"ws","requested_by":"u",
-         "agent_id":"not-a-founding-agent","agent_version":"1.0.0",
+         "agent_id":"chief-strategy","agent_version":"1.0.0",
          "payload":{"arguments":{"objective":"Assess the market opportunity","context":""}}}
     with pytest.raises(agent_gateway.GatewayUnavailable,match="specification"):
         agent_gateway.generate_agent_output(job)
