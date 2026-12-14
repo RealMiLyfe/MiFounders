@@ -239,3 +239,6 @@ See [LITELLM_METERED_GATEWAY.md](LITELLM_METERED_GATEWAY.md), [WHOP_SANDBOX_BILL
 ## 2026-12-14 continuation — integration work in progress
 
 The whole-project audit is documented in [PROJECT_AUDIT_2026-12-14.md](PROJECT_AUDIT_2026-12-14.md). The integrated `swarm-wave-1` line now includes worker heartbeat/lease pulse and FIN-4 revenue recognition as forward-only migrations 0031 and 0032. These additions are implemented but require exact-head SQLite, PostgreSQL 17, browser, Docker and security validation before they can be considered complete. Paid model providers remain disabled; deterministic workflow tools are the no-paid-inference baseline. Staging and controlled beta remain NO-GO.
+
+
+The 2026-12-14 integration wave now adds forward-only migrations 0031–0034 for worker liveness, FIN-4 revenue recognition and the corrected disabled model catalog. The metered agent gateway now uses versioned agent-specific system instructions. These are implementation commits pending exact-head CI; no provider activation, deployment or beta release has occurred.
