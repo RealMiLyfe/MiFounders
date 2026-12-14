@@ -91,7 +91,7 @@ def record_revenue_event(conn, *, workspace_id: str, actor_id: str, source_type:
     if source_existing:
         raise LedgerError("Revenue source was already recognized under another idempotency key")
 
-    cash_or_receivable = (_account(conn, workspace_id, actor_id, "1010", "Whop processor clearing", "asset")
+    cash_or_receivable = (_account(conn, workspace_id, actor_id, "1020", "Monetization settlement clearing", "asset")
                           if settlement_state == "collected" else
                           _account(conn, workspace_id, actor_id, "1200", "Accounts receivable", "asset"))
     revenue_code, revenue_name = SOURCE_TYPES[source_type]
