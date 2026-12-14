@@ -4,16 +4,16 @@
 
 MiFounders is a FastAPI application plus a separate, opt-in Python worker. Both connect to the same PostgreSQL database. The API serves the UI and authenticated endpoints; the worker polls the durable job queue and executes only independently approved tools from app/agents/tool_registry.json.
 
-Use a container platform that supports long-running services and persistent managed PostgreSQL. Vercel can host a request/response API, but it is not the worker runtime for this continuous polling process. Do not deploy the worker as a serverless function or use SQLite for multi-process staging.
+Use a container platform that supports long-running services and persistent managed PostgreSQL. The API and worker are separate continuously running processes. Vercel's request/response functions are not the worker runtime for this continuous polling process. Do not deploy the worker as a serverless function or use SQLite for multi-process staging. Choose the host only after confirming private service networking, TLS, persistent secrets, database backups, logs, health checks, and rollback support.
 
 ## Local staging stack
 
 The checked-in compose.yaml defines PostgreSQL 17, the API container, and a separate worker container. The API is bound to loopback by default so a TLS reverse proxy can terminate HTTPS in front of it. The database is not published to the host.
 
-1. Copy staging.env.example to an untracked environment file (for example .env.staging).
-2. Generate a unique database password and a 48+ character application secret. URL-encode the password in MIFOUNDERS_DATABASE_URL; never commit the filled file.
+1. Copy staging.env.example to an untracked environment file (for example .env.staging). Supply a real transactional SMTP host/sender and credentials when required; do not use the example placeholders.
+2. Generate a unique database password and a 48+ character application secret. URL-encode the password in MIFOUNDERS_DATABASE_URL; never commit the filled file. Keep the beta invite allowlist empty until specific testers are approved.
 3. Set MIFOUNDERS_PUBLIC_BASE_URL to the exact HTTPS origin that the reverse proxy will serve.
-4. Run docker compose --env-file .env.staging -f compose.yaml config and review the rendered configuration locally. Do not publish it because it contains secrets.
+4. Run docker compose --env-file .env.staging -f compose.yaml config and review the rendered configuration locally. Confirm both API and worker receive the invite-only, verified-email, and SMTP settings required by preflight. Do not publish the rendered configuration because it contains secrets.
 5. Build and start: docker compose --env-file .env.staging -f compose.yaml up -d --build.
 6. Verify /health, /ready, HTTPS cookie attributes, registration/login, workspace isolation, and a controlled approved task workflow. Inspect API and worker logs; they must not contain session tokens, passwords, database URLs, or tool arguments.
 7. Verify database backups and restore before loading any real customer information.
