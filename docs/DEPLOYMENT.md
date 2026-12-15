@@ -33,6 +33,16 @@ The preflight command fails closed when required settings are missing or insecur
 - API: python -m app.staging_preflight
 - Worker: python -m app.staging_preflight --worker
 
+## Operational monitoring
+
+- `GET /health` is a liveness probe; it does not prove database readiness.
+- `GET /ready` verifies database connectivity and that all checked-in migrations have been applied.
+- `GET /api/admin/workers/health?workspace_id=...` exposes process-level worker heartbeats to workspace owners.
+- `GET /api/admin/operations/summary?workspace_id=...` exposes owner-only, workspace-scoped job counts, pending approvals, dead-letter totals, and recent failure metadata. It deliberately omits job payloads and user-provided arguments.
+- `GET /api/agent-jobs/{job_id}/verify-audit?workspace_id=...` verifies the hash-linked event chain for an individual job.
+
+Monitor API readiness, worker heartbeat freshness, queue depth, dead-letter growth, failed jobs, and finance reconciliation as separate signals. A healthy API does not imply a healthy worker. Alert on stale worker heartbeat, sustained queue growth, repeated dead-lettering, or audit-chain verification failure. Do not place secrets, raw prompts, tool arguments, or customer data in metrics labels or alert payloads.
+
 ## Worker commands
 
 - Run one poll/claim cycle: python -m app.worker --once
