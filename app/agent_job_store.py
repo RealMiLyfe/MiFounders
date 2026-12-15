@@ -206,6 +206,10 @@ def recover_expired_jobs(*,worker_id="recovery",limit=100):
             if cur.rowcount==1:
                 event="job.dead_lettered" if exhausted else "job.lease_expired_retry_scheduled"
                 _event(db,row["workspace_id"],row["id"],worker_id,event,{"attempt":attempt,"available_at":available if not exhausted else None,"error_code":"lease_expired"})
+                # A dead-lettered delegated child is terminal. Settle its parent
+                # in the same transaction so required-child parents cannot wait forever.
+                if exhausted:
+                    _settle_parent_after_child(db,row["workspace_id"],row["id"],worker_id)
                 recovered.append(row["id"])
     return recovered
 
