@@ -1981,3 +1981,23 @@ def test_dead_lettered_required_child_fails_waiting_parent(client,monkeypatch):
     assert parent_row['status']=='failed'
     assert parent_row['error_code']=='required_child_failed'
     assert parent_row['waiting_for_children']==0
+
+
+def test_admin_operations_summary_is_owner_only_and_payload_safe(client):
+    owner=register(client,"ops-owner@example.com")
+    wid=owner["workspace_id"]
+    created=client.post("/api/divisions/founder-hq/workflows",json={
+        "workspace_id":wid,"objective":"Review quarterly operating priorities","inputs":{"private_note":"never expose this"}
+    })
+    assert created.status_code==201,created.text
+    response=client.get("/api/admin/operations/summary",params={"workspace_id":wid})
+    assert response.status_code==200,response.text
+    body=response.json()
+    assert body["workspace_id"]==wid
+    assert body["queued_ready"]>=1
+    assert "private_note" not in response.text
+    assert "payload" not in body["recent_failures"][0] if body["recent_failures"] else True
+
+    outsider=register(client,"ops-outsider@example.com")
+    denied=client.get("/api/admin/operations/summary",params={"workspace_id":wid})
+    assert denied.status_code==404
