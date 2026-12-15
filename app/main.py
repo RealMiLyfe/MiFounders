@@ -726,6 +726,31 @@ def admin_worker_health(workspace_id: str, user=Depends(get_user)):
         return {"workers":rows,"note":"Worker status is global process telemetry; job payloads and tenant data are not exposed."}
 
 
+@app.get("/api/admin/operations/summary")
+def admin_operations_summary(workspace_id: str, user=Depends(get_user)):
+    """Owner-only, tenant-scoped operational counters; never returns job payloads."""
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id)
+        owner_required(ws)
+        status_rows=many(conn,"SELECT status,COUNT(*) AS count FROM agent_jobs WHERE workspace_id=? GROUP BY status",(workspace_id,))
+        totals={row["status"]:int(row["count"]) for row in status_rows}
+        queued=one(conn,"SELECT COUNT(*) AS count FROM agent_jobs WHERE workspace_id=? AND status='queued' AND waiting_for_children=0",(workspace_id,))
+        approvals=one(conn,"SELECT COUNT(*) AS count FROM agent_jobs WHERE workspace_id=? AND approval_required=1 AND approval_decision IS NULL AND status IN ('queued','running')",(workspace_id,))
+        dead=one(conn,"SELECT COUNT(*) AS count FROM agent_jobs WHERE workspace_id=? AND dead_lettered_at IS NOT NULL",(workspace_id,))
+        recent_failures=many(conn,"SELECT id,agent_id,action,error_code,updated_at FROM agent_jobs WHERE workspace_id=? AND status='failed' ORDER BY updated_at DESC LIMIT 10",(workspace_id,))
+        workers=list_worker_heartbeats()
+        return {
+            "workspace_id":workspace_id,
+            "jobs_by_status":totals,
+            "queued_ready":int(queued["count"] or 0),
+            "awaiting_approval":int(approvals["count"] or 0),
+            "dead_lettered":int(dead["count"] or 0),
+            "recent_failures":recent_failures,
+            "workers":workers,
+            "worker_scope_note":"Worker heartbeats are process-level telemetry; job payloads and other workspace data are not exposed."
+        }
+
+
 @app.get("/api/agent-jobs")
 def list_agent_jobs(workspace_id: str, status: Optional[str] = None, limit: int = 100, user=Depends(get_user)):
     with connect() as conn:
