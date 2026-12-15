@@ -1,0 +1,101 @@
+{
+  "version": "1.0.0",
+  "agents": {
+    "chief-strategy": {
+      "agent_version": "1.1.0",
+      "required_deliverables": [
+        "objective_brief",
+        "prioritized_plan",
+        "risks_and_assumptions"
+      ]
+    },
+    "venture-research": {
+      "agent_version": "1.1.0",
+      "required_deliverables": [
+        "source_linked_market_brief",
+        "competitor_matrix",
+        "research_gaps"
+      ]
+    },
+    "business-architect": {
+      "agent_version": "1.1.0",
+      "required_deliverables": [
+        "business_model_canvas",
+        "setup_checklist",
+        "launch_plan"
+      ]
+    },
+    "finance": {
+      "agent_version": "1.1.0",
+      "required_deliverables": [
+        "source_linked_finance_summary",
+        "assumptions",
+        "alerts_for_review"
+      ]
+    },
+    "marketing": {
+      "agent_version": "1.1.0",
+      "required_deliverables": [
+        "campaign_plan",
+        "content_drafts",
+        "measurement_plan"
+      ]
+    },
+    "sales": {
+      "agent_version": "1.1.0",
+      "required_deliverables": [
+        "pipeline_recommendations",
+        "draft_follow_up",
+        "proposal_outline"
+      ]
+    },
+    "operations": {
+      "agent_version": "1.1.0",
+      "required_deliverables": [
+        "sop_draft",
+        "process_map",
+        "improvement_proposal"
+      ]
+    },
+    "people": {
+      "agent_version": "1.1.0",
+      "required_deliverables": [
+        "role_description",
+        "onboarding_checklist",
+        "training_plan"
+      ]
+    },
+    "ai-workforce-manager": {
+      "agent_version": "1.1.0",
+      "required_deliverables": [
+        "agent_spec_proposal",
+        "delegation_plan",
+        "performance_review"
+      ]
+    },
+    "automation-engineer": {
+      "agent_version": "1.1.0",
+      "required_deliverables": [
+        "workflow_spec",
+        "test_cases",
+        "failure_matrix"
+      ]
+    },
+    "governance": {
+      "agent_version": "1.1.0",
+      "required_deliverables": [
+        "risk_register_draft",
+        "approval_matrix",
+        "audit_summary"
+      ]
+    },
+    "business-intelligence": {
+      "agent_version": "1.1.0",
+      "required_deliverables": [
+        "metric_report",
+        "trend_notes",
+        "experiment_proposal"
+      ]
+    }
+  }
+}

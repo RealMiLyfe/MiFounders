@@ -1,58 +1,81 @@
-# MiLyfe: MiFounders — v0.9.0-dev (unreleased)
+# MiFounders — v0.9.0-dev (unreleased)
 
-MiFounders is an independent product codebase and does not depend on MiLyfe runtime services. The current working-tree target is v0.9 private-beta readiness, not an official release. The released v0.2.0 artifacts remain unchanged. The original `app/static/official-logo.webp` binary asset is not included in this GitHub import yet. The Dropbox ZIP text-extraction path exposed source text but not binary bytes; restore that asset from the original archive before treating the UI asset set as complete.
+MiFounders is a standalone, cloud-first operating system for founders and businesses. It has its own repository, data, identity, APIs, secrets, deployment, and operations. MiLyfe is only a conceptual/brand reference; no MiLyfe runtime or platform dependency is part of this build.
 
-## Released v0.2.0 foundation
+**Release state:** development only. PR #1 (source import) and PR #14 (integrated Wave 1) remain draft/unmerged. The active integration branch is `mifounders/swarm-wave-1`; PR #14 is based on the unmerged import branch. This is not a deployed staging environment, private beta, or production release.
 
-- FastAPI API and responsive same-origin web application with SQLite and PostgreSQL adapters.
-- Opaque `HttpOnly`, `SameSite=Lax` sessions, session-bound CSRF, same-origin/Fetch Metadata defenses, login throttling, and server-side workspace checks.
-- Business/task/approval/audit records and a deterministic planning scaffold. The released archive is historical; its PostgreSQL evidence does not cover the later migrations.
+## Current implementation
 
-## Current v0.9.0-dev working tree (unreleased; partial)
+- FastAPI application with SQLite development/test support and PostgreSQL 17 integration; same-origin session, CSRF/origin protections, workspace authorization, and audit-backed business operations.
+- Twelve versioned founding-agent specifications (v1.1.0) and twelve division-specific workflow definitions. Each agent now has a role-scoped capability grant set; task creation is limited to Chief Strategy, Business Architect, Operations, AI Workforce Manager and Automation Engineer, while SOP reads are limited to those roles plus Governance.
+- Persistent workspace-scoped agent jobs, independent owner/admin approval, payload-hash binding, idempotency, bounded leases, retries/backoff, expired-lease recovery, dead-letter handling, and hash-linked job audit events.
+- Six registered tools: division workflow drafting, task creation, model generation through the metered gateway, and bounded workspace task/project/SOP reads. Tools are allowlisted, argument-validated, capability-checked, workspace-scoped, lease-checked, and approval-bound.
+- Metered agent gateway loads the assigned agent's versioned role, mission, instructions, skills, memory/context policy and expected outputs from `app/agents/founding_agents.json`. It validates the agent version before budget reservation or dispatch. Model output still uses one shared summary/recommendations schema.
+- Worker process heartbeat and health endpoint, with a bounded background lease-renewal pulse for long-running jobs. Losing the lease prevents successful completion.
+- FIN-1 double-entry finance ledger and hash-chained finance audit; FIN-2 authoritative AI cost meter and workspace/platform budget reservations; FIN-3 prepaid credit reservations, source-aware lots, expiry and refund reconciliation; FIN-4 monetization revenue recognition events linked to balanced FIN-1 journal entries.
+- Nine stable OpenAI/Anthropic/Google Vertex AI model aliases with effective-dated reference prices. All nine model rows remain disabled and unapproved. Anthropic/Vertex exact model IDs and account eligibility must be rechecked before activation.
+- LiteLLM-compatible provider gateway with reserve-before-dispatch, provider-reported usage settlement, prepaid-credit capture/release, provider-expense posting, and job-keyed output receipts. Paid provider execution is deferred and disabled; no provider credentials or paid accounts are required for the current build.
+- Whop sandbox billing adapter, verified webhook handling, event deduplication, entitlement/credit processing, refund/dispute controls and payout records. No live sandbox checkout/withdrawal drill or production money movement has been evidenced.
+- Docker Compose staging stack for PostgreSQL 17, API and worker, fail-closed staging preflight, invite-only beta controls, Chromium/local-SMTP browser regression, and dependency-audit workflow.
 
-- Email verification, password reset, invitations, audited governance role specifications, independent review, workflow plan records, cancellation, and payload-bound approvals.
-- Migrations 0008–0012 add business descriptions/objectives, tenant-scoped contacts/opportunities, tasks, projects/SOPs, task comments, business milestones, task dependencies, project status history, and one-pending-invitation-per-email uniqueness. Task status/assignee/priority/due-date filters and operations/sales/governance/export/session flows have API/UI paths. Contacts and opportunities have inline edit modals; governance has audited workspace rename/create; the shell has a skip link, loading/error/read-only states, `aria-current` navigation and reduced-motion styles. Task rows place every action control below the title, so a long title keeps a readable width on desktop and at 390 px. Linked detail views now open for tasks, contacts, opportunities, projects, procedures, businesses, approvals and saved plans, with task and project edit modals, contact-to-opportunity links, a six-step onboarding panel, and People & Teams and Marketing Studio panels built only from stored records.
-- The optional server-side model adapter remains disabled by default and requires operator configuration plus per-request consent. No provider is configured or contacted; no external actions execute.
-- Validation here is local only: tests and browser smoke do not equal a released v0.9 or a completed private beta. See the roadmap and validation ledger for remaining gates.
+## What is not finished
 
-## Local run (Windows 11 / macOS / Linux)
+- No free local/open-weight inference backend is implemented. Deterministic workflow/task tools remain usable; they are not LLM inference.
+- Role-scoped per-agent grants and version-matched division-specific output schemas are implemented. Bounded cross-agent delegation now persists parent/child jobs, checks explicit source/target permissions, caps depth/children, gates parent completion on required specialists, and records lifecycle audit events. Autonomous orchestration policy and additional finance/CRM/marketing/people/analytics domain tools remain open.
+- The Dropbox architecture decisions identify LangGraph for agent coordination, Temporal for durable execution, and Next.js for the web UI. The current repository does not include LangGraph, Temporal or a Next.js app; it uses a custom database-backed polling worker and static HTML/JavaScript served by FastAPI. This architecture divergence must be consciously resolved before v1.0.
+- FIN-4 records owner/admin-entered revenue recognition; it does not serve ads, run marketplace checkout, pay sellers, or distribute venture proceeds. Venture approval references are stored as text and are not contract-verified.
+- The imported source archive was reconstructed from text files. The original binary `app/static/official-logo.webp` was not imported; the current UI uses a text-based mark.
+- No staging deployment, controlled beta, live provider call, live Whop sandbox drill, backup/restore drill, independent security/privacy review, load test, or production release has occurred.
+- MFA/SSO, full account/workspace deletion and retention propagation, operational alerting, support/incident ownership, accessibility sign-off, and rollback/restore rehearsals remain release gates.
 
-Python 3.11+:
+## Migration sequence
+
+The integrated branch has a unique forward-only migration sequence through `0034`:
+
+- `0031_agent_worker_heartbeats.sql`
+- `0032_monetization_revenue_events.sql`
+- `0033_current_provider_catalog_refresh.sql`
+- `0034_correct_openai_standard_model_and_price.sql`
+- `0035_agent_capability_matrix.sql`
+
+Other open PR stacks reuse migration numbers for different schemas. Do not merge PR #2/#7/#10/#11/#12 into this branch unchanged; reconcile only through forward-only unique migrations.
+
+## Validation
+
+Full GitHub Actions run #49359454404 passed on implementation head `85642c4bc1dfedc9e58cdf7456c7fef1c58be729`:
+- SQLite: 143 passed.
+- Chromium + local SMTP browser regression: passed.
+- PostgreSQL 17: 143 passed.
+- Application and worker Docker build: passed.
+- Cleanup: passed.
+
+Security run #49359454379 passed the pinned dependency audit and staging-preflight/AI-approval tests. One upstream Starlette/AnyIO deprecation warning and the GitHub Actions Node 20-to-24 transition warning remain. These CI results do not mean staging is deployed or that the independent security/beta gates have passed. Migration 0035 upgrades existing built-in agent instances from spec v1.0.0 to v1.1.0; pending v1.0.0 jobs fail closed at execution and should be resubmitted. Job idempotency is now bound to agent version, capability, action, data scope, requester and payload hash.
+
+## Run locally
 
 ```powershell
 py -m venv .venv
-.venv\\Scripts\\Activate.ps1
+.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
-Open `http://localhost:8000`, register your own account, and use the local SQLite database. Local HTTP uses a non-Secure cookie for development. To test production cookie attributes locally, configure HTTPS and `MIFOUNDERS_COOKIE_SECURE=true`.
+Run the worker separately only after configuring PostgreSQL and worker settings:
 
-## PostgreSQL path
-
-Set `MIFOUNDERS_DATABASE_URL=postgresql://user:password@host:5432/database` and `MIFOUNDERS_SECRET_KEY` to a randomly generated secret. For local Docker Compose, provide `POSTGRES_PASSWORD` and `MIFOUNDERS_SECRET_KEY`, then run `docker compose up --build`. Compose configures a PostgreSQL service and defaults `MIFOUNDERS_COOKIE_SECURE=false` for local `http://localhost` testing. Set it to `true` only when serving through HTTPS. Docker Compose itself was not available in this build environment, so its health checks, image build, proxy/TLS path and deployment behavior remain untested.
-
-For a Windows PowerShell secret, generate one with `python -c "import secrets; print(secrets.token_urlsafe(48))"`. Keep secrets out of source control. API documentation is generated at `/docs`.
-
-## Tests
-
-```bash
-python -m pytest -q
+```powershell
+$env:MIFOUNDERS_WORKER_ENABLED="true"
+$env:MIFOUNDERS_WORKER_ID="local-worker"
+$env:MIFOUNDERS_WORKER_LEASE_SECONDS="120"
+$env:MIFOUNDERS_WORKER_HEARTBEAT_SECONDS="20"
+python -m app.worker
 ```
 
-Current local validation (2026-12-09 run of this tree): `python -m pytest -q` — 58 passed, one upstream Starlette/AnyIO deprecation warning; SQLite upgrade smoke through migration **0012** passed; `node --check` for both app scripts, Python compileall, `git diff --check`, and `pip check` passed. The suite now covers concurrent invitation create/accept/revoke races, double revoke, expired-invitation reissue, the viewer read-only matrix, audited workspace rename, migration idempotency plus the pending-invitation unique index, export secret/tenant scanning, and the generic 500 response. The scripted `scripts/controlled_account_flow_smoke.py` was **not** rerun: the `playwright` Python module is absent here. Manual checks in a real Chromium browser covered the new detail views, task and project edit, project status history, 390 px layout, Escape-to-close and zero console errors. Historical PostgreSQL results (18 tests) predate v0.4–v0.9; migrations 0005–**0012** and the expanded suite remain unverified on PostgreSQL. These checks do not replace broader browser/accessibility coverage, Compose/deployment validation, or independent security review.
+SQLite is for local development/tests, not a supported multi-process worker deployment.
 
-## Layout
+## Staging and release
 
-- `app/main.py` — API, session auth, CSRF controls, throttling, permission checks, and audit-backed mutations.
-- `app/db.py` — SQLite/PostgreSQL connection adapters and migration runner.
-- `app/agents/founding_agents.json` — 12 versioned founding role specifications.
-- `app/static/` — responsive UI and official logo.
-- `migrations/` — ordered, tracked SQL migrations.
-- `docs/` — architecture, security limitations, AI gateway configuration, deployment, roadmap, and workflow technology decision requirements.
-- `tests/` — API and isolation tests.
-- `releases/` — release notes; generated ZIP/bundle artifacts are excluded from Git.
+See `docs/DEPLOYMENT.md`, `docs/WORKER_HEARTBEATS_AND_OPERATIONS.md`, and `docs/PROJECT_AUDIT_2026-12-14.md`. A hosting target is not yet approved. The December 10 Dropbox handoff recommended evaluating Railway for the persistent PostgreSQL/API/worker stack and explicitly said Vercel team access was not authorized. Do not deploy until the founder approves a MiFounders-only target, database, secrets, TLS, backups and operational owner.
 
-## Not implemented
+## Project scope
 
-MFA/SSO, session refresh, configured/validated model provider (gateway adapter exists but is disabled by default), agent/tool execution, multi-agent delegation, finance accounting, full CRM lifecycle/merge/bulk operations, integrations, workflow dispatch/workers, retries/backoff, timeout enforcement, dead-letter recovery, observability, production backups/restore, penetration test, or cloud release. Email verification and password reset endpoints/UI are present but remain preview-grade; outbound SMTP delivery, link expiry in production, browser usability and operational recovery are not externally validated. Planning-linked approval records are payload-bound and expire, but still authorize no external action. Review `docs/SECURITY.md` and `docs/ROADMAP.md` before exposure to real user data.
+All work in this repository is MiFounders only. Do not modify MiLyfe runtime/services or unrelated projects.
