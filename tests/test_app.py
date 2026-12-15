@@ -1948,3 +1948,37 @@ def test_required_child_failure_fails_parent_and_cancellation_is_audited(client,
     assert cancelled.json()['state']=='cancelled'
     events=client.get(f'/api/agent-jobs/{job_id}/events',params={'workspace_id':wid}).json()
     assert any(e['event_type']=='job.cancelled' for e in events)
+
+
+def test_dead_lettered_required_child_fails_waiting_parent(client,monkeypatch):
+    wid=register(client)['workspace_id']
+    from app.db import connect, one
+    from app.agent_job_store import complete_job, recover_expired_jobs
+    parent,parent_agent,target_agent=_delegation_parent_and_target(client,wid)
+    monkeypatch.setenv('MIFOUNDERS_WORKER_TOKEN','d'*48)
+    monkeypatch.setenv('MIFOUNDERS_WORKER_ID','delegation-worker')
+    response=client.post(f"/internal/agent-jobs/{parent['id']}/delegate",
+        headers={'X-MiFounders-Worker-Token':'d'*48},
+        json={'workspace_id':wid,'target_agent_id':target_agent['id'],
+              'capability_id':'agent.model.execute','action':'generate_model_output',
+              'data_scope':'workspace_summary','required':True,
+              'payload':{'arguments':{'objective':'Review a bounded recovery scenario'}}})
+    assert response.status_code==201,response.text
+    child_id=response.json()['job_id']
+    # Completing the parent should park it until its required child is terminal.
+    waiting=complete_job(wid,parent['id'],worker_id='delegation-worker',result={'summary':'Parent work'})
+    assert waiting['status']=='queued' and waiting['waiting_for_children']==1
+    with connect() as db:
+        db.execute("""UPDATE agent_jobs SET status='running',approval_required=1,
+            approval_decision='approve',reviewer_id='recovery-reviewer',
+            lease_worker_id='expired-child-worker',lease_expires_at='2000-01-01T00:00:00+00:00',
+            attempt=max_attempts WHERE workspace_id=? AND id=?""",(wid,child_id))
+    recovered=recover_expired_jobs(worker_id='recovery-worker')
+    assert child_id in recovered
+    with connect() as db:
+        child=one(db,"SELECT status,dead_lettered_at FROM agent_jobs WHERE workspace_id=? AND id=?",(wid,child_id))
+        parent_row=one(db,"SELECT status,error_code,waiting_for_children FROM agent_jobs WHERE workspace_id=? AND id=?",(wid,parent['id']))
+    assert child['status']=='failed' and child['dead_lettered_at']
+    assert parent_row['status']=='failed'
+    assert parent_row['error_code']=='required_child_failed'
+    assert parent_row['waiting_for_children']==0
