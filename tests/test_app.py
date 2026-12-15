@@ -1969,8 +1969,7 @@ def test_dead_lettered_required_child_fails_waiting_parent(client,monkeypatch):
     waiting=complete_job(wid,parent['id'],worker_id='delegation-worker',result={'summary':'Parent work'})
     assert waiting['status']=='queued' and waiting['waiting_for_children']==1
     with connect() as db:
-        db.execute("""UPDATE agent_jobs SET status='running',approval_required=1,
-            approval_decision='approve',reviewer_id='recovery-reviewer',
+        db.execute("""UPDATE agent_jobs SET status='running',
             lease_worker_id='expired-child-worker',lease_expires_at='2000-01-01T00:00:00+00:00',
             attempt=max_attempts WHERE workspace_id=? AND id=?""",(wid,child_id))
     recovered=recover_expired_jobs(worker_id='recovery-worker')
