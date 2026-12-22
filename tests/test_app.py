@@ -2001,7 +2001,7 @@ def test_ephemeral_data_retention_is_owner_only_and_preserves_audit_history(clie
         db.execute("INSERT INTO ai_planning_usage(user_id,workspace_id,utc_day,request_count,updated_at) VALUES(?,?,?,?,?)",
                    (user_id,wid,"2000-01-01",1,"2000-01-01T00:00:00+00:00"))
         db.execute("INSERT INTO audit_events(id,organization_id,workspace_id,actor_id,event_type,details,created_at) VALUES(?,?,?,?,?,?,?)",
-                   ("retention-audit-event",owner["organization_id"],wid,user_id,"retention.test","{}","2000-01-01T00:00:00+00:00"))
+                   ("retention-audit-event",one(db,"SELECT organization_id FROM workspaces WHERE id=?",(wid,))["organization_id"],wid,user_id,"retention.test","{}","2000-01-01T00:00:00+00:00"))
     response=client.post("/api/admin/data-retention/run",params={"workspace_id":wid})
     assert response.status_code==200,response.text
     removed=response.json()["removed"]
