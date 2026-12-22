@@ -1983,6 +1983,41 @@ def test_dead_lettered_required_child_fails_waiting_parent(client,monkeypatch):
     assert parent_row['waiting_for_children']==0
 
 
+
+def test_ephemeral_data_retention_is_owner_only_and_preserves_audit_history(client):
+    owner=register(client,"retention-owner@example.com")
+    wid=owner["workspace_id"]
+    user_id=client.get("/api/auth/me").json()["user"]["id"]
+    from app.db import connect, one
+    with connect() as db:
+        db.execute("INSERT INTO sessions(token_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)",
+                   ("expired-session-fingerprint",user_id,"2000-01-01T00:00:00+00:00","1999-12-01T00:00:00+00:00"))
+        db.execute("INSERT INTO email_action_tokens(id,user_id,purpose,token_hash,expires_at,created_at) VALUES(?,?,?,?,?,?)",
+                   ("expired-token",user_id,"verify_email","expired-token-fingerprint","2000-01-01T00:00:00+00:00","1999-12-01T00:00:00+00:00"))
+        db.execute("INSERT INTO planning_previews(id,workspace_id,requested_by,objective,draft_json,status,expires_at,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                   ("old-preview",wid,user_id,"old objective","{}","draft","2000-01-01T00:00:00+00:00","1999-12-01T00:00:00+00:00"))
+        db.execute("INSERT INTO auth_rate_limits(fingerprint,window_start,attempts) VALUES(?,?,?)",
+                   ("old-rate-fingerprint","1999-12-01T00:00:00+00:00",2))
+        db.execute("INSERT INTO ai_planning_usage(user_id,workspace_id,utc_day,request_count,updated_at) VALUES(?,?,?,?,?)",
+                   (user_id,wid,"2000-01-01",1,"2000-01-01T00:00:00+00:00"))
+        db.execute("INSERT INTO audit_events(id,organization_id,workspace_id,actor_id,event_type,details,created_at) VALUES(?,?,?,?,?,?,?)",
+                   ("retention-audit-event",owner["organization_id"],wid,user_id,"retention.test","{}","2000-01-01T00:00:00+00:00"))
+    response=client.post("/api/admin/data-retention/run",params={"workspace_id":wid})
+    assert response.status_code==200,response.text
+    removed=response.json()["removed"]
+    assert removed["expired_sessions"]==1
+    assert removed["expired_or_old_consumed_email_tokens"]==1
+    assert removed["expired_uncommitted_planning_previews"]==1
+    assert removed["stale_auth_rate_limit_fingerprints"]==1
+    assert removed["old_ai_planning_usage_counters"]==1
+    with connect() as db:
+        assert one(db,"SELECT id FROM audit_events WHERE id=?",("retention-audit-event",))
+        assert one(db,"SELECT id FROM planning_previews WHERE id=?",("old-preview",)) is None
+    with TestClient(app) as outsider:
+        register(outsider,"retention-outsider@example.com")
+        assert outsider.post("/api/admin/data-retention/run",params={"workspace_id":wid}).status_code==404
+
+
 def test_admin_operations_summary_is_owner_only_and_payload_safe(client):
     owner=register(client,"ops-owner@example.com")
     wid=owner["workspace_id"]
