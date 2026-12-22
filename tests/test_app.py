@@ -49,7 +49,7 @@ def register(c, email="founder@example.com"):
 
 def test_health_and_auth_workspace(client):
     assert client.get('/health').json()['version']=='0.9.0-dev'
-    ready=client.get('/ready'); assert ready.status_code==200 and ready.json()['status']=='ready' and ready.json()['migrations_applied']==36
+    ready=client.get('/ready'); assert ready.status_code==200 and ready.json()['status']=='ready' and ready.json()['migrations_applied']==37
     data=register(client)
     me=client.get('/api/auth/me').json()
     assert me['user']['email']=='founder@example.com'
@@ -2013,6 +2013,40 @@ def test_ephemeral_data_retention_is_owner_only_and_preserves_audit_history(clie
     with TestClient(app) as outsider:
         register(outsider,"retention-outsider@example.com")
         assert outsider.post("/api/admin/data-retention/run",params={"workspace_id":wid}).status_code==404
+
+
+
+def test_scheduled_retention_is_daily_idempotent_and_covers_all_workspaces(client):
+    from datetime import datetime, timezone, timedelta
+    from app.db import connect, one
+    from app.retention_scheduler import run_scheduled_retention
+
+    first=register(client,"scheduled-retention-one@example.com")
+    first_user=client.get("/api/auth/me").json()["user"]["id"]
+    with TestClient(app) as second_client:
+        second=register(second_client,"scheduled-retention-two@example.com")
+        second_user=second_client.get("/api/auth/me").json()["user"]["id"]
+        with connect() as db:
+            db.execute("INSERT INTO sessions(token_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)",
+                       ("scheduled-expired-one",first_user,"2000-01-01T00:00:00+00:00","1999-12-01T00:00:00+00:00"))
+            db.execute("INSERT INTO sessions(token_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)",
+                       ("scheduled-expired-two",second_user,"2000-01-01T00:00:00+00:00","1999-12-01T00:00:00+00:00"))
+
+        start=datetime(2026,12,21,12,0,tzinfo=timezone.utc)
+        result=run_scheduled_retention(now=start)
+        assert result["ran"] is True
+        assert result["workspace_count"]==2
+        assert result["removed"]["expired_sessions"]==2
+        assert run_scheduled_retention(now=start+timedelta(hours=1))=={
+            "ran":False,"reason":"not_due_or_already_claimed"
+        }
+        with connect() as db:
+            assert one(db,"SELECT token_hash FROM sessions WHERE token_hash=?",("scheduled-expired-one",)) is None
+            assert one(db,"SELECT token_hash FROM sessions WHERE token_hash=?",("scheduled-expired-two",)) is None
+            lease=one(db,"SELECT last_completed_at,lease_expires_at FROM maintenance_leases WHERE lease_key=?",
+                      ("ephemeral-retention-daily",))
+        assert lease["last_completed_at"]==start.isoformat()
+        assert lease["lease_expires_at"] is None
 
 
 def test_admin_operations_summary_is_owner_only_and_payload_safe(client):
