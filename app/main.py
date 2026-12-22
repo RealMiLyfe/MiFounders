@@ -733,7 +733,7 @@ def admin_run_data_retention(workspace_id: str, user=Depends(get_user)):
     with connect() as conn:
         ws=member_workspace(conn,user["id"],workspace_id)
         owner_required(ws)
-    return {"workspace_id":workspace_id, **run_ephemeral_retention()}
+    return {"workspace_id":workspace_id, **run_ephemeral_retention(workspace_id=workspace_id)}
 
 
 @app.get("/api/admin/operations/summary")
