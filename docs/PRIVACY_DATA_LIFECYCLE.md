@@ -14,7 +14,7 @@ payment/revenue events, or audit history.
 | Browser sessions | Delete when expired |
 | Email verification and password-reset tokens | Delete when expired; consumed tokens are removed after 30 days |
 | Uncommitted planning previews | Delete 30 days after expiry; committed previews remain linked to workflow history |
-| Authentication rate-limit fingerprints | Delete after 30 days |
+| Authentication rate-limit fingerprints | Global fingerprints are not deleted by a workspace-owner cleanup action |
 | Daily AI planning usage counters | Retain 90 days |
 | Audit events and financial ledger records | Not deleted by the ephemeral retention runner |
 
@@ -24,13 +24,16 @@ and dispute obligations before changing them.
 
 ## Trigger and authorization
 
-An authenticated organization owner can trigger cleanup for a workspace using:
+An authenticated organization owner can trigger cleanup scoped to that workspace and its members' ephemeral authentication records using:
 
 `POST /api/admin/data-retention/run?workspace_id=<workspace-id>`
 
 The operation is owner-only and requires the normal authenticated, CSRF-protected
-browser request. The response contains aggregate deletion counts and the active
-policy, not deleted values, tokens, fingerprints, prompts, or customer records.
+browser request. Workspace previews and AI counters are filtered by workspace ID;
+sessions and email tokens are filtered to users belonging to that workspace's
+organization. Global rate-limit fingerprints are not touched by this endpoint.
+The response contains aggregate deletion counts and the active policy, not deleted
+values, tokens, fingerprints, prompts, or customer records.
 The cleanup is safe to repeat.
 
 ## Export and deletion boundaries
