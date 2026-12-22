@@ -18,6 +18,7 @@ from app.agent_job_store import (
     renew_job_lease, JobStoreError,
 )
 from app.tool_executor import execute_approved_job, ToolExecutionError
+from app.retention_scheduler import run_scheduled_retention
 
 LOG = logging.getLogger("mifounders.worker")
 _STOP = False
@@ -139,7 +140,19 @@ def main():
     initialize()
     record_worker_heartbeat(worker_id=worker_id, status="idle", new_process=True)
     processed = 0
+    next_maintenance_check = 0.0
     while not _STOP:
+        monotonic_now = time.monotonic()
+        if monotonic_now >= next_maintenance_check:
+            next_maintenance_check = monotonic_now + 60.0
+            try:
+                maintenance = run_scheduled_retention()
+                if maintenance.get("ran"):
+                    LOG.info("daily retention completed workspaces=%s removed=%s",
+                             maintenance.get("workspace_count", 0),
+                             maintenance.get("removed", {}))
+            except Exception:
+                LOG.exception("scheduled ephemeral retention failed; lease will expire or be released")
         worked = run_once(worker_id=worker_id, lease_seconds=args.lease_seconds,
                           heartbeat_interval=args.heartbeat_seconds)
         if worked:
