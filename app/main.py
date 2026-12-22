@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from email_validator import validate_email, EmailNotValidError
 from pydantic import AfterValidator, BaseModel, Field
 from .db import connect, initialize, one, many
+from .data_retention import run_ephemeral_retention
 from .finance_ledger import LedgerError, create_account as create_finance_account, post_journal_entry, reverse_journal_entry, verify_audit_chain
 from .revenue_ledger import record_revenue_event
 from .divisions import DIVISIONS
@@ -724,6 +725,15 @@ def admin_worker_health(workspace_id: str, user=Depends(get_user)):
         owner_required(ws)
         rows=list_worker_heartbeats()
         return {"workers":rows,"note":"Worker status is global process telemetry; job payloads and tenant data are not exposed."}
+
+
+@app.post("/api/admin/data-retention/run")
+def admin_run_data_retention(workspace_id: str, user=Depends(get_user)):
+    """Owner-only trigger for bounded cleanup of expired ephemeral records."""
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id)
+        owner_required(ws)
+    return {"workspace_id":workspace_id, **run_ephemeral_retention()}
 
 
 @app.get("/api/admin/operations/summary")
