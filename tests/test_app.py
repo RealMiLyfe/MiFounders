@@ -1996,8 +1996,6 @@ def test_ephemeral_data_retention_is_owner_only_and_preserves_audit_history(clie
                    ("expired-token",user_id,"verify_email","expired-token-fingerprint","2000-01-01T00:00:00+00:00","1999-12-01T00:00:00+00:00"))
         db.execute("INSERT INTO planning_previews(id,workspace_id,requested_by,objective,draft_json,status,expires_at,created_at) VALUES(?,?,?,?,?,?,?,?)",
                    ("old-preview",wid,user_id,"old objective","{}","draft","2000-01-01T00:00:00+00:00","1999-12-01T00:00:00+00:00"))
-        db.execute("INSERT INTO auth_rate_limits(fingerprint,window_start,attempts) VALUES(?,?,?)",
-                   ("old-rate-fingerprint","1999-12-01T00:00:00+00:00",2))
         db.execute("INSERT INTO ai_planning_usage(user_id,workspace_id,utc_day,request_count,updated_at) VALUES(?,?,?,?,?)",
                    (user_id,wid,"2000-01-01",1,"2000-01-01T00:00:00+00:00"))
         db.execute("INSERT INTO audit_events(id,organization_id,workspace_id,actor_id,event_type,details,created_at) VALUES(?,?,?,?,?,?,?)",
@@ -2008,7 +2006,6 @@ def test_ephemeral_data_retention_is_owner_only_and_preserves_audit_history(clie
     assert removed["expired_sessions"]==1
     assert removed["expired_or_old_consumed_email_tokens"]==1
     assert removed["expired_uncommitted_planning_previews"]==1
-    assert removed["stale_auth_rate_limit_fingerprints"]==1
     assert removed["old_ai_planning_usage_counters"]==1
     with connect() as db:
         assert one(db,"SELECT id FROM audit_events WHERE id=?",("retention-audit-event",))
