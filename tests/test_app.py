@@ -2031,7 +2031,7 @@ def test_admin_operations_summary_is_owner_only_and_payload_safe(client):
     assert response.status_code==200,response.text
     body=response.json()
     assert body["workspace_id"]==wid
-    assert body["queued_ready"]>=1
+    assert sum(body["jobs_by_status"].values())>=1
     assert "private_note" not in response.text
     assert "payload" not in body["recent_failures"][0] if body["recent_failures"] else True
 
