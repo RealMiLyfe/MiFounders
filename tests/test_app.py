@@ -418,7 +418,7 @@ def test_migrations_are_versioned(client):
     from app.db import connect, many, DATABASE_URL
     with connect() as db:
         versions=many(db,'SELECT version FROM schema_migrations ORDER BY version')
-        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps','0023_whop_payout_fee_and_net_fields','0024_whop_withdrawal_fee_type','0025_whop_payout_workspace_allocations','0026_ai_credit_usage_reservations','0027_verified_provider_model_ids_and_prices','0028_current_anthropic_model_aliases','0029_ai_agent_model_outputs','0030_ai_credit_lots_and_expiry','0031_agent_worker_heartbeats','0032_monetization_revenue_events','0033_current_provider_catalog_refresh','0034_correct_openai_standard_model_and_price','0035_agent_capability_matrix','0036_agent_job_delegation','0037_daily_retention_lease']
+        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps','0023_whop_payout_fee_and_net_fields','0024_whop_withdrawal_fee_type','0025_whop_payout_workspace_allocations','0026_ai_credit_usage_reservations','0027_verified_provider_model_ids_and_prices','0028_current_anthropic_model_aliases','0029_ai_agent_model_outputs','0030_ai_credit_lots_and_expiry','0031_agent_worker_heartbeats','0032_monetization_revenue_events','0033_current_provider_catalog_refresh','0034_correct_openai_standard_model_and_price','0035_agent_capability_matrix','0036_agent_job_delegation','0037_daily_retention_lease','0038_workspace_retention_holds']
         if DATABASE_URL.startswith(("postgresql://", "postgres://")):
             table= db.execute("SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='auth_rate_limits'").fetchone()
         else:
@@ -1126,7 +1126,7 @@ def test_migrations_are_idempotent_and_add_pending_invitation_index(client):
         else:
             index_row=db.execute("SELECT name FROM sqlite_master WHERE type='index' AND name='uq_org_invitations_pending_email'").fetchone()
         assert index_row is not None
-        assert len(versions)==len(set(versions)) and versions[-1]=='0037_daily_retention_lease'
+        assert len(versions)==len(set(versions)) and versions[-1]=='0038_workspace_retention_holds'
         organization_id=db.execute('SELECT organization_id FROM workspaces WHERE id=?',(workspace_id,)).fetchone()['organization_id']
         owner_id=db.execute("SELECT id FROM users WHERE email='founder@example.com'").fetchone()['id']
         stamp='2026-12-09T00:00:00+00:00'
@@ -2071,6 +2071,42 @@ def test_workspace_retention_does_not_cross_organization_or_delete_global_rate_l
             assert one(db,"SELECT token_hash FROM sessions WHERE token_hash=?",("scope-owner-expired",)) is None
             assert one(db,"SELECT token_hash FROM sessions WHERE token_hash=?",("scope-outsider-expired",)) is not None
             assert one(db,"SELECT fingerprint FROM auth_rate_limits WHERE fingerprint=?",("global-rate-limit-fingerprint",)) is not None
+
+
+
+def test_active_workspace_legal_hold_suspends_ephemeral_retention(client):
+    from app.db import connect, one
+    owner=register(client,'legal-hold-owner@example.com')
+    user_id=client.get('/api/auth/me').json()['user']['id']
+    with connect() as db:
+        db.execute('INSERT INTO sessions(token_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)',
+                   ('held-expired-session',user_id,'2000-01-01T00:00:00+00:00','1999-12-01T00:00:00+00:00'))
+        db.execute('INSERT INTO workspace_retention_holds(id,workspace_id,reason,reference,created_by,starts_at,ends_at,released_at,released_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)',
+                   ('hold-1',owner['workspace_id'],'Litigation preservation','CASE-123',user_id,'1999-01-01T00:00:00+00:00',None,None,None,'1999-01-01T00:00:00+00:00'))
+    response=client.post('/api/admin/data-retention/run',params={'workspace_id':owner['workspace_id']})
+    assert response.status_code==200,response.text
+    assert response.json()['held'] is True
+    assert sum(response.json()['removed'].values())==0
+    with connect() as db:
+        assert one(db,'SELECT token_hash FROM sessions WHERE token_hash=?',('held-expired-session',)) is not None
+
+
+def test_retention_scheduler_recovers_expired_lease(client):
+    from datetime import datetime, timezone, timedelta
+    from app.db import connect, one
+    from app.retention_scheduler import run_scheduled_retention
+    register(client,'retention-crash-recovery@example.com')
+    now=datetime(2026,12,21,12,0,tzinfo=timezone.utc)
+    with connect() as db:
+        db.execute('INSERT INTO maintenance_leases(lease_key,lease_expires_at,last_completed_at,updated_at) VALUES(?,?,?,?)',
+                   ('ephemeral-retention-daily',(now+timedelta(minutes=2)).isoformat(),None,now.isoformat()))
+    assert run_scheduled_retention(now=now)=={'ran':False,'reason':'not_due_or_already_claimed'}
+    result=run_scheduled_retention(now=now+timedelta(hours=7))
+    assert result['ran'] is True and result['workspace_count']==1
+    with connect() as db:
+        lease=one(db,'SELECT lease_expires_at,last_completed_at FROM maintenance_leases WHERE lease_key=?',('ephemeral-retention-daily',))
+    assert lease['lease_expires_at'] is None
+    assert lease['last_completed_at']==(now+timedelta(hours=7)).isoformat()
 
 
 def test_admin_operations_summary_is_owner_only_and_payload_safe(client):
