@@ -24,7 +24,13 @@ and dispute obligations before changing them.
 
 ## Trigger and authorization
 
-An authenticated organization owner can trigger cleanup scoped to that workspace and its members' ephemeral authentication records using:
+The long-running worker automatically runs the same cleanup once per 24-hour
+period across all workspaces. A database-backed lease prevents multiple worker
+replicas from running the scheduled sweep at the same time; if a worker crashes,
+the lease expires and a later worker can retry. The cleanup remains idempotent.
+The worker must be enabled for automatic scheduling.
+
+An authenticated organization owner can also trigger cleanup scoped to that workspace and its members' ephemeral authentication records using:
 
 `POST /api/admin/data-retention/run?workspace_id=<workspace-id>`
 
@@ -34,7 +40,7 @@ sessions and email tokens are filtered to users belonging to that workspace's
 organization. Global rate-limit fingerprints are not touched by this endpoint.
 The response contains aggregate deletion counts and the active policy, not deleted
 values, tokens, fingerprints, prompts, or customer records.
-The cleanup is safe to repeat.
+The cleanup is safe to repeat. The scheduler records only its lease and last successful run timestamp; it does not store deleted values or tenant payloads.
 
 ## Export and deletion boundaries
 
@@ -51,8 +57,8 @@ The cleanup is safe to repeat.
 
 ## Release checks still required
 
-Before public beta, validate the retention operation on SQLite and PostgreSQL,
-test concurrent runs, define an approved account/workspace deletion process,
+Before public beta, validate the retention operation and scheduler on SQLite and PostgreSQL,
+test concurrent worker claims and crash recovery, define an approved account/workspace deletion process,
 complete backup and restore drills, document incident/legal-hold handling, and
 review the policy with qualified privacy/accounting counsel. The cleanup endpoint
 does not itself establish regulatory compliance.
