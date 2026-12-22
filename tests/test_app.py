@@ -1986,6 +1986,8 @@ def test_dead_lettered_required_child_fails_waiting_parent(client,monkeypatch):
 def test_admin_operations_summary_is_owner_only_and_payload_safe(client):
     owner=register(client,"ops-owner@example.com")
     wid=owner["workspace_id"]
+    agent=client.post("/api/agents",json={"workspace_id":wid,"spec_id":"chief-strategy"})
+    assert agent.status_code==200,agent.text
     created=client.post("/api/divisions/founder-hq/workflows",json={
         "workspace_id":wid,"objective":"Review quarterly operating priorities","inputs":{"private_note":"never expose this"}
     })
