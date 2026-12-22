@@ -89,3 +89,11 @@ The hash chain is tamper-evident for accidental or partial alteration, not a sub
 - Run an independent security review and resolve all critical/high findings.
 - Keep model provider integrations and external tools disabled until data terms, consent, budgets, scopes, per-tool approvals, and kill-switch behavior are reviewed.
 - Start beta by invitation with a small named cohort, support owner, incident process, feedback channel, and a documented rollback plan. Do not onboard real users until the staging gates are signed off.
+
+
+## Privacy and data lifecycle
+
+See [PRIVACY_DATA_LIFECYCLE.md](PRIVACY_DATA_LIFECYCLE.md) for the current ephemeral
+retention schedule, owner-only cleanup endpoint, and explicit account/workspace
+deletion boundaries. The retention runner never deletes financial ledger records,
+agent job history, or audit events. Treat workspace exports as sensitive data.
