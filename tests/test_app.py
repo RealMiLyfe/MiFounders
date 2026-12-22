@@ -2049,6 +2049,30 @@ def test_scheduled_retention_is_daily_idempotent_and_covers_all_workspaces(clien
         assert lease["lease_expires_at"] is None
 
 
+
+def test_workspace_retention_does_not_cross_organization_or_delete_global_rate_limits(client):
+    from app.db import connect, one
+    owner=register(client,"retention-scope-owner@example.com")
+    owner_id=client.get("/api/auth/me").json()["user"]["id"]
+    with TestClient(app) as outsider:
+        other=register(outsider,"retention-scope-outsider@example.com")
+        other_id=outsider.get("/api/auth/me").json()["user"]["id"]
+        with connect() as db:
+            db.execute("INSERT INTO sessions(token_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)",
+                       ("scope-owner-expired",owner_id,"2000-01-01T00:00:00+00:00","1999-12-01T00:00:00+00:00"))
+            db.execute("INSERT INTO sessions(token_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)",
+                       ("scope-outsider-expired",other_id,"2000-01-01T00:00:00+00:00","1999-12-01T00:00:00+00:00"))
+            db.execute("INSERT INTO auth_rate_limits(fingerprint,window_start,attempts,blocked_until) VALUES(?,?,?,?)",
+                       ("global-rate-limit-fingerprint","1999-12-01T00:00:00+00:00",7,"2000-01-01T00:00:00+00:00"))
+        response=client.post("/api/admin/data-retention/run",params={"workspace_id":owner["workspace_id"]})
+        assert response.status_code==200,response.text
+        assert response.json()["removed"]["expired_sessions"]==1
+        with connect() as db:
+            assert one(db,"SELECT token_hash FROM sessions WHERE token_hash=?",("scope-owner-expired",)) is None
+            assert one(db,"SELECT token_hash FROM sessions WHERE token_hash=?",("scope-outsider-expired",)) is not None
+            assert one(db,"SELECT fingerprint FROM auth_rate_limits WHERE fingerprint=?",("global-rate-limit-fingerprint",)) is not None
+
+
 def test_admin_operations_summary_is_owner_only_and_payload_safe(client):
     owner=register(client,"ops-owner@example.com")
     wid=owner["workspace_id"]
