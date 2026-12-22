@@ -2109,6 +2109,19 @@ def test_retention_scheduler_recovers_expired_lease(client):
     assert lease['last_completed_at']==(now+timedelta(hours=7)).isoformat()
 
 
+
+def test_retention_scheduler_concurrent_claim_has_single_winner(client):
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import datetime, timezone
+    from app.retention_scheduler import run_scheduled_retention
+    register(client,'retention-concurrency@example.com')
+    stamp=datetime(2026,12,21,13,0,tzinfo=timezone.utc)
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        results=list(pool.map(lambda _: run_scheduled_retention(now=stamp),range(6)))
+    assert sum(1 for result in results if result.get('ran') is True)==1
+    assert sum(1 for result in results if result.get('ran') is False)==5
+
+
 def test_admin_operations_summary_is_owner_only_and_payload_safe(client):
     owner=register(client,"ops-owner@example.com")
     wid=owner["workspace_id"]
