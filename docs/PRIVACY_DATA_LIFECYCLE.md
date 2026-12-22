@@ -42,6 +42,46 @@ The response contains aggregate deletion counts and the active policy, not delet
 values, tokens, fingerprints, prompts, or customer records.
 The cleanup is safe to repeat. The scheduler records only its lease and last successful run timestamp; it does not store deleted values or tenant payloads.
 
+## Workspace export inventory
+
+`GET /api/workspaces/{workspace_id}/export` returns JSON format
+`mifounders-workspace-export-v1`. The bundle contains exactly these top-level
+collections and metadata:
+
+- `workspace`: workspace ID, name, and organization ID.
+- `businesses`: business name, stage, description, objective, owner, target date, timestamps.
+- `tasks`: title, description, division, status, priority, due date, assignee ID/name, timestamps.
+- `task_comments`: task ID, author ID, comment body, timestamp.
+- `business_milestones`: business ID, title, due date, status, owner, notes, creator, timestamps.
+- `task_dependencies`: task/dependency IDs, creator, timestamp.
+- `project_status_history`: project ID, status transition, actor, timestamp.
+- `contacts`: contact name, email, company, role, relationship, notes, creator, timestamps.
+- `opportunities`: contact ID, deal name, stage, estimated value in cents, currency, expected close date, notes, creator, timestamps.
+- `projects`: name, description, status, owner, due date, creator, timestamps.
+- `sops`: SOP/document IDs, current version, status, and versioned title/content/authorship/timestamps.
+- `approvals`: action, summary, status, requester, workflow link, payload hash, expiry, timestamp.
+- `workflow_plans`: creator, source preview ID, idempotency key, payload hash, state, task IDs, timestamps.
+- `audit_events`: event ID, actor, event type, details, timestamp.
+
+The export intentionally excludes user password hashes, session/token hashes,
+live sessions, API keys, provider credentials, and raw authentication secrets.
+It does include customer/contact personal data, business notes, SOP content,
+approval summaries, and audit details. Treat the file as confidential personal
+and business data. Responses use `Cache-Control: no-store`; that does not protect
+a downloaded copy after it reaches the client.
+
+## Legal holds
+
+Migration `0038_workspace_retention_holds` adds explicit workspace hold records.
+An active, unreleased hold whose start/end window includes the current time
+suspends all ephemeral retention for that workspace. A hold prevents deletion;
+it does not itself create an immutable archive or override independent legal
+retention duties. Hold creation/release is currently an operator-controlled
+database operation, not a self-service API. Restrict DB access, record the
+matter/reference and authorized actor, preserve the hold row, and require a
+second-person review before release. Do not delete a held workspace or its
+underlying records. A future admin workflow must add approval and audit logging.
+
 ## Export and deletion boundaries
 
 - Workspace export remains available to workspace members and contains sensitive
