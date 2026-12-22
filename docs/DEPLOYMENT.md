@@ -97,3 +97,29 @@ See [PRIVACY_DATA_LIFECYCLE.md](PRIVACY_DATA_LIFECYCLE.md) for the current ephem
 retention schedule, owner-only cleanup endpoint, and explicit account/workspace
 deletion boundaries. The retention runner never deletes financial ledger records,
 agent job history, or audit events. Treat workspace exports as sensitive data.
+
+
+## PostgreSQL backup and restore safeguards
+
+The Compose `pgdata` volume is persistence, not a backup. Before staging contains real founder data, configure encrypted off-host PostgreSQL backups with a documented retention window and, where the hosting tier supports it, point-in-time recovery (WAL archiving). Restrict backup access separately from application access; never commit dumps, credentials, or encryption keys.
+
+Example operator workflow (run from a trusted host with `DATABASE_URL` supplied through the secret manager; do not paste credentials into shell history):
+
+```sh
+umask 077
+pg_dump --format=custom --no-owner --no-acl "$DATABASE_URL" --file="mifounders-$(date -u +%Y%m%dT%H%M%SZ).dump"
+pg_restore --list mifounders-YYYYMMDDTHHMMSSZ.dump
+```
+
+Restore drills must use an isolated, empty recovery database, not the live staging/production database:
+
+```sh
+createdb mifounders_restore_drill
+pg_restore --exit-on-error --no-owner --no-acl --dbname=mifounders_restore_drill mifounders-YYYYMMDDTHHMMSSZ.dump
+```
+
+After restore, verify migration versions, workspace membership isolation, representative business/task/SOP data, agent-job and audit-event counts, ledger balance/reconciliation invariants, and `/ready`. Record backup timestamp, checksum, encryption/key version, restore duration, validation result, and operator. Define RPO/RTO with the host before beta; the commands above are not a substitute for automated scheduled backups or PITR. Keep at least one encrypted backup outside the primary hosting account and test key recovery. Never run a restore over a live database as a routine test.
+
+## Legal hold operations
+
+Active workspace holds in `workspace_retention_holds` suspend the scheduled and owner-triggered ephemeral cleanup for that workspace. Hold creation/release is currently a restricted database-operator procedure; do not expose direct SQL access to workspace owners or application users. Require documented authority, a matter/reference, an independent reviewer, and a recorded change ticket before inserting or releasing a hold. Never release a hold merely because its end date passed without confirming the preservation obligation is over. The retention job does not delete financial records or audit history, but legal holds should be reviewed against all relevant systems and backup retention too.
