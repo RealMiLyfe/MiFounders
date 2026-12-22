@@ -34,3 +34,7 @@ State-changing requests authenticated by session cookie require `X-CSRF-Token`. 
 Unexpected server failures return HTTP **500** with `{"detail": "An internal error occurred. No change was confirmed; try again."}` and never include exception text, stack details or submitted values. Request-validation failures keep the field-level 422 shape described above.
 
 No model provider is configured in the current environment and tests mock all model transport. The optional gateway can invoke a configured model only after operator enablement and per-request user consent; it exposes no tools and cannot execute external actions. The SQLite suite currently has 57 tests; migrations 0005–0012 and the expanded tests have not been rerun on PostgreSQL. Earlier 18-test PostgreSQL results predate these changes; GitHub Actions and deployment infrastructure remain unverified.
+
+## Privacy and retention
+
+- `POST /api/admin/data-retention/run?workspace_id=<id>` — owner-only, authenticated and CSRF-protected cleanup of expired ephemeral records. Returns aggregate counts only. It does not delete workspace business records, agent job history, financial records, or audit events. See [PRIVACY_DATA_LIFECYCLE.md](PRIVACY_DATA_LIFECYCLE.md) for retention periods and deletion limitations.

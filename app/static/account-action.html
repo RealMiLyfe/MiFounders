@@ -1,7 +1,39 @@
-ACCOUNT SECURITYConfirm account action
-
-Use the one-time link from your email.
-
-
-
-Return to MiFoundersIf you did not request this, close this page. MiFounders will not ask you to share the link.
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#122b3c">
+  <title>MiFounders · Account Security</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/account-action.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#action-title">Skip to account action</a>
+  <main class="auth-screen">
+    <section class="auth-art">
+      <div class="auth-logo"><span class="mi-mark" aria-hidden="true">Mi</span><strong>MiFounders</strong></div>
+      <div class="auth-quote">
+        <div class="eyebrow green">ACCOUNT SECURITY</div>
+        <h1>Your account.<br>Your control.</h1>
+        <p>Use the one-time link sent to your email to securely complete this action.</p>
+        <div class="auth-orbit"><i>Private</i><span>→</span><i>Verified</i><span>→</span><i>Protected</i></div>
+      </div>
+      <div class="auth-foot">MiFounders · Private workspace</div>
+    </section>
+    <section class="auth-panel">
+      <div class="auth-box">
+        <div class="eyebrow green">ACCOUNT SECURITY</div>
+        <h2 id="action-title">Confirm account action</h2>
+        <p id="action-copy" class="muted">Use the one-time link from your email.</p>
+        <form id="action-form" class="auth-form"></form>
+        <div id="action-result" class="form-error" role="status" aria-live="polite"></div>
+        <a class="text-button" href="/">Return to MiFounders</a>
+        <p class="auth-legal">If you did not request this, close this page. MiFounders will not ask you to share the link.</p>
+      </div>
+      <div class="auth-version">MiFounders · v0.9.0-dev · unreleased</div>
+    </section>
+  </main>
+</body>
+</html>
