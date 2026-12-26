@@ -362,6 +362,16 @@ class BusinessUpdate(BaseModel):
     objective: Optional[str] = Field(default=None, max_length=2000)
     owner_user_id: Optional[str] = None
     target_date: Optional[str] = Field(default=None, max_length=10)
+class BusinessBlueprintIn(BaseModel):
+    customer_segments: str = Field(default="", max_length=3000)
+    channels: str = Field(default="", max_length=2000)
+    revenue_model: str = Field(default="", max_length=3000)
+    cost_drivers: str = Field(default="", max_length=3000)
+    key_activities: str = Field(default="", max_length=3000)
+    key_resources: str = Field(default="", max_length=3000)
+    delivery_model: str = Field(default="", max_length=3000)
+    dependencies: str = Field(default="", max_length=3000)
+    operating_objectives: str = Field(default="", max_length=3000)
 class VentureAssessmentIn(BaseModel):
     customer_problem: str = Field(default="", max_length=3000)
     target_customer: str = Field(default="", max_length=2000)
@@ -1188,6 +1198,7 @@ def export_workspace(workspace_id:str,user=Depends(get_user)):
             "task_comments":many(conn,"SELECT id,task_id,author_id,body,created_at FROM task_comments WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "business_milestones":many(conn,"SELECT id,business_id,title,due_date,status,owner_user_id,notes,created_by,created_at,updated_at FROM business_milestones WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "venture_assessments":many(conn,"SELECT id,business_id,customer_problem,target_customer,proposed_solution,value_proposition,alternatives,evidence_summary,assumptions,risks,experiment,success_metric,decision,created_by,updated_by,created_at,updated_at FROM venture_assessments WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "business_blueprints":many(conn,"SELECT id,business_id,customer_segments,channels,revenue_model,cost_drivers,key_activities,key_resources,delivery_model,dependencies,operating_objectives,created_by,updated_by,created_at,updated_at FROM business_blueprints WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "task_dependencies":many(conn,"SELECT task_id,depends_on_task_id,created_by,created_at FROM task_dependencies WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "project_status_history":many(conn,"SELECT id,project_id,from_status,to_status,changed_by,changed_at FROM project_status_events WHERE workspace_id=? ORDER BY changed_at",(workspace_id,)),
             "marketing_campaigns":many(conn,"SELECT id,name,objective,audience,channels_json,content_draft,measurement_plan,status,created_by,updated_by,submitted_at,submitted_by,reviewed_by,review_notes,reviewed_at,created_at,updated_at FROM marketing_campaigns WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
@@ -1283,6 +1294,37 @@ def delete_business_milestone(milestone_id:str,user=Depends(get_user)):
         conn.execute("DELETE FROM business_milestones WHERE id=?",(milestone_id,))
         audit(conn,user["id"],row["organization_id"],row["workspace_id"],"business.milestone_deleted",{"business_id":row["business_id"],"milestone_id":milestone_id})
         return {"id":milestone_id,"deleted":True}
+
+@app.get("/api/businesses/{business_id}/blueprint")
+def get_business_blueprint(business_id:str,user=Depends(get_user)):
+    with connect() as conn:
+        row=one(conn,"SELECT id,workspace_id FROM businesses WHERE id=?",(business_id,))
+        if not row: raise HTTPException(404,"Business not found")
+        member_workspace(conn,user["id"],row["workspace_id"])
+        return one(conn,"SELECT * FROM business_blueprints WHERE business_id=? AND workspace_id=?",(business_id,row["workspace_id"])) or {"business_id":business_id,"workspace_id":row["workspace_id"]}
+
+@app.put("/api/businesses/{business_id}/blueprint")
+def save_business_blueprint(business_id:str,body:BusinessBlueprintIn,user=Depends(get_user)):
+    values=body.model_dump()
+    with connect() as conn:
+        row=one(conn,"SELECT b.id,b.workspace_id,w.organization_id FROM businesses b JOIN workspaces w ON w.id=b.workspace_id WHERE b.id=?",(business_id,))
+        if not row: raise HTTPException(404,"Business not found")
+        ws=member_workspace(conn,user["id"],row["workspace_id"]); owner_required(ws)
+        existing=one(conn,"SELECT id FROM business_blueprints WHERE business_id=? AND workspace_id=?",(business_id,row["workspace_id"]))
+        stamp=now()
+        if existing:
+            assignments=",".join(f"{key}=?" for key in values)
+            conn.execute(f"UPDATE business_blueprints SET {assignments},updated_by=?,updated_at=? WHERE id=?",
+                         (*values.values(),user["id"],stamp,existing["id"]))
+            blueprint_id=existing["id"]; event="business.blueprint_updated"
+        else:
+            blueprint_id=uid()
+            columns=["id","workspace_id","business_id",*values.keys(),"created_by","updated_by","created_at","updated_at"]
+            conn.execute(f"INSERT INTO business_blueprints({','.join(columns)}) VALUES({','.join('?' for _ in columns)})",
+                         (blueprint_id,row["workspace_id"],business_id,*values.values(),user["id"],user["id"],stamp,stamp))
+            event="business.blueprint_created"
+        audit(conn,user["id"],row["organization_id"],row["workspace_id"],event,{"business_id":business_id,"blueprint_id":blueprint_id})
+        return one(conn,"SELECT * FROM business_blueprints WHERE id=?",(blueprint_id,))
 
 @app.get("/api/venture/assessments")
 def list_venture_assessments(workspace_id: str, user=Depends(get_user)):
