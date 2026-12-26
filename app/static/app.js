@@ -513,7 +513,7 @@ function mfV09bDetailAction(kind,row){
   if(kind==='sop'){
     if(edit&&row.status==='draft')buttons.push(`<button class="button primary small" type="button" data-mf-sop-submit="${esc(row.id)}">Submit for independent review</button>`);
     if(edit&&row.status!=='archived'&&row.status!=='in_review')buttons.push(`<button class="button ghost small" type="button" data-mf-sop-revision="${esc(row.id)}">New revision</button>`);
-    if(edit&&row.status!=='archived')buttons.push(`<button class="button ghost small" type="button" data-mf-sop-archive="${esc(row.id)}">Archive</button>`);
+    if(edit&&row.status!=='archived'&&row.status!=='in_review')buttons.push(`<button class="button ghost small" type="button" data-mf-sop-archive="${esc(row.id)}">Archive</button>`);
     buttons.push(`<button class="button ghost small" type="button" data-mf-sop-versions="${esc(row.id)}">Version history</button>`);
   }
   if(kind==='business'){
