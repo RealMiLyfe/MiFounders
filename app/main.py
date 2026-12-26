@@ -1540,6 +1540,8 @@ def update_business(business_id:str,body:BusinessUpdate,user=Depends(get_user)):
         row=one(conn,"SELECT b.*,w.organization_id FROM businesses b JOIN workspaces w ON w.id=b.workspace_id WHERE b.id=?",(business_id,))
         if not row: raise HTTPException(404,"Business not found")
         ws=member_workspace(conn,user["id"],row["workspace_id"]); owner_required(ws)
+        if "stage" in fields and fields["stage"]!=row["stage"] and one(conn,"SELECT id FROM venture_assessments WHERE business_id=? AND workspace_id=?",(business_id,row["workspace_id"])):
+            raise HTTPException(409,"This venture uses Venture Studio stage gates; request an independent review to change its stage")
         if fields.get("owner_user_id") and not one(conn,"SELECT user_id FROM memberships WHERE organization_id=? AND user_id=?",(ws["organization_id"],fields["owner_user_id"])):
             raise HTTPException(422,"Business owner must be an organization member")
         assignments=",".join(f"{key}=?" for key in fields)
@@ -1608,13 +1610,14 @@ def create_venture_experiment(assessment_id: str,body: VentureExperimentIn,user=
         if not assessment: raise HTTPException(404,"Venture assessment not found")
         ws=member_workspace(conn,user["id"],assessment["workspace_id"]); owner_required(ws)
         if _venture_pending_stage_gate(conn,assessment_id): raise HTTPException(409,"Experiments are locked while stage-gate review is pending")
-        if body.owner_user_id and not one(conn,"SELECT user_id FROM memberships WHERE organization_id=? AND user_id=?",(ws["organization_id"],body.owner_user_id)):
+        owner_user_id=body.owner_user_id or None
+        if owner_user_id and not one(conn,"SELECT user_id FROM memberships WHERE organization_id=? AND user_id=?",(ws["organization_id"],owner_user_id)):
             raise HTTPException(422,"Experiment owner must be an organization member")
         experiment_id=uid(); stamp=now()
         conn.execute("""INSERT INTO venture_experiments
           (id,workspace_id,assessment_id,title,hypothesis,method,success_criteria,owner_user_id,due_date,created_by,created_at,updated_at)
           VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
-          (experiment_id,assessment["workspace_id"],assessment_id,body.title.strip(),body.hypothesis.strip(),body.method.strip(),body.success_criteria.strip(),body.owner_user_id,body.due_date,user["id"],stamp,stamp))
+          (experiment_id,assessment["workspace_id"],assessment_id,body.title.strip(),body.hypothesis.strip(),body.method.strip(),body.success_criteria.strip(),owner_user_id,body.due_date,user["id"],stamp,stamp))
         audit(conn,user["id"],ws["organization_id"],assessment["workspace_id"],"venture.experiment_created",{"assessment_id":assessment_id,"experiment_id":experiment_id})
         return one(conn,"SELECT * FROM venture_experiments WHERE id=?",(experiment_id,))
 
