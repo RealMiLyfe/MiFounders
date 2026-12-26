@@ -1921,6 +1921,13 @@ def test_automation_event_trigger_uses_audit_outbox_and_recovers_expired_claim(c
     assert run['snapshot']['trigger_type']=='event'
     assert run['inputs']['event_type']=='task.created'
     assert run['inputs']['task_id']==task.json()['id']
+    exported=client.get(f'/api/workspaces/{wid}/export')
+    assert exported.status_code==200
+    bundle=exported.json()
+    assert len(bundle['automation_workflows'])==1
+    assert len(bundle['automation_workflow_versions'])==1
+    assert len(bundle['automation_workflow_runs'])==1
+    assert len(bundle['automation_event_outbox'])==1
     with connect() as db:
         final=db.execute("SELECT status,attempts,claimed_by,lease_expires_at FROM automation_event_outbox WHERE id=?",(outbox['id'],)).fetchone()
         assert final['status']=='processed' and final['attempts']==1
