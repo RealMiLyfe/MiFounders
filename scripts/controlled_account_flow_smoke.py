@@ -329,6 +329,40 @@ def main():
             assert venture_assessment['experiments'][0]['outcome']=='validated'
             assert venture_assessment['stage_gate_requests'][0]['status']=='pending'
             print("PASS: Venture Studio assessment, experiment evidence, and independent stage-gate request work without duplicate venture records")
+            page.locator('[data-division="sales-growth"]').click()
+            page.locator('[data-action="new-contact"]').click()
+            page.locator('#mf-name').fill('QA Sales Contact')
+            page.locator('#mf-email').fill('sales-contact@example.test')
+            page.locator('#mf-company').fill('QA Services')
+            page.locator('#mf-relationship').select_option('lead')
+            page.locator('#mf-notes').fill('Browser smoke contact; no message is sent.')
+            page.locator('#modal-submit').click()
+            page.get_by_text('QA Sales Contact',exact=True).first.wait_for()
+            page.locator('[data-action="new-opportunity"]').click()
+            page.locator('#mf-name').fill('QA Sales Opportunity')
+            page.locator('#mf-contact').select_option(label='QA Sales Contact')
+            page.locator('#mf-opp-stage').select_option('qualification')
+            page.locator('#mf-follow-up-date').fill('2027-02-20')
+            page.locator('#mf-next-step').fill('Send a written proposal')
+            page.locator('#mf-opp-notes').fill('Manual pipeline smoke; not a forecast.')
+            page.locator('#modal-submit').click()
+            page.get_by_text('QA Sales Opportunity',exact=True).first.wait_for()
+            page.locator('.mf-opportunity-details summary').first.click()
+            activity_form=page.locator('[data-opportunity-activity]').first
+            activity_form.locator('select[name="activity_type"]').select_option('call')
+            activity_form.locator('input[name="subject"]').fill('Discovery call')
+            activity_form.locator('textarea[name="body"]').fill('Recorded a discovery conversation; no call was placed by the application.')
+            activity_form.locator('button[type="submit"]').click()
+            page.get_by_text('Opportunity activity logged and audited.').wait_for()
+            page.locator('[data-opportunity-stage]').first.select_option('proposal')
+            sales_pipeline=page.evaluate("fetch('/api/opportunities?workspace_id='+document.querySelector('#workspace-select').value).then(r=>r.json())")
+            sales_opportunity=next(x for x in sales_pipeline if x['name']=='QA Sales Opportunity')
+            assert sales_opportunity['follow_up_date']=='2027-02-20'
+            assert sales_opportunity['next_step']=='Send a written proposal'
+            assert sales_opportunity['activities'][0]['subject']=='Discovery call'
+            assert sales_opportunity['stage_history'][0]['to_stage']=='proposal'
+            assert sales_opportunity['stage_history'][1]['to_stage']=='qualification'
+            print("PASS: Sales & Growth records opportunity owner/follow-up context, activity history and pipeline stage changes without sending external messages")
             page.locator('[data-division="operations-center"]').click()
             page.locator('[data-action="new-task"]').first.click()
             page.locator('#mf-title').fill('QA assigned follow-up')
