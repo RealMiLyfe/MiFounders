@@ -1149,6 +1149,8 @@ def list_workspace_retention_holds(workspace_id:str,user=Depends(get_user)):
 
 @app.post("/api/workspaces/{workspace_id}/retention-holds",status_code=201)
 def create_workspace_retention_hold(workspace_id:str,body:RetentionHoldCreateIn,user=Depends(get_user)):
+    reason=body.reason.strip()
+    if len(reason)<5: raise HTTPException(422,"reason must contain at least five non-whitespace characters")
     starts_at=_retention_timestamp(body.starts_at,"starts_at") or now()
     ends_at=_retention_timestamp(body.ends_at,"ends_at")
     if ends_at and ends_at<=starts_at: raise HTTPException(422,"ends_at must be later than starts_at")
@@ -1156,10 +1158,10 @@ def create_workspace_retention_hold(workspace_id:str,body:RetentionHoldCreateIn,
         ws=member_workspace(conn,user["id"],workspace_id); owner_required(ws)
         hold_id=uid(); stamp=now()
         conn.execute("INSERT INTO workspace_retention_holds(id,workspace_id,reason,reference,created_by,starts_at,ends_at,released_at,released_by,created_at) VALUES(?,?,?,?,?,?,?,NULL,NULL,?)",
-            (hold_id,workspace_id,body.reason.strip(),body.reference.strip() if body.reference else None,user["id"],starts_at,ends_at,stamp))
+            (hold_id,workspace_id,reason,body.reference.strip() if body.reference and body.reference.strip() else None,user["id"],starts_at,ends_at,stamp))
         audit(conn,user["id"],ws["organization_id"],workspace_id,"workspace.retention_hold_created",{"hold_id":hold_id,"has_reference":bool(body.reference)})
         status="scheduled" if starts_at>stamp else "active"
-        return {"id":hold_id,"workspace_id":workspace_id,"reason":body.reason.strip(),"reference":body.reference,"starts_at":starts_at,"ends_at":ends_at,"status":status,"created_at":stamp}
+        return {"id":hold_id,"workspace_id":workspace_id,"reason":reason,"reference":body.reference.strip() if body.reference and body.reference.strip() else None,"starts_at":starts_at,"ends_at":ends_at,"status":status,"created_at":stamp}
 
 @app.post("/api/workspaces/{workspace_id}/retention-holds/{hold_id}/release")
 def release_workspace_retention_hold(workspace_id:str,hold_id:str,body:RetentionHoldReleaseIn,user=Depends(get_user)):
