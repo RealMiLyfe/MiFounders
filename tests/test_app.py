@@ -2408,3 +2408,42 @@ def test_business_blueprint_rejects_oversized_fields(client):
     assert created.status_code==200
     response=client.put(f"/api/businesses/{created.json()['id']}/blueprint",json={"revenue_model":"x"*3001})
     assert response.status_code==422
+
+def test_finance_dashboard_exposes_source_records_reconciliation_and_revenue_cash_split(client):
+    from app.db import connect
+    from app.revenue_ledger import record_revenue_event
+
+    owner=register(client,"finance-drilldown@example.com")
+    wid=owner["workspace_id"]
+    with connect() as conn:
+        user_id=conn.execute("SELECT id FROM users WHERE email='finance-drilldown@example.com'").fetchone()["id"]
+        order_id=str(uuid.uuid4())
+        conn.execute("INSERT INTO billing_orders(id,workspace_id,user_id,order_type,product_key,currency,amount_minor,credit_units,status,whop_payment_id,idempotency_key,metadata_json,created_at,updated_at) VALUES(?,?,?,'subscription','founder_monthly','USD',2500,0,'paid','pay_drilldown_1','drilldown-order-1','{}','2026-12-26','2026-12-26')",
+                     (order_id,wid,user_id))
+        conn.execute("INSERT INTO billing_refunds(id,provider_refund_id,order_id,amount_minor,currency,status,created_at) VALUES(?,?,?,?,?,?,?)",
+                     (str(uuid.uuid4()),"refund_drilldown_1",order_id,500,"USD","pending","2026-12-26"))
+        model_id=str(uuid.uuid4())
+        price_id=str(uuid.uuid4())
+        request_id=str(uuid.uuid4())
+        conn.execute("INSERT INTO model_catalog(id,provider,model_name,model_tier,input_enabled,output_enabled,status,data_policy,created_at) VALUES(?,?,?,'standard',1,1,'disabled','standard','2026-12-26')",
+                     (model_id,"test-provider","test-model"))
+        conn.execute("INSERT INTO model_price_versions(id,model_id,currency,input_micro_usd_per_million,output_micro_usd_per_million,cached_input_micro_usd_per_million,effective_from,source_url,created_at) VALUES(?,?,'USD',1000000,2000000,0,'2026-12-26T00:00:00Z','test','2026-12-26T00:00:00Z')",
+                     (price_id,model_id))
+        conn.execute("INSERT INTO ai_model_requests(id,idempotency_key,request_sha256,workspace_id,user_id,venture_id,agent_id,workflow_id,model_id,price_version_id,task_class,status,input_tokens,output_token_cap,actual_input_tokens,actual_output_tokens,estimated_micro_usd,actual_micro_usd,provider_request_id,created_at,settled_at) VALUES(?,?,?,?,?,NULL,'founder-agent',NULL,?,?,'test','succeeded',10,20,10,12,50,75,'provider-receipt-1','2026-12-26T00:00:00Z','2026-12-26T00:01:00Z')",
+                     (request_id,"finance-drilldown-ai-1","a"*64,wid,user_id,model_id,price_id))
+        conn.execute("INSERT INTO ai_usage_settlements(id,request_id,provider_receipt_id,input_tokens,output_tokens,actual_micro_usd,price_version_id,reconciled,created_at) VALUES(?,?,?,10,12,75,?,0,'2026-12-26T00:01:00Z')",
+                     (str(uuid.uuid4()),request_id,"provider-receipt-1",price_id))
+        record_revenue_event(conn,workspace_id=wid,actor_id=user_id,source_type="advertising",source_id="campaign-source-1",
+            idempotency_key="finance-drilldown-revenue-1",gross_amount_minor=1200,platform_revenue_minor=1000,
+            partner_payable_minor=100,tax_liability_minor=100,settlement_state="receivable")
+    response=client.get("/api/finance/dashboard",params={"workspace_id":wid})
+    assert response.status_code==200
+    body=response.json()
+    assert any(x["id"]==order_id and x["whop_payment_id"]=="pay_drilldown_1" for x in body["source_orders"])
+    assert any(x["provider_refund_id"]=="refund_drilldown_1" and x["status"]=="pending" for x in body["source_refunds"])
+    assert any(x["request_id"]==request_id and x["settlement_reconciled"]==0 for x in body["source_ai_usage"])
+    assert any(x["source_id"]=="campaign-source-1" and x["settlement_state"]=="receivable" for x in body["source_revenue_events"])
+    assert body["recognized_monetization_receivable_gross_minor"]==1200
+    assert body["recognized_monetization_receivable_platform_minor"]==1000
+    assert body["reconciliation_summary"]["refunds"]==1
+    assert body["reconciliation_summary"]["ai_usage"]==1
