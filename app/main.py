@@ -1067,7 +1067,7 @@ def review_automation_workflow_run(run_id:str,body:AutomationWorkflowReviewIn,us
 @app.get("/api/automation/events")
 def list_automation_event_outbox(workspace_id:str,user=Depends(get_user)):
     with connect() as conn:
-        ws=member_workspace(conn,user["id"],workspace_id); owner_required(ws)
+        ws=member_workspace(conn,user["id"],workspace_id)
         return many(conn,"""SELECT id,audit_event_id,workflow_version_id,workflow_name,event_type,status,attempts,
             available_at,lease_expires_at,last_error,created_at,processed_at
             FROM automation_event_outbox WHERE workspace_id=? ORDER BY created_at DESC LIMIT 100""",(workspace_id,))
