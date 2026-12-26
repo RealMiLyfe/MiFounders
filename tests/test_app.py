@@ -2507,7 +2507,7 @@ def test_sop_publication_rejection_keeps_draft_and_content_tampering_blocks_revi
         register(reviewer,"sop-reject-reviewer@example.com")
         reviewer_id=reviewer.get("/api/auth/me").json()["user"]["id"]
         with connect() as db:
-            db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,?)",(reviewer_id,owner["organization_id"],"admin"))
+            db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,?)",(reviewer_id,organization_id,"admin"))
         rejected=reviewer.patch(f"/api/approvals/{approval_id}",json={"status":"rejected"})
         assert rejected.status_code==200,rejected.text
     current=client.get("/api/sops",params={"workspace_id":workspace_id}).json()[0]
