@@ -416,7 +416,7 @@ def main():
             page.locator('#mf-target_date').fill('2027-04-01')
             page.locator('#modal-submit').click()
             page.locator('.record').filter(has_text='QA Service Venture').first.wait_for()
-            page.locator('[data-business-edit]').click()
+            page.locator('.record').filter(has_text='QA Service Venture').locator('[data-business-edit]').click()
             page.locator('#mf-objective').fill('Confirm first customer interviews')
             page.locator('#modal-submit').click()
             page.get_by_text('Objective: Confirm first customer interviews').wait_for()
