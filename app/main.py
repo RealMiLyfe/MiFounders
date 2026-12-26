@@ -1442,6 +1442,9 @@ def export_workspace(workspace_id:str,user=Depends(get_user)):
             "sops":many(conn,"SELECT d.id,d.current_version,d.status,d.created_by,d.created_at,d.updated_at,v.version,v.title,v.content,v.status AS version_status,v.authored_by,v.created_at AS version_created_at FROM sop_documents d JOIN sop_versions v ON v.sop_id=d.id WHERE d.workspace_id=? ORDER BY d.created_at,v.version",(workspace_id,)),
             "approvals":many(conn,"SELECT id,action,summary,status,requested_by,created_at,workflow_run_id,payload_sha256,expires_at,sop_id,sop_version FROM approvals WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "workflow_plans":many(conn,"SELECT id,created_by,source_preview_id,idempotency_key,payload_sha256,state,task_ids_json,created_at,updated_at FROM workflow_runs WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "automation_workflows":many(conn,"SELECT id,name,description,status,current_version,created_by,updated_by,submitted_by,submitted_at,reviewed_by,reviewed_at,review_notes,created_at,updated_at FROM automation_workflows WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "automation_workflow_versions":many(conn,"SELECT id,workflow_id,version,spec_json,spec_sha256,state,approval_id,created_by,created_at,reviewed_by,reviewed_at,review_notes FROM automation_workflow_versions WHERE workspace_id=? ORDER BY workflow_id,version",(workspace_id,)),
+            "automation_workflow_runs":many(conn,"SELECT id,workflow_id,version,sample_event_json,matched,action_plan_json,payload_sha256,state,requested_by,created_at,cancelled_at FROM automation_workflow_runs WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "audit_events":many(conn,"SELECT id,actor_id,event_type,details,created_at FROM audit_events WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
         }
         audit(conn,user["id"],ws["organization_id"],workspace_id,"workspace.exported",{"format":bundle["format"]})
@@ -2705,6 +2708,7 @@ def review_approval(approval_id:str,body:ApprovalUpdate,user=Depends(get_user)):
     with connect() as conn:
         row=one(conn,"SELECT a.*,w.organization_id FROM approvals a JOIN workspaces w ON w.id=a.workspace_id JOIN memberships m ON m.organization_id=w.organization_id WHERE a.id=? AND m.user_id=?",(approval_id,user["id"]))
         if not row: raise HTTPException(404,"Approval not found")
+        if row["action"]=="automation.workflow.review": raise HTTPException(409,"Use the automation workflow review endpoint so version state and approval remain synchronized")
         ws=member_workspace(conn,user["id"],row["workspace_id"]); owner_required(ws)
         if row["status"]!="pending": raise HTTPException(409,"Approval has already been reviewed")
         if row["requested_by"]==user["id"]: raise HTTPException(403,"The requester cannot approve their own proposal")
