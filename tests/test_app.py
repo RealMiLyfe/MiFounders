@@ -1960,7 +1960,7 @@ def test_automation_dead_letter_event_can_be_requeued_by_workspace_owner(client)
     workflow_id=created.json()['id']
     assert client.post(f'/api/automation/workflows/{workflow_id}/publish',params={'workspace_id':wid}).status_code==200
     project=client.post('/api/projects',json={'workspace_id':wid,'name':'QA project event','description':'Trigger outbox'})
-    assert project.status_code==200,project.text
+    assert project.status_code==201,project.text
     with connect() as db:
         outbox=db.execute("SELECT id FROM automation_event_outbox WHERE workspace_id=? AND event_type='project.created'",(wid,)).fetchone()
         assert outbox
