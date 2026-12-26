@@ -500,7 +500,7 @@ def test_credit_lot_grants_are_idempotent_and_reject_changed_replay_terms(db):
     )
     replay = credit_meter.grant_credit_lot(
         db, workspace_id="ws", user_id="u", units=2_000,
-        source_type="purchase", source_id="order-idempotent",
+        source_type="manual", source_id="manual-idempotent",
         idempotency_key="credit-grant-idempotent",
     )
     assert replay == first
