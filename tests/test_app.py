@@ -2053,9 +2053,7 @@ def test_scheduled_retention_is_daily_idempotent_and_covers_all_workspaces(clien
 def test_workspace_retention_does_not_cross_organization_or_delete_global_rate_limits(client):
     from app.db import connect, one
     owner=register(client,"retention-scope-owner@example.com")
-    owner_me=client.get("/api/auth/me").json()
-    owner_id=owner_me["user"]["id"]
-    organization_id=owner_me["workspaces"][0]["organization_id"]
+    owner_id=client.get("/api/auth/me").json()["user"]["id"]
     with TestClient(app) as outsider:
         other=register(outsider,"retention-scope-outsider@example.com")
         other_id=outsider.get("/api/auth/me").json()["user"]["id"]
@@ -2224,7 +2222,9 @@ def test_people_teams_are_workspace_scoped_audited_and_exported(client):
     from app.db import connect
     owner=register(client,"people-owner@example.com")
     workspace_id=owner["workspace_id"]
-    owner_id=client.get("/api/auth/me").json()["user"]["id"]
+    owner_me=client.get("/api/auth/me").json()
+    owner_id=owner_me["user"]["id"]
+    organization_id=owner_me["workspaces"][0]["organization_id"]
     created=client.post("/api/teams",json={"workspace_id":workspace_id,"name":"Product Team","purpose":"Own product discovery and delivery"})
     assert created.status_code==201,created.text
     team_id=created.json()["id"]
