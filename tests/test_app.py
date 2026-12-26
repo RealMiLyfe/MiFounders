@@ -2199,7 +2199,7 @@ def test_marketing_campaign_lifecycle_requires_independent_review_and_is_audited
     with connect() as db:
         row=one(db,"SELECT status,reviewed_by,review_notes FROM marketing_campaigns WHERE id=?",(campaign_id,))
         events=[item["event_type"] for item in db.execute(
-            "SELECT event_type FROM audit_events WHERE workspace_id=? AND event_type LIKE 'marketing.%' ORDER BY created_at",
+            "SELECT event_type FROM audit_events WHERE workspace_id=? AND substr(event_type,1,10)='marketing.' ORDER BY created_at",
             (workspace_id,)).fetchall()]
     assert row["status"]=="archived" and row["reviewed_by"]==reviewer_id
     assert {"marketing.campaign_created","marketing.campaign_submitted","marketing.campaign_reviewed","marketing.campaign_archived"}<=set(events)
