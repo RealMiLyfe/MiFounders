@@ -19,6 +19,7 @@ from .revenue_ledger import record_revenue_event
 from .divisions import DIVISIONS
 from .planning_gateway import GatewayUnavailable, generate_plan as generate_ai_plan, settings as planning_gateway_settings
 from .division_workflows import DIVISION_WORKFLOWS, WORKFLOW_BY_DIVISION
+from .automation_engine import enqueue_audit_event
 from .agent_runtime import prepare_job, RuntimePolicyError
 from .agent_delegation import delegate_job as create_delegated_job, list_child_jobs, DelegationError
 from .ai_credit_meter import grant_credit_lot, expire_credit_lots, reverse_purchased_credit_lots, revoke_subscription_allowances
@@ -224,7 +225,9 @@ def password_ok(password: str, stored: str) -> bool:
     except Exception: return False
 
 def audit(conn, user_id, org_id, workspace_id, event_type, details=None):
-    conn.execute("INSERT INTO audit_events VALUES(?,?,?,?,?,?,?)", (uid(), org_id, workspace_id, user_id, event_type, json.dumps(details or {}, separators=(",", ":")), now()))
+    event_id=uid(); stamp=now()
+    conn.execute("INSERT INTO audit_events VALUES(?,?,?,?,?,?,?)", (event_id, org_id, workspace_id, user_id, event_type, json.dumps(details or {}, separators=(",", ":")), stamp))
+    enqueue_audit_event(conn,event_id,workspace_id,event_type,stamp)
 
 def get_user(request: Request, authorization: Optional[str] = Header(default=None), mf_session: Optional[str] = Cookie(default=None), x_csrf_token: Optional[str] = Header(default=None)):
     cookie_auth = not (authorization and authorization.startswith("Bearer "))
@@ -910,7 +913,7 @@ def _automation_version(row):
 def list_automation_workflows(workspace_id:str,user=Depends(get_user)):
     with connect() as conn:
         member_workspace(conn,user["id"],workspace_id)
-        rows=many(conn,"""SELECT w.id,w.workspace_id,w.name,w.description,w.status,w.current_version,w.created_by,w.updated_by,w.created_at,w.updated_at,
+        rows=many(conn,"""SELECT w.id,w.workspace_id,w.name,w.description,w.status,w.current_version,w.next_trigger_at,w.last_triggered_at,w.created_by,w.updated_by,w.created_at,w.updated_at,
             v.id AS version_id,v.trigger_type,v.trigger_config_json,v.conditions_json,v.actions_json,v.approval_policy,v.content_sha256,v.state AS version_state,v.created_at AS version_created_at
             FROM automation_workflows w JOIN automation_workflow_versions v ON v.workflow_id=w.id AND v.version=w.current_version
             WHERE w.workspace_id=? ORDER BY w.updated_at DESC""",(workspace_id,))
@@ -1015,7 +1018,8 @@ def create_automation_workflow_run(workflow_id:str,body:AutomationWorkflowRunIn,
             else: matched=actual in expected if isinstance(expected,list) else False
             if not matched: passed=False; break
         snapshot={"workflow_id":workflow_id,"workflow_name":workflow["name"],"version":version["version"],
-            "trigger_type":"manual","conditions":conditions,"actions":actions,"approval_policy":"always"}
+            "workflow_content_sha256":version["content_sha256"],"trigger_type":"manual","trigger_config":{},
+            "conditions":conditions,"actions":actions,"approval_policy":"always"}
         payload={"snapshot":snapshot,"inputs":body.inputs,"condition_matched":passed}
         payload_json=json.dumps(payload,sort_keys=True,separators=(",",":"),ensure_ascii=False)
         digest=hashlib.sha256(payload_json.encode()).hexdigest()
@@ -1058,6 +1062,31 @@ def review_automation_workflow_run(run_id:str,body:AutomationWorkflowReviewIn,us
         if not changed: raise HTTPException(409,"Workflow run changed concurrently.")
         audit(conn,user["id"],ws["organization_id"],run["workspace_id"],"automation.workflow_run_reviewed",{"run_id":run_id,"decision":body.decision,"payload_sha256":run["payload_sha256"],"execution_enabled":False})
         return {"id":run_id,"status":decision,"execution_enabled":False,"note":"Approval is recorded for the exact workflow snapshot. Actions remain unexecuted."}
+
+
+@app.get("/api/automation/events")
+def list_automation_event_outbox(workspace_id:str,user=Depends(get_user)):
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id)
+        return many(conn,"""SELECT id,audit_event_id,workflow_version_id,workflow_name,event_type,status,attempts,
+            available_at,lease_expires_at,last_error,created_at,processed_at
+            FROM automation_event_outbox WHERE workspace_id=? ORDER BY created_at DESC LIMIT 100""",(workspace_id,))
+
+@app.post("/api/automation/events/{outbox_id}/retry")
+def retry_automation_event(outbox_id:str,user=Depends(get_user)):
+    with connect() as conn:
+        row=one(conn,"SELECT * FROM automation_event_outbox WHERE id=?",(outbox_id,))
+        if not row: raise HTTPException(404,"Automation event not found")
+        ws=member_workspace(conn,user["id"],row["workspace_id"]); owner_required(ws)
+        if row["status"]!="dead_letter": raise HTTPException(409,"Only a dead-lettered automation event can be retried.")
+        stamp=now()
+        changed=one(conn,"""UPDATE automation_event_outbox SET status='pending',attempts=0,available_at=?,
+            claimed_by=NULL,lease_expires_at=NULL,last_error=NULL,processed_at=NULL
+            WHERE id=? AND status='dead_letter' RETURNING id""",(stamp,outbox_id))
+        if not changed: raise HTTPException(409,"Automation event state changed concurrently.")
+        audit(conn,user["id"],ws["organization_id"],row["workspace_id"],"automation.event_requeued",
+              {"outbox_id":outbox_id,"audit_event_id":row["audit_event_id"],"workflow_version_id":row["workflow_version_id"]})
+        return {"id":outbox_id,"status":"pending","execution_enabled":False,"note":"The original event snapshot was requeued; any resulting run still requires independent approval."}
 
 @app.post("/api/automation/runs/{run_id}/cancel")
 def cancel_automation_workflow_run(run_id:str,user=Depends(get_user)):
@@ -1555,6 +1584,10 @@ def export_workspace(workspace_id:str,user=Depends(get_user)):
             "sops":many(conn,"SELECT d.id,d.current_version,d.status,d.created_by,d.created_at,d.updated_at,v.version,v.title,v.content,v.status AS version_status,v.authored_by,v.created_at AS version_created_at FROM sop_documents d JOIN sop_versions v ON v.sop_id=d.id WHERE d.workspace_id=? ORDER BY d.created_at,v.version",(workspace_id,)),
             "approvals":many(conn,"SELECT id,action,summary,status,requested_by,created_at,workflow_run_id,payload_sha256,expires_at,sop_id,sop_version FROM approvals WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "workflow_plans":many(conn,"SELECT id,created_by,source_preview_id,idempotency_key,payload_sha256,state,task_ids_json,created_at,updated_at FROM workflow_runs WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "automation_workflows":many(conn,"SELECT id,name,description,status,current_version,next_trigger_at,last_triggered_at,created_by,updated_by,created_at,updated_at FROM automation_workflows WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "automation_workflow_versions":many(conn,"SELECT v.id,v.workflow_id,v.version,v.trigger_type,v.trigger_config_json,v.conditions_json,v.actions_json,v.approval_policy,v.content_sha256,v.state,v.author_id,v.published_at,v.created_at,v.updated_at FROM automation_workflow_versions v JOIN automation_workflows w ON w.id=v.workflow_id WHERE w.workspace_id=? ORDER BY v.workflow_id,v.version",(workspace_id,)),
+            "automation_workflow_runs":many(conn,"SELECT id,workflow_id,workflow_version_id,requested_by,status,inputs_json,snapshot_json,payload_sha256,idempotency_key,reviewer_id,review_notes,reviewed_at,created_at,updated_at FROM automation_workflow_runs WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "automation_event_outbox":many(conn,"SELECT id,audit_event_id,workflow_version_id,workflow_name,event_type,status,attempts,available_at,last_error,created_at,processed_at FROM automation_event_outbox WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "audit_events":many(conn,"SELECT id,actor_id,event_type,details,created_at FROM audit_events WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
         }
         audit(conn,user["id"],ws["organization_id"],workspace_id,"workspace.exported",{"format":bundle["format"]})
