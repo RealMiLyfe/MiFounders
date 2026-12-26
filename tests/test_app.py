@@ -1946,6 +1946,38 @@ def test_automation_event_trigger_uses_audit_outbox_and_recovers_expired_claim(c
     assert len(client.get('/api/automation/runs',params={'workspace_id':wid}).json())==1
 
 
+
+def test_automation_dead_letter_event_can_be_requeued_by_workspace_owner(client):
+    from app.db import connect
+    from app.automation_engine import process_automation_events
+    wid=register(client)['workspace_id']
+    config={'workspace_id':wid,'name':'Project event','description':'React to project creation.',
+        'trigger_type':'event','trigger_config':{'event_type':'project.created'},'conditions':[],
+        'actions':[{'type':'request_approval','summary':'Review the newly created project workflow plan.'}],
+        'approval_policy':'always'}
+    created=client.post('/api/automation/workflows',json=config)
+    assert created.status_code==201,created.text
+    workflow_id=created.json()['id']
+    assert client.post(f'/api/automation/workflows/{workflow_id}/publish',params={'workspace_id':wid}).status_code==200
+    project=client.post('/api/projects',json={'workspace_id':wid,'name':'QA project event','description':'Trigger outbox'})
+    assert project.status_code==200,project.text
+    with connect() as db:
+        outbox=db.execute("SELECT id FROM automation_event_outbox WHERE workspace_id=? AND event_type='project.created'",(wid,)).fetchone()
+        assert outbox
+        db.execute("UPDATE automation_event_outbox SET status='dead_letter',attempts=5,last_error='RuntimeError' WHERE id=?",(outbox['id'],))
+    visible=client.get('/api/automation/events',params={'workspace_id':wid})
+    assert visible.status_code==200 and visible.json()[0]['status']=='dead_letter'
+    retry=client.post(f"/api/automation/events/{outbox['id']}/retry")
+    assert retry.status_code==200 and retry.json()['status']=='pending'
+    with connect() as db:
+        row=db.execute("SELECT status,attempts,last_error FROM automation_event_outbox WHERE id=?",(outbox['id'],)).fetchone()
+        assert row['status']=='pending' and row['attempts']==0 and row['last_error'] is None
+    result=process_automation_events(worker_id='dead-letter-recovery-test')
+    assert result['processed']==1 and result['runs_created']==1
+    run=client.get('/api/automation/runs',params={'workspace_id':wid}).json()[0]
+    assert run['status']=='awaiting_approval'
+    assert run['snapshot']['trigger_type']=='event'
+
 def test_automation_schedule_trigger_coalesces_due_tick_and_creates_approval_record(client):
     from app.db import connect
     from app.automation_engine import process_due_automation_schedules
