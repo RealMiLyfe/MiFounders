@@ -2242,6 +2242,48 @@ def test_dead_lettered_required_child_fails_waiting_parent(client,monkeypatch):
 
 
 
+def test_workspace_legal_hold_controls_are_audited_and_suspend_retention(client):
+    from app.db import one
+    owner=register(client,'retention-controls-owner@example.com')
+    user_id=client.get('/api/auth/me').json()['user']['id']
+    with connect() as db:
+        db.execute("INSERT INTO sessions(token_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)",
+            ('retention-controls-expired-session',user_id,'2000-01-01T00:00:00+00:00','1999-12-01T00:00:00+00:00'))
+    created=client.post(f"/api/workspaces/{owner['workspace_id']}/retention-holds",json={
+        'reason':'Litigation preservation hold','reference':'CASE-RET-2026'})
+    assert created.status_code==201,created.text
+    hold_id=created.json()['id']
+    assert created.json()['status']=='active'
+    listing=client.get(f"/api/workspaces/{owner['workspace_id']}/retention-holds")
+    assert listing.status_code==200
+    assert listing.json()['items'][0]['id']==hold_id and listing.json()['items'][0]['status']=='active'
+    assert listing.json()['policy']['audit_events']=='not deleted by ephemeral cleanup'
+    invalid=client.post(f"/api/workspaces/{owner['workspace_id']}/retention-holds",json={
+        'reason':'Invalid date range','starts_at':'2026-12-27T12:00:00','ends_at':'2026-12-26T12:00:00Z'})
+    assert invalid.status_code==422
+    cleanup=client.post('/api/admin/data-retention/run',params={'workspace_id':owner['workspace_id']})
+    assert cleanup.status_code==200 and cleanup.json()['held'] is True
+    with connect() as db:
+        assert one(db,"SELECT token_hash FROM sessions WHERE token_hash=?",('retention-controls-expired-session',)) is not None
+    with TestClient(app) as member:
+        register(member,'retention-controls-member@example.com')
+        with connect() as db:
+            member_id=one(db,"SELECT id FROM users WHERE email=?",('retention-controls-member@example.com',))['id']
+            org_id=one(db,"SELECT organization_id FROM workspaces WHERE id=?",(owner['workspace_id'],))['organization_id']
+            db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,?)",(member_id,org_id,'member'))
+        assert member.get(f"/api/workspaces/{owner['workspace_id']}/retention-holds").status_code==403
+    released=client.post(f"/api/workspaces/{owner['workspace_id']}/retention-holds/{hold_id}/release",json={'release_note':'Preservation period ended'})
+    assert released.status_code==200 and released.json()['status']=='released'
+    assert client.post(f"/api/workspaces/{owner['workspace_id']}/retention-holds/{hold_id}/release",json={}).status_code==409
+    cleanup=client.post('/api/admin/data-retention/run',params={'workspace_id':owner['workspace_id']})
+    assert cleanup.status_code==200 and cleanup.json()['held'] is False
+    with connect() as db:
+        assert one(db,"SELECT token_hash FROM sessions WHERE token_hash=?",('retention-controls-expired-session',)) is None
+    export=client.get(f"/api/workspaces/{owner['workspace_id']}/export").json()
+    assert len(export['workspace_retention_holds'])==1
+    audit_events=client.get('/api/audit',params={'workspace_id':owner['workspace_id']}).json()
+    assert {'workspace.retention_hold_created','workspace.retention_hold_released'} <= {item['event_type'] for item in audit_events}
+
 def test_ephemeral_data_retention_is_owner_only_and_preserves_audit_history(client):
     owner=register(client,"retention-owner@example.com")
     wid=owner["workspace_id"]
