@@ -1811,11 +1811,6 @@ def publish_sop(sop_id:str,user=Depends(get_user)):
         ws=member_workspace(conn,user["id"],row["workspace_id"]);owner_required(ws)
         if row["status"]=="archived": raise HTTPException(409,"Archived SOP cannot be published")
         raise HTTPException(409,"Direct publication is disabled; submit the current draft for independent review")
-        version=one(conn,"UPDATE sop_versions SET status='published' WHERE sop_id=? AND version=? AND status='draft' RETURNING version",(sop_id,row["current_version"]))
-        if not version: raise HTTPException(409,"Current SOP version is not a draft")
-        conn.execute("UPDATE sop_documents SET status='published',updated_at=? WHERE id=?",(now(),sop_id))
-        audit(conn,user["id"],ws["organization_id"],row["workspace_id"],"sop.published",{"sop_id":sop_id,"version":row["current_version"]})
-        return {"id":sop_id,"version":row["current_version"],"status":"published"}
 
 @app.post("/api/sops/{sop_id}/archive")
 def archive_sop(sop_id:str,user=Depends(get_user)):
