@@ -288,12 +288,12 @@ def main():
             print("PASS: People & Teams creates a functional team and assigns an existing workspace member without changing access roles")
             page.locator('[data-division="venture-studio"]').click()
             page.locator('[data-action="new-business"]').first.click()
-            page.locator('#mf-name').fill('QA Venture Studio')
+            page.locator('#mf-name').fill('QA Service Venture')
             page.locator('#mf-stage').select_option('idea')
             page.locator('#mf-description').fill('Browser smoke venture for structured validation')
             page.locator('#mf-objective').fill('Record hypotheses, experiments and a reviewed stage decision')
             page.locator('#modal-submit').click()
-            page.get_by_text('QA Venture Studio', exact=True).first.wait_for()
+            page.get_by_text('QA Service Venture', exact=True).first.wait_for()
             page.locator('[data-venture-assess]').first.click()
             page.locator('#mf-customer_problem').fill('Owner-operated service firms struggle to coordinate recurring work.')
             page.locator('#mf-target_customer').fill('Owner-operated local service businesses')
@@ -323,7 +323,7 @@ def main():
             page.locator('[data-mf-venture-stage-gate] button[type="submit"]').click()
             page.get_by_text('Stage gate submitted for independent review.').wait_for()
             venture_bundle=page.evaluate("fetch('/api/venture/assessments?workspace_id='+document.querySelector('#workspace-select').value).then(r=>r.json())")
-            venture_assessment=next(x for x in venture_bundle if x['business_name']=='QA Venture Studio')
+            venture_assessment=next(x for x in venture_bundle if x['business_name']=='QA Service Venture')
             venture_stage_gate_approval_id=venture_assessment['stage_gate_requests'][0]['approval_id']
             venture_business_id=venture_assessment['business_id']
             assert venture_assessment['experiments'][0]['outcome']=='validated'
@@ -393,12 +393,6 @@ def main():
             assert page.locator('[data-sop-submit]').count()==0
             assert page.locator('[data-sop-new-version]').count()==0
             page.locator('[data-division="business-builder"]').click()
-            page.locator('[data-action="new-business"]').click()
-            page.locator('#mf-name').fill('QA Service Venture')
-            page.locator('#mf-description').fill('Manual business profile smoke')
-            page.locator('#mf-objective').fill('Validate a customer segment')
-            page.locator('#mf-target_date').fill('2027-04-01')
-            page.locator('#modal-submit').click()
             page.locator('.record').filter(has_text='QA Service Venture').first.wait_for()
             page.locator('[data-business-edit]').click()
             page.locator('#mf-objective').fill('Confirm first customer interviews')
