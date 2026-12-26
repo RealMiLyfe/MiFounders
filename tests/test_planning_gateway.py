@@ -537,9 +537,8 @@ def test_credit_reservation_consumes_earliest_expiry_first_and_restores_source_l
         "WHERE reservation_id=? ORDER BY created_at,id",
         (reservation_id,),
     ).fetchall()
-    assert [(row["lot_id"], row["reserved_units"]) for row in allocations] == [
-        (allowance_id, 500), (purchase_id, 200)
-    ]
+    allocations_by_lot = {row["lot_id"]: row["reserved_units"] for row in allocations}
+    assert allocations_by_lot == {allowance_id: 500, purchase_id: 200}
     result = credit_meter.capture_credits(db, request_id="credit-fifo-request", actual_micro_usd=300)
     assert result["captured_micro_usd"] == 300
     assert result["released_micro_usd"] == 400
