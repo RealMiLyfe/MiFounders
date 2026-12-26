@@ -2142,3 +2142,71 @@ def test_admin_operations_summary_is_owner_only_and_payload_safe(client):
     outsider=register(client,"ops-outsider@example.com")
     denied=client.get("/api/admin/operations/summary",params={"workspace_id":wid})
     assert denied.status_code==404
+
+
+def test_marketing_campaign_lifecycle_requires_independent_review_and_is_audited(client):
+    from app.db import one
+    owner=register(client,"campaign-owner@example.com")
+    workspace_id=owner["workspace_id"]
+    created=client.post("/api/marketing/campaigns",json={
+        "workspace_id":workspace_id,"name":"Spring launch","objective":"Introduce the new service to local customers",
+        "audience":"Local small-business owners","channels":["website","social","social"],
+        "content_draft":"A draft announcement only","measurement_plan":"Track qualified inquiries"
+    })
+    assert created.status_code==201,created.text
+    campaign=created.json()
+    campaign_id=campaign["id"]
+    assert campaign["status"]=="draft" and campaign["channels"]==["website","social"]
+    assert client.get("/api/marketing/campaigns",params={"workspace_id":workspace_id}).json()[0]["id"]==campaign_id
+
+    submitted=client.post(f"/api/marketing/campaigns/{campaign_id}/submit",json={})
+    assert submitted.status_code==200 and submitted.json()["status"]=="in_review"
+    self_review=client.post(f"/api/marketing/campaigns/{campaign_id}/review",json={"decision":"approve","notes":"Looks good"})
+    assert self_review.status_code==403
+
+    with TestClient(app) as reviewer_client:
+        register(reviewer_client,"campaign-reviewer@example.com")
+        reviewer_id=reviewer_client.get("/api/auth/me").json()["user"]["id"]
+        with connect() as db:
+            workspace=one(db,"SELECT organization_id FROM workspaces WHERE id=?",(workspace_id,))
+            db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,?)",
+                       (reviewer_id,workspace["organization_id"],"admin"))
+        requested=reviewer_client.post(f"/api/marketing/campaigns/{campaign_id}/review",
+            json={"decision":"request_changes","notes":"Clarify the offer and audience scope"})
+        assert requested.status_code==200 and requested.json()["status"]=="changes_requested"
+        edited=client.patch(f"/api/marketing/campaigns/{campaign_id}",json={
+            "objective":"Introduce the new service to local independent businesses",
+            "content_draft":"Revised draft announcement"
+        })
+        assert edited.status_code==200 and edited.json()["status"]=="changes_requested"
+        assert edited.json()["content_draft"]=="Revised draft announcement"
+        assert client.post(f"/api/marketing/campaigns/{campaign_id}/submit",json={}).json()["status"]=="in_review"
+        approved=reviewer_client.post(f"/api/marketing/campaigns/{campaign_id}/review",
+            json={"decision":"approve","notes":"Approved for internal use"})
+        assert approved.status_code==200 and approved.json()["status"]=="approved"
+        assert approved.json()["reviewed_by"]==reviewer_id
+
+    archived=client.post(f"/api/marketing/campaigns/{campaign_id}/archive",json={})
+    assert archived.status_code==200 and archived.json()["status"]=="archived"
+    locked=client.patch(f"/api/marketing/campaigns/{campaign_id}",json={"name":"Changed after archive"})
+    assert locked.status_code==409
+    with connect() as db:
+        row=one(db,"SELECT status,reviewed_by,review_notes FROM marketing_campaigns WHERE id=?",(campaign_id,))
+        events=[item["event_type"] for item in db.execute(
+            "SELECT event_type FROM audit_events WHERE workspace_id=? AND event_type LIKE 'marketing.%' ORDER BY created_at",
+            (workspace_id,)).fetchall()]
+    assert row["status"]=="archived" and row["reviewed_by"]==reviewer_id
+    assert {"marketing.campaign_created","marketing.campaign_submitted","marketing.campaign_reviewed","marketing.campaign_archived"}<=set(events)
+
+
+def test_marketing_campaigns_are_workspace_isolated_and_validate_channels(client):
+    owner=register(client,"campaign-isolation-owner@example.com")
+    workspace_id=owner["workspace_id"]
+    outsider=register(client,"campaign-isolation-outsider@example.com")
+    denied=client.get("/api/marketing/campaigns",params={"workspace_id":workspace_id})
+    assert denied.status_code==404
+    invalid=client.post("/api/marketing/campaigns",json={
+        "workspace_id":outsider["workspace_id"],"name":"Invalid channel","objective":"Test a channel outside the allowlist",
+        "channels":["private_message"]
+    })
+    assert invalid.status_code==422
