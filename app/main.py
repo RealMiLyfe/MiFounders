@@ -926,7 +926,7 @@ def create_automation_workflow(body:AutomationWorkflowIn,user=Depends(get_user))
         conn.execute("""INSERT INTO automation_workflows(id,workspace_id,name,description,status,current_version,created_by,updated_by,created_at,updated_at)
             VALUES(?,?,?,?,'draft',1,?,?,?,?)""",(workflow_id,body.workspace_id,content["name"],content["description"],user["id"],user["id"],stamp,stamp))
         conn.execute("""INSERT INTO automation_workflow_versions(id,workflow_id,version,trigger_type,trigger_config_json,conditions_json,actions_json,approval_policy,content_sha256,state,author_id,created_at,updated_at)
-            VALUES(?,?,1,'manual','{}',?,?,?,?,?,'draft',?,?,?)""",(version_id,workflow_id,json.dumps(content["conditions"],sort_keys=True),json.dumps(content["actions"],sort_keys=True),content["approval_policy"],content["content_sha256"],user["id"],stamp,stamp))
+            VALUES(?,?,1,'manual','{}',?,?,?,?,'draft',?,?,?)""",(version_id,workflow_id,json.dumps(content["conditions"],sort_keys=True),json.dumps(content["actions"],sort_keys=True),content["approval_policy"],content["content_sha256"],user["id"],stamp,stamp))
         audit(conn,user["id"],ws["organization_id"],body.workspace_id,"automation.workflow_created",{"workflow_id":workflow_id,"version":1,"content_sha256":content["content_sha256"]})
         return {"id":workflow_id,"version_id":version_id,"version":1,"status":"draft","content_sha256":content["content_sha256"],"execution_enabled":False}
 
@@ -957,7 +957,7 @@ def create_automation_workflow_version(workflow_id:str,body:AutomationWorkflowIn
         if current and current["state"]=="draft": raise HTTPException(409,"Finish or publish the current draft before creating another version.")
         version=int(workflow["current_version"])+1; version_id=uid(); stamp=now()
         conn.execute("""INSERT INTO automation_workflow_versions(id,workflow_id,version,trigger_type,trigger_config_json,conditions_json,actions_json,approval_policy,content_sha256,state,author_id,created_at,updated_at)
-            VALUES(?,?,?,'manual','{}',?,?,?,?,?,'draft',?,?,?)""",(version_id,workflow_id,version,json.dumps(content["conditions"],sort_keys=True),json.dumps(content["actions"],sort_keys=True),content["approval_policy"],content["content_sha256"],user["id"],stamp,stamp))
+            VALUES(?,?,?,'manual','{}',?,?,?,?,'draft',?,?,?)""",(version_id,workflow_id,version,json.dumps(content["conditions"],sort_keys=True),json.dumps(content["actions"],sort_keys=True),content["approval_policy"],content["content_sha256"],user["id"],stamp,stamp))
         conn.execute("UPDATE automation_workflows SET name=?,description=?,status='draft',current_version=?,updated_by=?,updated_at=? WHERE id=?",(content["name"],content["description"],version,user["id"],stamp,workflow_id))
         audit(conn,user["id"],ws["organization_id"],body.workspace_id,"automation.workflow_version_created",{"workflow_id":workflow_id,"version":version,"content_sha256":content["content_sha256"]})
         return {"id":workflow_id,"version_id":version_id,"version":version,"status":"draft","content_sha256":content["content_sha256"],"execution_enabled":False}
