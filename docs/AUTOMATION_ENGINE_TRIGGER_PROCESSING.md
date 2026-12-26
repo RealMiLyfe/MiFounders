@@ -7,10 +7,10 @@
 
 ## Event outbox and recovery
 - The existing audit helper is the source of event truth; no second event bus is introduced.
-- Only allowlisted audit events for workspaces with a published event-trigger workflow are copied into `automation_event_outbox`.
+- Only allowlisted audit events are copied into `automation_event_outbox` when a matching published event subscription exists. Each outbox row captures the exact workflow-version ID and workflow name that subscribed at event time; later edits or publication of a new version do not rewrite pending event work.
 - Outbox processing uses atomic claims, worker identity, lease expiry, bounded retry/backoff and dead-letter status after five attempts.
 - An expired processing lease is reclaimable. Run insertion and marking the outbox item processed happen in one database transaction, so a crash cannot commit one without the other.
-- Each event/workflow/version combination has a deterministic idempotency key.
+- Each event/workflow-version combination has a deterministic idempotency key. The outbox row and run snapshot retain the original version even if it is superseded before delivery.
 - Event inputs contain only event metadata and explicitly allowlisted record identifiers/stage values; no contact details or full record payloads are forwarded.
 
 ## Schedule semantics
