@@ -1275,6 +1275,7 @@ def create_marketing_campaign(body: MarketingCampaignIn,user=Depends(get_user)):
 def update_marketing_campaign(campaign_id:str,body:MarketingCampaignUpdate,user=Depends(get_user)):
     fields=body.model_dump(exclude_unset=True)
     if not fields: raise HTTPException(422,"At least one campaign field is required")
+    if any(value is None for value in fields.values()): raise HTTPException(422,"Campaign fields cannot be null; use an empty string to clear optional text")
     with connect() as conn:
         row=one(conn,"SELECT * FROM marketing_campaigns WHERE id=?",(campaign_id,))
         if not row: raise HTTPException(404,"Campaign not found")
