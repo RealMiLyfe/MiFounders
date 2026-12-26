@@ -29,6 +29,8 @@
 - `GET /api/automation/runs?workspace_id=...`
 - `POST /api/automation/runs/{run_id}/review`
 - `POST /api/automation/runs/{run_id}/cancel`
+- `GET /api/automation/events?workspace_id=...` (workspace-scoped outbox status)
+- `POST /api/automation/events/{outbox_id}/retry` (owner/admin dead-letter requeue)
 
 ## Next release boundary
 A subsequent implementation may add separately allowlisted internal action execution adapters, idempotent action receipts, and execution-result recovery. Each adapter must be separately reviewed and tested. This release intentionally creates approval records only and does not execute actions.
