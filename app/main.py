@@ -1308,9 +1308,9 @@ def submit_marketing_campaign(campaign_id:str,user=Depends(get_user)):
         if row["status"] not in ("draft","changes_requested"):
             raise HTTPException(409,"Only a draft or changes-requested campaign can be submitted")
         stamp=now()
-        conn.execute("""UPDATE marketing_campaigns SET status='in_review',submitted_at=?,reviewed_by=NULL,
+        conn.execute("""UPDATE marketing_campaigns SET status='in_review',submitted_at=?,submitted_by=?,reviewed_by=NULL,
           reviewed_at=NULL,review_notes='',updated_by=?,updated_at=? WHERE id=?""",
-          (stamp,user["id"],stamp,campaign_id))
+          (stamp,user["id"],user["id"],stamp,campaign_id))
         audit(conn,user["id"],ws["organization_id"],row["workspace_id"],"marketing.campaign_submitted",
               {"campaign_id":campaign_id})
         return {"id":campaign_id,"status":"in_review","submitted_at":stamp}
@@ -1322,7 +1322,7 @@ def review_marketing_campaign(campaign_id:str,body:MarketingCampaignReviewIn,use
         if not row: raise HTTPException(404,"Campaign not found")
         ws=member_workspace(conn,user["id"],row["workspace_id"]); owner_required(ws)
         if row["status"]!="in_review": raise HTTPException(409,"Campaign is not awaiting review")
-        if row["created_by"]==user["id"]: raise HTTPException(403,"The campaign requester cannot review their own campaign")
+        if row["created_by"]==user["id"] or row["submitted_by"]==user["id"]: raise HTTPException(403,"The campaign creator or requester cannot review their own campaign")
         if body.decision=="request_changes" and not body.notes.strip():
             raise HTTPException(422,"Review notes are required when requesting changes")
         stamp=now(); status="approved" if body.decision=="approve" else "changes_requested"
