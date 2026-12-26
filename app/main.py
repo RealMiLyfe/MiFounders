@@ -1208,7 +1208,7 @@ def export_workspace(workspace_id:str,user=Depends(get_user)):
             "opportunities":many(conn,"SELECT id,contact_id,name,stage,estimated_value_cents,currency,expected_close_date,notes,created_by,created_at,updated_at FROM opportunities WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "projects":many(conn,"SELECT id,name,description,status,owner_user_id,due_date,created_by,created_at,updated_at FROM projects WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "sops":many(conn,"SELECT d.id,d.current_version,d.status,d.created_by,d.created_at,d.updated_at,v.version,v.title,v.content,v.status AS version_status,v.authored_by,v.created_at AS version_created_at FROM sop_documents d JOIN sop_versions v ON v.sop_id=d.id WHERE d.workspace_id=? ORDER BY d.created_at,v.version",(workspace_id,)),
-            "approvals":many(conn,"SELECT id,action,summary,status,requested_by,created_at,workflow_run_id,payload_sha256,expires_at FROM approvals WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "approvals":many(conn,"SELECT id,action,summary,status,requested_by,created_at,workflow_run_id,payload_sha256,expires_at,sop_id,sop_version FROM approvals WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "workflow_plans":many(conn,"SELECT id,created_by,source_preview_id,idempotency_key,payload_sha256,state,task_ids_json,created_at,updated_at FROM workflow_runs WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "audit_events":many(conn,"SELECT id,actor_id,event_type,details,created_at FROM audit_events WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
         }
@@ -1750,7 +1750,7 @@ def list_project_history(project_id:str,user=Depends(get_user)):
 def list_sops(workspace_id:str,user=Depends(get_user)):
     with connect() as conn:
         member_workspace(conn,user["id"],workspace_id)
-        return many(conn,"SELECT d.id,d.workspace_id,d.current_version,d.status,d.created_by,d.created_at,d.updated_at,v.title,v.content,v.authored_by,v.created_at AS version_created_at FROM sop_documents d JOIN sop_versions v ON v.sop_id=d.id AND v.version=d.current_version WHERE d.workspace_id=? ORDER BY d.updated_at DESC",(workspace_id,))
+        return many(conn,"SELECT d.id,d.workspace_id,d.current_version,CASE WHEN EXISTS(SELECT 1 FROM approvals a WHERE a.sop_id=d.id AND a.sop_version=d.current_version AND a.action='sop.publish' AND a.status='pending') THEN 'in_review' ELSE d.status END AS status,(SELECT a.id FROM approvals a WHERE a.sop_id=d.id AND a.sop_version=d.current_version AND a.action='sop.publish' AND a.status='pending' ORDER BY a.created_at DESC LIMIT 1) AS pending_approval_id,d.created_by,d.created_at,d.updated_at,v.title,v.content,v.authored_by,v.created_at AS version_created_at FROM sop_documents d JOIN sop_versions v ON v.sop_id=d.id AND v.version=d.current_version WHERE d.workspace_id=? ORDER BY d.updated_at DESC",(workspace_id,))
 
 @app.post("/api/sops",status_code=201)
 def create_sop(body:SOPIn,user=Depends(get_user)):
@@ -1777,12 +1777,31 @@ def create_sop_version(sop_id:str,body:SOPVersionIn,user=Depends(get_user)):
         if not row: raise HTTPException(404,"SOP not found")
         ws=member_workspace(conn,user["id"],row["workspace_id"]);owner_required(ws)
         if row["status"]=="archived": raise HTTPException(409,"Archived SOP cannot receive new versions")
+        if one(conn,"SELECT id FROM approvals WHERE sop_id=? AND action='sop.publish' AND status='pending'",(sop_id,)): raise HTTPException(409,"Procedure is locked while publication review is pending")
         changed=one(conn,"UPDATE sop_documents SET current_version=current_version+1,status='draft',updated_at=? WHERE id=? AND current_version=? RETURNING current_version",(now(),sop_id,row["current_version"]))
         if not changed: raise HTTPException(409,"SOP changed concurrently; reload the version history")
         version=changed["current_version"];stamp=now()
         conn.execute("INSERT INTO sop_versions(sop_id,version,title,content,status,authored_by,created_at) VALUES(?,?,?,?,'draft',?,?)",(sop_id,version,body.title.strip(),body.content.strip(),user["id"],stamp))
         audit(conn,user["id"],ws["organization_id"],row["workspace_id"],"sop.version_created",{"sop_id":sop_id,"version":version})
         return {"id":sop_id,"current_version":version,"status":"draft","title":body.title.strip(),"created_at":stamp}
+
+@app.post("/api/sops/{sop_id}/submit")
+def submit_sop_for_review(sop_id:str,user=Depends(get_user)):
+    with connect() as conn:
+        row=one(conn,"SELECT d.*,w.organization_id,v.title,v.content,v.status AS version_status FROM sop_documents d JOIN workspaces w ON w.id=d.workspace_id JOIN sop_versions v ON v.sop_id=d.id AND v.version=d.current_version WHERE d.id=?",(sop_id,))
+        if not row: raise HTTPException(404,"SOP not found")
+        ws=member_workspace(conn,user["id"],row["workspace_id"]); owner_required(ws)
+        if row["status"]=="archived": raise HTTPException(409,"Archived SOP cannot be submitted")
+        if row["version_status"]!="draft": raise HTTPException(409,"Only a draft SOP version can be submitted")
+        if one(conn,"SELECT id FROM approvals WHERE sop_id=? AND sop_version=? AND action='sop.publish' AND status='pending'",(sop_id,row["current_version"])):
+            raise HTTPException(409,"This SOP version is already awaiting review")
+        digest=hashlib.sha256(json.dumps({"sop_id":sop_id,"version":row["current_version"],"title":row["title"],"content":row["content"]},sort_keys=True,separators=(",",":")).encode()).hexdigest()
+        approval_id=uid(); stamp=now()
+        summary=f"Publish procedure: {row['title']} (version {row['current_version']})"
+        conn.execute("INSERT INTO approvals(id,workspace_id,action,summary,status,requested_by,reviewed_by,created_at,reviewed_at,payload_sha256,sop_id,sop_version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+          (approval_id,row["workspace_id"],"sop.publish",summary,"pending",user["id"],None,stamp,None,digest,sop_id,row["current_version"]))
+        audit(conn,user["id"],row["organization_id"],row["workspace_id"],"sop.submitted_for_review",{"sop_id":sop_id,"version":row["current_version"],"approval_id":approval_id,"payload_sha256":digest})
+        return {"id":sop_id,"version":row["current_version"],"approval_id":approval_id,"status":"in_review","payload_sha256":digest}
 
 @app.post("/api/sops/{sop_id}/publish")
 def publish_sop(sop_id:str,user=Depends(get_user)):
@@ -1791,6 +1810,7 @@ def publish_sop(sop_id:str,user=Depends(get_user)):
         if not row: raise HTTPException(404,"SOP not found")
         ws=member_workspace(conn,user["id"],row["workspace_id"]);owner_required(ws)
         if row["status"]=="archived": raise HTTPException(409,"Archived SOP cannot be published")
+        raise HTTPException(409,"Direct publication is disabled; submit the current draft for independent review")
         version=one(conn,"UPDATE sop_versions SET status='published' WHERE sop_id=? AND version=? AND status='draft' RETURNING version",(sop_id,row["current_version"]))
         if not version: raise HTTPException(409,"Current SOP version is not a draft")
         conn.execute("UPDATE sop_documents SET status='published',updated_at=? WHERE id=?",(now(),sop_id))
@@ -1803,6 +1823,7 @@ def archive_sop(sop_id:str,user=Depends(get_user)):
         row=one(conn,"SELECT d.*,w.organization_id FROM sop_documents d JOIN workspaces w ON w.id=d.workspace_id WHERE d.id=?",(sop_id,))
         if not row: raise HTTPException(404,"SOP not found")
         ws=member_workspace(conn,user["id"],row["workspace_id"]);owner_required(ws)
+        if one(conn,"SELECT id FROM approvals WHERE sop_id=? AND action='sop.publish' AND status='pending'",(sop_id,)): raise HTTPException(409,"Procedure cannot be archived while publication review is pending")
         conn.execute("UPDATE sop_versions SET status='archived' WHERE sop_id=? AND version=? AND status='draft'",(sop_id,row["current_version"]))
         conn.execute("UPDATE sop_documents SET status='archived',updated_at=? WHERE id=?",(now(),sop_id))
         audit(conn,user["id"],ws["organization_id"],row["workspace_id"],"sop.archived",{"sop_id":sop_id,"version":row["current_version"]})
@@ -2316,10 +2337,22 @@ def review_approval(approval_id:str,body:ApprovalUpdate,user=Depends(get_user)):
         if row["workflow_run_id"]:
             run=one(conn,"SELECT state,payload_sha256 FROM workflow_runs WHERE id=? AND workspace_id=?",(row["workflow_run_id"],row["workspace_id"]))
             if not run or run["payload_sha256"]!=row["payload_sha256"] or run["state"]!="planned": raise HTTPException(409,"The approved payload changed or its plan is no longer pending")
+        sop_to_publish=None
+        if row["action"]=="sop.publish":
+            sop_to_publish=one(conn,"SELECT d.id,d.workspace_id,d.current_version,d.status,v.title,v.content,v.status AS version_status FROM sop_documents d JOIN sop_versions v ON v.sop_id=d.id AND v.version=d.current_version WHERE d.id=? AND d.workspace_id=?",(row["sop_id"],row["workspace_id"]))
+            if not sop_to_publish or row["sop_version"]!=sop_to_publish["current_version"] or sop_to_publish["status"]=="archived" or sop_to_publish["version_status"]!="draft": raise HTTPException(409,"The submitted procedure version changed or is no longer publishable")
+            digest=hashlib.sha256(json.dumps({"sop_id":row["sop_id"],"version":row["sop_version"],"title":sop_to_publish["title"],"content":sop_to_publish["content"]},sort_keys=True,separators=(",",":")).encode()).hexdigest()
+            if not row["payload_sha256"] or digest!=row["payload_sha256"]: raise HTTPException(409,"The submitted procedure content changed; create a new review request")
         changed=one(conn,"UPDATE approvals SET status=?,reviewed_by=?,reviewed_at=? WHERE id=? AND status='pending' AND (expires_at IS NULL OR expires_at>?) RETURNING id",(body.status,user["id"],stamp,approval_id,stamp))
         if not changed: raise HTTPException(409,"Approval expired or was reviewed concurrently")
+        if sop_to_publish and body.status=="approved":
+            conn.execute("UPDATE sop_versions SET status='published' WHERE sop_id=? AND version=? AND status='draft'",(row["sop_id"],row["sop_version"]))
+            conn.execute("UPDATE sop_documents SET status='published',updated_at=? WHERE id=?",(stamp,row["sop_id"]))
+            audit(conn,user["id"],row["organization_id"],row["workspace_id"],"sop.published",{"sop_id":row["sop_id"],"version":row["sop_version"],"approval_id":approval_id})
+        elif sop_to_publish and body.status=="rejected":
+            audit(conn,user["id"],row["organization_id"],row["workspace_id"],"sop.publication_rejected",{"sop_id":row["sop_id"],"version":row["sop_version"],"approval_id":approval_id})
         audit(conn,user["id"],row["organization_id"],row["workspace_id"],"approval.reviewed",{"approval_id":approval_id,"status":body.status,"workflow_run_id":row["workflow_run_id"],"payload_sha256":row["payload_sha256"]})
-        return {"id":approval_id,"status":body.status,"payload_sha256":row["payload_sha256"],"expires_at":row["expires_at"],"note":"Review decision recorded only. No external action was performed."}
+        return {"id":approval_id,"status":body.status,"payload_sha256":row["payload_sha256"],"expires_at":row["expires_at"],"published_sop_id":row["sop_id"] if sop_to_publish and body.status=="approved" else None,"note":"Review decision recorded. SOP publication occurs only after an independent approval; no external action was performed."}
 
 @app.get("/api/audit")
 def audit_events(workspace_id:str,user=Depends(get_user)):
