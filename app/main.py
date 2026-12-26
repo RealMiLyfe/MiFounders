@@ -892,7 +892,7 @@ def _automation_normalize(body: AutomationWorkflowIn):
             actions.append({"type":kind,"summary":summary.strip()})
         else:
             raise HTTPException(422,"Action type is not in the reviewed internal action catalog.")
-    content={"name":body.name.strip(),"description":body.description.strip(),"trigger_type":"manual",
+    content={"name":body.name.strip(),"description":body.description.strip(),"trigger_type":body.trigger_type,
         "trigger_config":trigger_config,"conditions":conditions,"actions":actions,"approval_policy":"always"}
     encoded=json.dumps(content,sort_keys=True,separators=(",",":"),ensure_ascii=False)
     if len(encoded)>16000: raise HTTPException(422,"Workflow definition is too large.")
