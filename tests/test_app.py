@@ -451,7 +451,7 @@ def test_migrations_are_versioned(client):
     from app.db import connect, many, DATABASE_URL
     with connect() as db:
         versions=many(db,'SELECT version FROM schema_migrations ORDER BY version')
-        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps','0023_whop_payout_fee_and_net_fields','0024_whop_withdrawal_fee_type','0025_whop_payout_workspace_allocations','0026_ai_credit_usage_reservations','0027_verified_provider_model_ids_and_prices','0028_current_anthropic_model_aliases','0029_ai_agent_model_outputs','0030_ai_credit_lots_and_expiry','0031_agent_worker_heartbeats','0032_monetization_revenue_events','0033_current_provider_catalog_refresh','0034_correct_openai_standard_model_and_price','0035_agent_capability_matrix','0036_agent_job_delegation','0037_daily_retention_lease','0038_workspace_retention_holds','0039_marketing_campaign_lifecycle','0040_workspace_teams','0041_venture_validation_assessments','0042_business_operating_blueprints','0043_sop_publication_approvals','0044_venture_experiments_and_stage_gates','0045_sales_growth_pipeline_activity']
+        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps','0023_whop_payout_fee_and_net_fields','0024_whop_withdrawal_fee_type','0025_whop_payout_workspace_allocations','0026_ai_credit_usage_reservations','0027_verified_provider_model_ids_and_prices','0028_current_anthropic_model_aliases','0029_ai_agent_model_outputs','0030_ai_credit_lots_and_expiry','0031_agent_worker_heartbeats','0032_monetization_revenue_events','0033_current_provider_catalog_refresh','0034_correct_openai_standard_model_and_price','0035_agent_capability_matrix','0036_agent_job_delegation','0037_daily_retention_lease','0038_workspace_retention_holds','0039_marketing_campaign_lifecycle','0040_workspace_teams','0041_venture_validation_assessments','0042_business_operating_blueprints','0043_sop_publication_approvals','0044_venture_experiments_and_stage_gates','0045_sales_growth_pipeline_activity','0046_automation_workflow_builder']
         if DATABASE_URL.startswith(("postgresql://", "postgres://")):
             table= db.execute("SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='auth_rate_limits'").fetchone()
         else:
@@ -1797,6 +1797,99 @@ def test_founder_workflow_dispatches_approved_specialist_plan(client,monkeypatch
     parent=complete_job(wid,job['id'],worker_id='orchestrator-worker',result=result)
     assert parent['status']=='queued' and parent['waiting_for_children']==1
 
+
+
+def test_automation_workflow_builder_versions_conditions_and_approval_are_governed(client):
+    from app.db import connect
+    from fastapi.testclient import TestClient
+    wid=register(client)['workspace_id']
+    config={
+        'workspace_id':wid,'name':'New customer intake','description':'Draft an internal intake task after qualification.',
+        'trigger_type':'manual','trigger_config':{},
+        'conditions':[{'field':'input.priority','operator':'equals','value':'high'}],
+        'actions':[{'type':'draft_task','title':'Review new customer intake','description':'Prepare a founder review.','division_id':'sales-growth'},
+                   {'type':'request_approval','summary':'Review the proposed intake follow-up.'}],
+        'approval_policy':'always'
+    }
+    created=client.post('/api/automation/workflows',json=config)
+    assert created.status_code==201,created.text
+    workflow_id=created.json()['id']
+    assert created.json()['execution_enabled'] is False
+    assert client.get('/api/automation/workflows',params={'workspace_id':wid}).json()[0]['version_state']=='draft'
+    before=client.get('/api/tasks',params={'workspace_id':wid}).json()
+    premature=client.post(f'/api/automation/workflows/{workflow_id}/runs',json={'workspace_id':wid,'inputs':{'priority':'high'}})
+    assert premature.status_code==409
+    published=client.post(f'/api/automation/workflows/{workflow_id}/publish',params={'workspace_id':wid})
+    assert published.status_code==200 and published.json()['status']=='published'
+    skipped=client.post(f'/api/automation/workflows/{workflow_id}/runs',json={'workspace_id':wid,'inputs':{'priority':'low'}})
+    assert skipped.status_code==201 and skipped.json()['status']=='skipped_condition'
+    run=client.post(f'/api/automation/workflows/{workflow_id}/runs',headers={'Idempotency-Key':'intake-run-001'},
+                    json={'workspace_id':wid,'inputs':{'priority':'high'}})
+    assert run.status_code==201,run.text
+    run_id=run.json()['id']
+    assert run.json()['status']=='awaiting_approval' and run.json()['approval_required'] is True
+    replay=client.post(f'/api/automation/workflows/{workflow_id}/runs',headers={'Idempotency-Key':'intake-run-001'},
+                       json={'workspace_id':wid,'inputs':{'priority':'high'}})
+    assert replay.status_code==201 and replay.json()['idempotent_replay'] is True
+    conflict=client.post(f'/api/automation/workflows/{workflow_id}/runs',headers={'Idempotency-Key':'intake-run-001'},
+                         json={'workspace_id':wid,'inputs':{'priority':'normal'}})
+    assert conflict.status_code==409
+    self_review=client.post(f'/api/automation/runs/{run_id}/review',json={'decision':'approve','notes':'Self approval'})
+    assert self_review.status_code==403
+    reviewer=TestClient(app)
+    register(reviewer,'automation-reviewer@example.com')
+    reviewer_id=reviewer.get('/api/auth/me').json()['user']['id']
+    with connect() as db:
+        org=db.execute('SELECT organization_id FROM workspaces WHERE id=?',(wid,)).fetchone()['organization_id']
+        db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,'admin')",(reviewer_id,org))
+    approved=reviewer.post(f'/api/automation/runs/{run_id}/review',json={'decision':'approve','notes':'Reviewed exact workflow snapshot.'})
+    assert approved.status_code==200,approved.text
+    assert approved.json()['status']=='approved_not_executed'
+    assert approved.json()['execution_enabled'] is False
+    after=client.get('/api/tasks',params={'workspace_id':wid}).json()
+    assert len(after)==len(before),'Approval must not execute the configured draft-task action.'
+    runs=client.get('/api/automation/runs',params={'workspace_id':wid})
+    assert runs.status_code==200
+    statuses={item['id']:item['status'] for item in runs.json()}
+    assert statuses[run_id]=='approved_not_executed'
+    assert statuses[skipped.json()['id']]=='skipped_condition'
+
+
+def test_automation_workflow_new_version_supersedes_prior_without_changing_run_snapshot(client):
+    wid=register(client)['workspace_id']
+    config={'workspace_id':wid,'name':'Weekly operations review','description':'First version',
+        'trigger_type':'manual','conditions':[],
+        'actions':[{'type':'draft_task','title':'Review weekly operations','description':'','division_id':'operations-center'}],
+        'approval_policy':'always'}
+    created=client.post('/api/automation/workflows',json=config)
+    assert created.status_code==201,created.text
+    workflow_id=created.json()['id']
+    assert client.post(f'/api/automation/workflows/{workflow_id}/publish',params={'workspace_id':wid}).status_code==200
+    run=client.post(f'/api/automation/workflows/{workflow_id}/runs',json={'workspace_id':wid,'inputs':{}})
+    assert run.status_code==201
+    changed={**config,'description':'Revised version','actions':[{'type':'draft_task','title':'Review revised operations','description':'Updated plan only.','division_id':'operations-center'}]}
+    version=client.post(f'/api/automation/workflows/{workflow_id}/versions',json=changed)
+    assert version.status_code==201 and version.json()['version']==2
+    assert client.post(f'/api/automation/workflows/{workflow_id}/publish',params={'workspace_id':wid}).status_code==200
+    history=client.get(f'/api/automation/workflows/{workflow_id}/versions',params={'workspace_id':wid})
+    assert history.status_code==200
+    assert [item['state'] for item in history.json()]==['published','superseded']
+    run_after=client.get('/api/automation/runs',params={'workspace_id':wid}).json()
+    saved=next(item for item in run_after if item['id']==run.json()['id'])
+    assert saved['snapshot']['version']==1
+    assert saved['snapshot']['actions'][0]['title']=='Review weekly operations'
+
+
+def test_automation_workflow_rejects_unreviewed_actions_and_isolates_workspaces(client):
+    wid=register(client)['workspace_id']
+    invalid={'workspace_id':wid,'name':'Unsafe automation','trigger_type':'manual','conditions':[],
+        'actions':[{'type':'run_shell','command':'echo no'}],'approval_policy':'always'}
+    assert client.post('/api/automation/workflows',json=invalid).status_code==422
+    other=TestClient(app)
+    other_wid=register(other,'automation-outsider@example.com')['workspace_id']
+    response=other.get('/api/automation/workflows',params={'workspace_id':wid})
+    assert response.status_code==404
+    assert client.get('/api/automation/workflows',params={'workspace_id':other_wid}).status_code==404
 
 def test_division_specialist_plans_are_generated_for_all_twelve_divisions(client):
     from app.division_workflows import DIVISION_WORKFLOWS
