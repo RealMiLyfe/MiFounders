@@ -196,6 +196,27 @@ def test_task_command_requires_confirmation_and_creates_idempotent_durable_plan(
     assert client.patch(f'/api/tasks/{task_id}',json={'status':'done'}).status_code==200
     assert client.get('/api/dashboard',params={'workspace_id':wid}).json()['stats']['completed_tasks']==1
 
+def test_intelligence_analytics_is_workspace_scoped_and_excludes_financial_claims(client):
+    wid=register(client)['workspace_id']
+    business=client.post('/api/businesses',json={'workspace_id':wid,'name':'Analytics venture','stage':'validating'})
+    assert business.status_code==200
+    task=client.post('/api/tasks',json={'workspace_id':wid,'title':'Overdue analytics task','due_date':'2020-01-01'})
+    assert task.status_code==200
+    overview=client.get('/api/analytics/overview',params={'workspace_id':wid})
+    assert overview.status_code==200,overview.text
+    data=overview.json()
+    assert data['totals']['businesses']==1
+    assert data['totals']['tasks']==1 and data['totals']['open_tasks']==1
+    assert data['attention']['overdue_tasks']==1
+    assert {'label':'validating','count':1} in data['breakdowns']['business_stages']
+    assert data['data_quality']['opportunity_values']=='excluded'
+    assert data['data_quality']['financial_performance']=='not_provided'
+    with TestClient(app) as outsider:
+        register(outsider,'analytics-outsider@example.com')
+        assert outsider.get('/api/analytics/overview',params={'workspace_id':wid}).status_code==404
+    assert client.get('/api/analytics/overview',params={'workspace_id':'not-a-workspace'}).status_code==404
+
+
 def test_businesses_and_agent_lifecycle(client):
     wid=register(client)['workspace_id']
     b=client.post('/api/businesses',json={'workspace_id':wid,'name':'Brightside Cleaning','stage':'idea','description':'Local service venture','objective':'Validate demand'})
