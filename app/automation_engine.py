@@ -56,20 +56,26 @@ def _matches(conditions, inputs):
 
 
 def enqueue_audit_event(conn, event_id, workspace_id, event_type, created_at):
-    """Copy only allowlisted event pointers into an outbox when a subscriber exists."""
+    """Snapshot every matching published event subscription into the durable outbox."""
     if not workspace_id or event_type not in AUTOMATION_TRIGGER_EVENT_TYPES:
-        return False
-    subscriber = one(conn, """SELECT v.id FROM automation_workflows w
+        return 0
+    subscribers = many(conn, """SELECT w.id,w.name,v.id AS version_id,v.trigger_config_json
+        FROM automation_workflows w
         JOIN automation_workflow_versions v ON v.workflow_id=w.id AND v.version=w.current_version
         WHERE w.workspace_id=? AND w.status='published' AND v.state='published'
-          AND v.trigger_type='event' LIMIT 1""", (workspace_id,))
-    if not subscriber:
-        return False
-    conn.execute("""INSERT INTO automation_event_outbox
-        (id,audit_event_id,workspace_id,event_type,status,attempts,available_at,created_at)
-        VALUES(?,?,?,?,'pending',0,?,?)""",
-        (_uid(), event_id, workspace_id, event_type, created_at, created_at))
-    return True
+          AND v.trigger_type='event' ORDER BY w.id,v.id""", (workspace_id,))
+    enqueued = 0
+    for subscriber in subscribers:
+        config = json.loads(subscriber["trigger_config_json"])
+        if config.get("event_type") != event_type:
+            continue
+        conn.execute("""INSERT INTO automation_event_outbox
+            (id,audit_event_id,workflow_version_id,workflow_name,workspace_id,event_type,status,attempts,available_at,created_at)
+            VALUES(?,?,?,?,?,?,'pending',0,?,?)""",
+            (_uid(), event_id, subscriber["version_id"], subscriber["name"], workspace_id,
+             event_type, created_at, created_at))
+        enqueued += 1
+    return enqueued
 
 
 def _insert_run(conn, workflow, version, inputs, requested_by, idempotency_key):
@@ -140,9 +146,17 @@ def process_automation_events(*, worker_id, limit=25, lease_seconds=60):
         try:
             event_created = event_skipped = 0
             with connect() as conn:
-                outbox = one(conn, """SELECT o.*,e.actor_id,e.created_at AS event_created_at,e.details
-                    FROM automation_event_outbox o JOIN audit_events e ON e.id=o.audit_event_id
-                    WHERE o.id=? AND o.status='processing' AND o.claimed_by=?""", (outbox_id, worker_id))
+                outbox = one(conn, """SELECT o.*,e.actor_id,e.created_at AS event_created_at,e.details,
+                    w.id AS workflow_id,w.workspace_id,w.created_by,ws.organization_id,
+                    v.id AS version_id,v.version,v.trigger_type,v.trigger_config_json,v.conditions_json,
+                    v.actions_json,v.approval_policy,v.content_sha256
+                    FROM automation_event_outbox o
+                    JOIN audit_events e ON e.id=o.audit_event_id
+                    JOIN automation_workflow_versions v ON v.id=o.workflow_version_id
+                    JOIN automation_workflows w ON w.id=v.workflow_id
+                    JOIN workspaces ws ON ws.id=w.workspace_id
+                    WHERE o.id=? AND o.status='processing' AND o.claimed_by=?
+                      AND v.state IN ('published','superseded')""", (outbox_id, worker_id))
                 if not outbox:
                     continue
                 details = json.loads(outbox["details"] or "{}")
@@ -151,27 +165,17 @@ def process_automation_events(*, worker_id, limit=25, lease_seconds=60):
                 for field in EVENT_INPUT_FIELDS.get(outbox["event_type"], ()):
                     if field in details and isinstance(details[field], (str, int, float, bool)):
                         inputs[field] = details[field]
-                workflows = many(conn, """SELECT w.id,w.workspace_id,w.name,w.created_by,ws.organization_id,
-                    v.id AS version_id,v.version,v.trigger_type,v.trigger_config_json,v.conditions_json,
-                    v.actions_json,v.approval_policy,v.content_sha256
-                    FROM automation_workflows w JOIN workspaces ws ON ws.id=w.workspace_id
-                    JOIN automation_workflow_versions v ON v.workflow_id=w.id AND v.version=w.current_version
-                    WHERE w.workspace_id=? AND w.status='published' AND v.state='published' AND v.trigger_type='event'
-                    ORDER BY w.created_at,w.id""", (outbox["workspace_id"],))
-                for workflow_row in workflows:
-                    config = json.loads(workflow_row["trigger_config_json"])
-                    if config.get("event_type") != outbox["event_type"]:
-                        continue
-                    workflow = dict(workflow_row)
-                    workflow["version_id"] = workflow.pop("version_id")
-                    version = {"id": workflow["version_id"], "version": workflow["version"],
-                               "trigger_type": workflow["trigger_type"], "trigger_config_json": workflow_row["trigger_config_json"],
-                               "conditions_json": workflow_row["conditions_json"], "actions_json": workflow_row["actions_json"],
-                               "approval_policy": workflow["approval_policy"], "content_sha256": workflow["content_sha256"]}
-                    key = f"event:{outbox['audit_event_id']}:{workflow['id']}:v{version['version']}"
-                    _, was_created = _insert_run(conn, workflow, version, inputs, outbox["actor_id"], key)
-                    event_created += int(was_created)
-                    event_skipped += int(not _matches(json.loads(version["conditions_json"]), inputs))
+                workflow = {"id":outbox["workflow_id"],"workspace_id":outbox["workspace_id"],
+                    "name":outbox["workflow_name"],"created_by":outbox["created_by"],
+                    "organization_id":outbox["organization_id"]}
+                version = {"id":outbox["version_id"],"version":outbox["version"],
+                    "trigger_type":outbox["trigger_type"],"trigger_config_json":outbox["trigger_config_json"],
+                    "conditions_json":outbox["conditions_json"],"actions_json":outbox["actions_json"],
+                    "approval_policy":outbox["approval_policy"],"content_sha256":outbox["content_sha256"]}
+                key = f"event:{outbox['audit_event_id']}:{outbox['version_id']}"
+                _, was_created = _insert_run(conn, workflow, version, inputs, outbox["actor_id"], key)
+                event_created += int(was_created)
+                event_skipped += int(not _matches(json.loads(version["conditions_json"]), inputs))
                 conn.execute("""UPDATE automation_event_outbox SET status='processed',claimed_by=NULL,
                     lease_expires_at=NULL,processed_at=?,last_error=NULL WHERE id=? AND claimed_by=?""",
                     (_now(), outbox_id, worker_id))
