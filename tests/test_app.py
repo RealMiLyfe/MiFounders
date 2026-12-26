@@ -1334,6 +1334,9 @@ def test_finance_dashboard_returns_real_empty_state_without_fake_metrics(client)
     assert body["ai_provider_cost_micro_usd"]==0
     assert body["outstanding_ai_credit_units"]==0
     assert "not GAAP profit" in body["accounting_note"]
+    assert body["cash_contribution_before_tax_and_revenue_recognition_usd"]==0
+    assert body["venture_profitability"]==[]
+    assert "cash_contribution_before_processor_fees_tax_and_revenue_recognition_usd" not in body
 
 
 def test_whop_subscription_renewal_creates_a_distinct_receipt_and_journal(client,monkeypatch):
