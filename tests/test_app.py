@@ -2148,6 +2148,7 @@ def test_marketing_campaign_lifecycle_requires_independent_review_and_is_audited
     from app.db import one
     owner=register(client,"campaign-owner@example.com")
     workspace_id=owner["workspace_id"]
+    owner_id=client.get("/api/auth/me").json()["user"]["id"]
     created=client.post("/api/marketing/campaigns",json={
         "workspace_id":workspace_id,"name":"Spring launch","objective":"Introduce the new service to local customers",
         "audience":"Local small-business owners","channels":["website","social","social"],
@@ -2161,6 +2162,8 @@ def test_marketing_campaign_lifecycle_requires_independent_review_and_is_audited
 
     submitted=client.post(f"/api/marketing/campaigns/{campaign_id}/submit",json={})
     assert submitted.status_code==200 and submitted.json()["status"]=="in_review"
+    in_review=client.get("/api/marketing/campaigns",params={"workspace_id":workspace_id}).json()[0]
+    assert in_review["submitted_by"]==owner_id and in_review["submitted_at"]
     self_review=client.post(f"/api/marketing/campaigns/{campaign_id}/review",json={"decision":"approve","notes":"Looks good"})
     assert self_review.status_code==403
 
