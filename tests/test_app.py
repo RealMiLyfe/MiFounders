@@ -196,6 +196,48 @@ def test_task_command_requires_confirmation_and_creates_idempotent_durable_plan(
     assert client.patch(f'/api/tasks/{task_id}',json={'status':'done'}).status_code==200
     assert client.get('/api/dashboard',params={'workspace_id':wid}).json()['stats']['completed_tasks']==1
 
+def test_automation_engine_versions_reviews_preview_and_workspace_isolation(client):
+    workspace_id=register(client)['workspace_id']
+    payload={
+        'workspace_id':workspace_id,'name':'Task triage flow','description':'Classify a task event and prepare safe next steps.',
+        'trigger_type':'event','trigger_event':'task.status_changed',
+        'conditions':[{'field':'task.status','operator':'equals','value':'blocked'}],
+        'actions':[{'type':'create_task_draft','label':'Prepare an unblock task','details':'Draft only'}]
+    }
+    created=client.post('/api/automations',json=payload)
+    assert created.status_code==201,created.text
+    workflow_id=created.json()['id']
+    assert created.json()['execution_enabled'] is False
+    listed=client.get('/api/automations',params={'workspace_id':workspace_id})
+    assert listed.status_code==200 and listed.json()[0]['spec']['trigger_event']=='task.status_changed'
+    preview=client.post(f'/api/automations/{workflow_id}/preview',json={'sample_event':{'type':'task.status_changed','task':{'status':'blocked'}}})
+    assert preview.status_code==201,preview.text
+    assert preview.json()['matched'] is True and preview.json()['action_plan'][0]['execution']=='not_executed'
+    mismatch=client.post(f'/api/automations/{workflow_id}/preview',json={'sample_event':{'type':'task.status_changed','task':{'status':'todo'}}})
+    assert mismatch.status_code==201 and mismatch.json()['matched'] is False and mismatch.json()['action_plan']==[]
+    assert client.post('/api/automations',json={**payload,'name':'Unsafe flow','actions':[{'type':'send_email'}]}).status_code==422
+    assert client.post('/api/automations',json={**payload,'name':'Unsafe field','conditions':[{'field':'user.password','operator':'equals','value':'x'}]}).status_code==422
+    assert client.post(f'/api/automations/{workflow_id}/submit',json={}).status_code==200
+    assert client.post(f'/api/automations/{workflow_id}/versions',json=payload).status_code==409
+    approval=client.get('/api/approvals',params={'workspace_id':workspace_id}).json()[0]
+    assert approval['action']=='automation.workflow.review'
+    assert client.patch(f"/api/approvals/{approval['id']}",json={'status':'approved'}).status_code==409
+    assert client.post(f'/api/automations/{workflow_id}/review',json={'decision':'approved'}).status_code==403
+    with TestClient(app) as reviewer:
+        register(reviewer,'automation-reviewer@example.com')
+        with connect() as db:
+            reviewer_id=one(db,"SELECT id FROM users WHERE email=?",('automation-reviewer@example.com',))['id']
+            db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,?)",(reviewer_id,one(db,"SELECT organization_id FROM workspaces WHERE id=?",(workspace_id,))['organization_id'],'admin'))
+        reviewer.headers.update({'X-CSRF-Token':reviewer.get('/api/auth/me').json()['csrf_token']})
+        reviewed=reviewer.post(f'/api/automations/{workflow_id}/review',json={'decision':'approved','notes':'Reviewed design only'})
+        assert reviewed.status_code==200 and reviewed.json()['status']=='approved' and reviewed.json()['execution_enabled'] is False
+    runs=client.get('/api/automations/runs',params={'workspace_id':workspace_id})
+    assert runs.status_code==200 and len(runs.json())==2
+    assert client.get('/api/automations',params={'workspace_id':'not-a-workspace'}).status_code==404
+    bundle=client.get(f'/api/workspaces/{workspace_id}/export').json()
+    assert len(bundle['automation_workflows'])==1 and len(bundle['automation_workflow_versions'])==1 and len(bundle['automation_workflow_runs'])==2
+    assert client.get('/api/automations/runs',params={'workspace_id':workspace_id}).json()[0]['execution_enabled'] is False
+
 def test_intelligence_analytics_is_workspace_scoped_and_excludes_financial_claims(client):
     wid=register(client)['workspace_id']
     business=client.post('/api/businesses',json={'workspace_id':wid,'name':'Analytics venture','stage':'validating'})
@@ -451,7 +493,7 @@ def test_migrations_are_versioned(client):
     from app.db import connect, many, DATABASE_URL
     with connect() as db:
         versions=many(db,'SELECT version FROM schema_migrations ORDER BY version')
-        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps','0023_whop_payout_fee_and_net_fields','0024_whop_withdrawal_fee_type','0025_whop_payout_workspace_allocations','0026_ai_credit_usage_reservations','0027_verified_provider_model_ids_and_prices','0028_current_anthropic_model_aliases','0029_ai_agent_model_outputs','0030_ai_credit_lots_and_expiry','0031_agent_worker_heartbeats','0032_monetization_revenue_events','0033_current_provider_catalog_refresh','0034_correct_openai_standard_model_and_price','0035_agent_capability_matrix','0036_agent_job_delegation','0037_daily_retention_lease','0038_workspace_retention_holds','0039_marketing_campaign_lifecycle','0040_workspace_teams','0041_venture_validation_assessments','0042_business_operating_blueprints','0043_sop_publication_approvals','0044_venture_experiments_and_stage_gates','0045_sales_growth_pipeline_activity']
+        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps','0023_whop_payout_fee_and_net_fields','0024_whop_withdrawal_fee_type','0025_whop_payout_workspace_allocations','0026_ai_credit_usage_reservations','0027_verified_provider_model_ids_and_prices','0028_current_anthropic_model_aliases','0029_ai_agent_model_outputs','0030_ai_credit_lots_and_expiry','0031_agent_worker_heartbeats','0032_monetization_revenue_events','0033_current_provider_catalog_refresh','0034_correct_openai_standard_model_and_price','0035_agent_capability_matrix','0036_agent_job_delegation','0037_daily_retention_lease','0038_workspace_retention_holds','0039_marketing_campaign_lifecycle','0040_workspace_teams','0041_venture_validation_assessments','0042_business_operating_blueprints','0043_sop_publication_approvals','0044_venture_experiments_and_stage_gates','0045_sales_growth_pipeline_activity','0046_automation_engine_governed_design']
         if DATABASE_URL.startswith(("postgresql://", "postgres://")):
             table= db.execute("SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='auth_rate_limits'").fetchone()
         else:
