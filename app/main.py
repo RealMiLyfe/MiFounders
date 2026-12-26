@@ -1260,6 +1260,7 @@ def list_business_milestones(business_id:str,user=Depends(get_user)):
 @app.post("/api/businesses/{business_id}/milestones",status_code=201)
 def create_business_milestone(business_id:str,body:MilestoneIn,user=Depends(get_user)):
     if len(body.title.strip()) < 2: raise HTTPException(422,"Milestone title must contain at least 2 non-space characters")
+    if len(body.title.strip())<2: raise HTTPException(422,"Experiment title must contain at least 2 non-space characters")
     if body.due_date:
         try:
             parsed=datetime.strptime(body.due_date,"%Y-%m-%d")
@@ -1566,6 +1567,7 @@ def create_venture_assessment(body: VentureAssessmentIn,user=Depends(get_user)):
         ws=member_workspace(conn,user["id"],body.workspace_id); owner_required(ws)
         business=one(conn,"SELECT id FROM businesses WHERE id=? AND workspace_id=?",(body.business_id,body.workspace_id))
         if not business: raise HTTPException(404,"Venture business not found in this workspace")
+        if len(body.title.strip())<2: raise HTTPException(422,"Assessment title must contain at least 2 non-space characters")
         if one(conn,"SELECT id FROM venture_assessments WHERE workspace_id=? AND business_id=?",(body.workspace_id,body.business_id)):
             raise HTTPException(409,"This venture already has a validation assessment")
         assessment_id=uid(); stamp=now()
@@ -1581,6 +1583,7 @@ def update_venture_assessment(assessment_id: str,body: VentureAssessmentUpdate,u
     fields=body.model_dump(exclude_unset=True)
     if not fields: raise HTTPException(422,"At least one assessment field is required")
     if any(value is None for value in fields.values()): raise HTTPException(422,"Assessment fields cannot be null")
+    if "title" in fields and len(fields["title"].strip())<2: raise HTTPException(422,"Assessment title must contain at least 2 non-space characters")
     with connect() as conn:
         row=one(conn,"SELECT va.*,w.organization_id FROM venture_assessments va JOIN workspaces w ON w.id=va.workspace_id WHERE va.id=?",(assessment_id,))
         if not row: raise HTTPException(404,"Venture assessment not found")
@@ -1621,6 +1624,8 @@ def update_venture_experiment(experiment_id: str,body: VentureExperimentUpdate,u
     if not fields: raise HTTPException(422,"At least one experiment field is required")
     if any(value is None for key,value in fields.items() if key not in {"owner_user_id","due_date"}):
         raise HTTPException(422,"Required experiment fields cannot be null")
+    if "title" in fields and len(fields["title"].strip())<2: raise HTTPException(422,"Experiment title must contain at least 2 non-space characters")
+    if fields.get("owner_user_id")=="": fields["owner_user_id"]=None
     if fields.get("due_date"):
         try:
             parsed=datetime.strptime(fields["due_date"],"%Y-%m-%d")
@@ -1645,6 +1650,7 @@ def update_venture_experiment(experiment_id: str,body: VentureExperimentUpdate,u
 
 @app.post("/api/venture-assessments/{assessment_id}/stage-gates",status_code=201)
 def request_venture_stage_gate(assessment_id: str,body: VentureStageGateIn,user=Depends(get_user)):
+    if len(body.rationale.strip())<5: raise HTTPException(422,"Stage-gate rationale must contain at least 5 non-space characters")
     with connect() as conn:
         assessment=one(conn,"SELECT va.*,w.organization_id,b.name AS business_name,b.stage AS business_stage FROM venture_assessments va JOIN workspaces w ON w.id=va.workspace_id JOIN businesses b ON b.id=va.business_id WHERE va.id=?",(assessment_id,))
         if not assessment: raise HTTPException(404,"Venture assessment not found")
