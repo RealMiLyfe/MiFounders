@@ -363,6 +363,7 @@ class BusinessUpdate(BaseModel):
     owner_user_id: Optional[str] = None
     target_date: Optional[str] = Field(default=None, max_length=10)
 class VentureAssessmentIn(BaseModel):
+    title: str = Field(default="Opportunity validation", min_length=2, max_length=160)
     customer_problem: str = Field(default="", max_length=3000)
     target_customer: str = Field(default="", max_length=2000)
     proposed_solution: str = Field(default="", max_length=3000)
@@ -374,6 +375,25 @@ class VentureAssessmentIn(BaseModel):
     experiment: str = Field(default="", max_length=3000)
     success_metric: str = Field(default="", max_length=1000)
     decision: Literal["explore","validate","build","hold","stop"] = "explore"
+class VentureExperimentIn(BaseModel):
+    title: str = Field(min_length=2, max_length=160)
+    hypothesis: str = Field(default="", max_length=1500)
+    method: str = Field(default="", max_length=2000)
+    success_criteria: str = Field(default="", max_length=1500)
+    owner_user_id: Optional[str] = None
+    due_date: Optional[str] = Field(default=None, max_length=10)
+class VentureExperimentUpdate(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=2, max_length=160)
+    hypothesis: Optional[str] = Field(default=None, max_length=1500)
+    method: Optional[str] = Field(default=None, max_length=2000)
+    success_criteria: Optional[str] = Field(default=None, max_length=1500)
+    result_notes: Optional[str] = Field(default=None, max_length=3000)
+    outcome: Optional[Literal["planned","in_progress","validated","invalidated","inconclusive"]] = None
+    owner_user_id: Optional[str] = None
+    due_date: Optional[str] = Field(default=None, max_length=10)
+class VentureStageGateIn(BaseModel):
+    proposed_business_stage: Literal["validating","building","launched","paused"]
+    rationale: str = Field(min_length=5, max_length=1000)
 
 class ContactIn(BaseModel):
     workspace_id: str
