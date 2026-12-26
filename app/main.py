@@ -1218,6 +1218,8 @@ def export_workspace(workspace_id:str,user=Depends(get_user)):
             "task_comments":many(conn,"SELECT id,task_id,author_id,body,created_at FROM task_comments WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "business_milestones":many(conn,"SELECT id,business_id,title,due_date,status,owner_user_id,notes,created_by,created_at,updated_at FROM business_milestones WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "venture_assessments":many(conn,"SELECT id,business_id,customer_problem,target_customer,proposed_solution,value_proposition,alternatives,evidence_summary,assumptions,risks,experiment,success_metric,decision,created_by,updated_by,created_at,updated_at FROM venture_assessments WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "venture_experiments":many(conn,"SELECT id,business_id,assessment_id,title,hypothesis,method,success_criteria,result_notes,outcome,owner_user_id,due_date,created_by,created_at,updated_at,completed_at FROM venture_experiments WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "venture_stage_gate_requests":many(conn,"SELECT id,assessment_id,approval_id,current_business_stage,proposed_business_stage,rationale,requested_by,status,reviewed_by,reviewed_at,created_at FROM venture_stage_gate_requests WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "business_blueprints":many(conn,"SELECT id,business_id,customer_segments,channels,revenue_model,cost_drivers,key_activities,key_resources,delivery_model,dependencies,operating_objectives,created_by,updated_by,created_at,updated_at FROM business_blueprints WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "task_dependencies":many(conn,"SELECT task_id,depends_on_task_id,created_by,created_at FROM task_dependencies WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "project_status_history":many(conn,"SELECT id,project_id,from_status,to_status,changed_by,changed_at FROM project_status_events WHERE workspace_id=? ORDER BY changed_at",(workspace_id,)),
@@ -2449,6 +2451,17 @@ def review_approval(approval_id:str,body:ApprovalUpdate,user=Depends(get_user)):
             if not sop_to_publish or row["sop_version"]!=sop_to_publish["current_version"] or sop_to_publish["status"]=="archived" or sop_to_publish["version_status"]!="draft": raise HTTPException(409,"The submitted procedure version changed or is no longer publishable")
             digest=hashlib.sha256(json.dumps({"sop_id":row["sop_id"],"version":row["sop_version"],"title":sop_to_publish["title"],"content":sop_to_publish["content"]},sort_keys=True,separators=(",",":")).encode()).hexdigest()
             if not row["payload_sha256"] or digest!=row["payload_sha256"]: raise HTTPException(409,"The submitted procedure content changed; create a new review request")
+        gate_request=None
+        gate_business=None
+        if row["action"]=="venture.stage_gate":
+            gate_request=one(conn,"SELECT * FROM venture_stage_gate_requests WHERE approval_id=? AND workspace_id=?",(approval_id,row["workspace_id"]))
+            if not gate_request or gate_request["status"]!="pending":
+                raise HTTPException(409,"Venture stage-gate request is missing or no longer pending")
+            gate_business=one(conn,"SELECT b.id,b.stage FROM businesses b JOIN venture_assessments va ON va.business_id=b.id WHERE va.id=? AND va.workspace_id=?",(gate_request["assessment_id"],row["workspace_id"]))
+            if not gate_business:
+                raise HTTPException(409,"Venture business no longer exists")
+            if gate_business["stage"]!=gate_request["current_business_stage"]:
+                raise HTTPException(409,"Venture stage changed after the gate was requested; submit a fresh review")
         changed=one(conn,"UPDATE approvals SET status=?,reviewed_by=?,reviewed_at=? WHERE id=? AND status='pending' AND (expires_at IS NULL OR expires_at>?) RETURNING id",(body.status,user["id"],stamp,approval_id,stamp))
         if not changed: raise HTTPException(409,"Approval expired or was reviewed concurrently")
         if sop_to_publish and body.status=="approved":
@@ -2457,8 +2470,14 @@ def review_approval(approval_id:str,body:ApprovalUpdate,user=Depends(get_user)):
             audit(conn,user["id"],row["organization_id"],row["workspace_id"],"sop.published",{"sop_id":row["sop_id"],"version":row["sop_version"],"approval_id":approval_id})
         elif sop_to_publish and body.status=="rejected":
             audit(conn,user["id"],row["organization_id"],row["workspace_id"],"sop.publication_rejected",{"sop_id":row["sop_id"],"version":row["sop_version"],"approval_id":approval_id})
+        if gate_request:
+            if body.status=="approved":
+                advanced=one(conn,"UPDATE businesses SET stage=?,updated_at=? WHERE id=? AND stage=? RETURNING id",(gate_request["proposed_business_stage"],stamp,gate_business["id"],gate_request["current_business_stage"]))
+                if not advanced: raise HTTPException(409,"Venture stage changed while the gate was being reviewed")
+            conn.execute("UPDATE venture_stage_gate_requests SET status=?,reviewed_by=?,reviewed_at=? WHERE id=? AND status='pending'",(body.status,user["id"],stamp,gate_request["id"]))
+            audit(conn,user["id"],row["organization_id"],row["workspace_id"],"venture.stage_gate_reviewed",{"assessment_id":gate_request["assessment_id"],"request_id":gate_request["id"],"approval_id":approval_id,"decision":body.status,"business_stage":gate_request["proposed_business_stage"] if body.status=="approved" else gate_request["current_business_stage"]})
         audit(conn,user["id"],row["organization_id"],row["workspace_id"],"approval.reviewed",{"approval_id":approval_id,"status":body.status,"workflow_run_id":row["workflow_run_id"],"payload_sha256":row["payload_sha256"]})
-        return {"id":approval_id,"status":body.status,"payload_sha256":row["payload_sha256"],"expires_at":row["expires_at"],"published_sop_id":row["sop_id"] if sop_to_publish and body.status=="approved" else None,"note":"Review decision recorded. SOP publication occurs only after an independent approval; no external action was performed."}
+        return {"id":approval_id,"status":body.status,"payload_sha256":row["payload_sha256"],"expires_at":row["expires_at"],"published_sop_id":row["sop_id"] if sop_to_publish and body.status=="approved" else None,"venture_stage":gate_request["proposed_business_stage"] if gate_request and body.status=="approved" else None,"note":"Review decision recorded only. SOP publication or an internal venture-stage update occurs only after independent approval; no external action was performed."}
 
 @app.get("/api/audit")
 def audit_events(workspace_id:str,user=Depends(get_user)):
