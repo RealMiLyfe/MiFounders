@@ -421,7 +421,15 @@ class OpportunityIn(BaseModel):
     estimated_value_cents: Optional[int] = Field(default=None, ge=0, le=100000000000)
     currency: str = Field(default="USD", pattern=r"^[A-Z]{3}$")
     expected_close_date: Optional[str] = Field(default=None, max_length=10)
+    owner_user_id: Optional[str] = None
+    next_step: str = Field(default="", max_length=1000)
+    follow_up_date: Optional[str] = Field(default=None, max_length=10)
     notes: str = Field(default="", max_length=3000)
+class OpportunityActivityIn(BaseModel):
+    activity_type: Literal["note","call","meeting","email","follow_up"] = "note"
+    subject: str = Field(min_length=2, max_length=160)
+    body: str = Field(default="", max_length=4000)
+    occurred_at: Optional[str] = Field(default=None, max_length=35)
 class MilestoneIn(BaseModel):
     title: str = Field(min_length=2, max_length=160)
     due_date: Optional[str] = Field(default=None, max_length=10)
@@ -463,10 +471,14 @@ class ContactUpdate(BaseModel):
     relationship: Optional[Literal["lead","customer","partner","other"]] = None
     notes: Optional[str] = Field(default=None, max_length=3000)
 class OpportunityUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=2, max_length=160)
     contact_id: Optional[str] = None
     stage: Optional[Literal["qualification","proposal","negotiation","won","lost"]] = None
     estimated_value_cents: Optional[int] = Field(default=None, ge=0, le=100000000000)
     expected_close_date: Optional[str] = Field(default=None, max_length=10)
+    owner_user_id: Optional[str] = None
+    next_step: Optional[str] = Field(default=None, max_length=1000)
+    follow_up_date: Optional[str] = Field(default=None, max_length=10)
     notes: Optional[str] = Field(default=None, max_length=3000)
 class TaskIn(BaseModel):
     workspace_id: str
