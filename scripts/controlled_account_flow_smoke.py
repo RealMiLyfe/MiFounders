@@ -344,6 +344,7 @@ def main():
             page.locator('#modal-submit').click()
             page.locator('#history-panel .record').filter(has_text='Version 1 · QA intake procedure').wait_for()
             sop_id=page.evaluate("fetch('/api/sops?workspace_id='+document.querySelector('#workspace-select').value).then(r=>r.json()).then(rows=>rows.find(x=>x.title==='QA intake procedure').id)")
+            page.once("dialog", lambda dialog: dialog.accept())
             page.locator('[data-sop-submit]').click()
             page.get_by_text('in_review', exact=True).wait_for()
             assert page.locator('[data-sop-submit]').count()==0
