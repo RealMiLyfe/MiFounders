@@ -2159,6 +2159,9 @@ def test_marketing_campaign_lifecycle_requires_independent_review_and_is_audited
     campaign_id=campaign["id"]
     assert campaign["status"]=="draft" and campaign["channels"]==["website","social"]
     assert client.get("/api/marketing/campaigns",params={"workspace_id":workspace_id}).json()[0]["id"]==campaign_id
+    export=client.get(f"/api/workspaces/{workspace_id}/export")
+    assert export.status_code==200 and export.json()["marketing_campaigns"][0]["id"]==campaign_id
+    assert export.json()["marketing_campaigns"][0]["channels_json"]=="[\"website\", \"social\"]"
 
     submitted=client.post(f"/api/marketing/campaigns/{campaign_id}/submit",json={})
     assert submitted.status_code==200 and submitted.json()["status"]=="in_review"
