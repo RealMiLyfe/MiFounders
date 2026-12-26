@@ -150,7 +150,7 @@ def process_automation_events(*, worker_id, limit=25, lease_seconds=60):
                 for field in EVENT_INPUT_FIELDS.get(outbox["event_type"], ()):
                     if field in details and isinstance(details[field], (str, int, float, bool)):
                         inputs[field] = details[field]
-                workflows = many(conn, """SELECT w.id,w.workspace_id,w.name,w.created_by,w.organization_id,
+                workflows = many(conn, """SELECT w.id,w.workspace_id,w.name,w.created_by,ws.organization_id,
                     v.id AS version_id,v.version,v.trigger_type,v.trigger_config_json,v.conditions_json,
                     v.actions_json,v.approval_policy,v.content_sha256
                     FROM automation_workflows w JOIN workspaces ws ON ws.id=w.workspace_id
@@ -198,11 +198,11 @@ def process_due_automation_schedules(*, worker_id, limit=25):
     stamp = _now()
     created = skipped = claimed = 0
     with connect() as conn:
-        due = many(conn, """SELECT w.id,w.workspace_id,w.name,w.created_by,w.organization_id,w.current_version,w.next_trigger_at,
+        due = many(conn, """SELECT w.id,w.workspace_id,w.name,w.created_by,ws.organization_id,w.current_version,w.next_trigger_at,
             v.id AS version_id,v.version,v.trigger_type,v.trigger_config_json,v.conditions_json,v.actions_json,
             v.approval_policy,v.content_sha256
-            FROM automation_workflows w JOIN automation_workflow_versions v
-              ON v.workflow_id=w.id AND v.version=w.current_version
+            FROM automation_workflows w JOIN workspaces ws ON ws.id=w.workspace_id
+            JOIN automation_workflow_versions v ON v.workflow_id=w.id AND v.version=w.current_version
             WHERE w.status='published' AND v.state='published' AND v.trigger_type='schedule'
               AND w.next_trigger_at IS NOT NULL AND w.next_trigger_at<=?
             ORDER BY w.next_trigger_at,w.id LIMIT ?""", (stamp, limit))
