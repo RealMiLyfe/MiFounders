@@ -421,7 +421,15 @@ class OpportunityIn(BaseModel):
     estimated_value_cents: Optional[int] = Field(default=None, ge=0, le=100000000000)
     currency: str = Field(default="USD", pattern=r"^[A-Z]{3}$")
     expected_close_date: Optional[str] = Field(default=None, max_length=10)
+    owner_user_id: Optional[str] = None
+    next_step: str = Field(default="", max_length=1000)
+    follow_up_date: Optional[str] = Field(default=None, max_length=10)
     notes: str = Field(default="", max_length=3000)
+class OpportunityActivityIn(BaseModel):
+    activity_type: Literal["note","call","meeting","email","follow_up"] = "note"
+    subject: str = Field(min_length=2, max_length=160)
+    body: str = Field(default="", max_length=4000)
+    occurred_at: Optional[str] = Field(default=None, max_length=35)
 class MilestoneIn(BaseModel):
     title: str = Field(min_length=2, max_length=160)
     due_date: Optional[str] = Field(default=None, max_length=10)
@@ -463,10 +471,14 @@ class ContactUpdate(BaseModel):
     relationship: Optional[Literal["lead","customer","partner","other"]] = None
     notes: Optional[str] = Field(default=None, max_length=3000)
 class OpportunityUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=2, max_length=160)
     contact_id: Optional[str] = None
     stage: Optional[Literal["qualification","proposal","negotiation","won","lost"]] = None
     estimated_value_cents: Optional[int] = Field(default=None, ge=0, le=100000000000)
     expected_close_date: Optional[str] = Field(default=None, max_length=10)
+    owner_user_id: Optional[str] = None
+    next_step: Optional[str] = Field(default=None, max_length=1000)
+    follow_up_date: Optional[str] = Field(default=None, max_length=10)
     notes: Optional[str] = Field(default=None, max_length=3000)
 class TaskIn(BaseModel):
     workspace_id: str
@@ -1227,7 +1239,9 @@ def export_workspace(workspace_id:str,user=Depends(get_user)):
             "teams":many(conn,"SELECT id,name,purpose,created_by,created_at,updated_at,archived_at FROM workspace_teams WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "team_assignments":many(conn,"SELECT tm.id,tm.team_id,tm.user_id,tm.assignment_title,tm.team_role,tm.responsibilities,tm.assigned_by,tm.created_at,tm.updated_at FROM workspace_team_members tm JOIN workspace_teams t ON t.id=tm.team_id WHERE t.workspace_id=? ORDER BY tm.created_at",(workspace_id,)),
             "contacts":many(conn,"SELECT id,name,email,company,role_title,relationship,notes,created_by,created_at,updated_at FROM contacts WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
-            "opportunities":many(conn,"SELECT id,contact_id,name,stage,estimated_value_cents,currency,expected_close_date,notes,created_by,created_at,updated_at FROM opportunities WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "opportunities":many(conn,"SELECT id,contact_id,name,stage,estimated_value_cents,currency,expected_close_date,notes,created_by,created_at,updated_at,owner_user_id,next_step,follow_up_date FROM opportunities WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "opportunity_activities":many(conn,"SELECT id,opportunity_id,activity_type,subject,body,occurred_at,created_by,created_at FROM opportunity_activities WHERE workspace_id=? ORDER BY occurred_at",(workspace_id,)),
+            "opportunity_stage_history":many(conn,"SELECT id,opportunity_id,from_stage,to_stage,changed_by,changed_at FROM opportunity_stage_events WHERE workspace_id=? ORDER BY changed_at",(workspace_id,)),
             "projects":many(conn,"SELECT id,name,description,status,owner_user_id,due_date,created_by,created_at,updated_at FROM projects WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "sops":many(conn,"SELECT d.id,d.current_version,d.status,d.created_by,d.created_at,d.updated_at,v.version,v.title,v.content,v.status AS version_status,v.authored_by,v.created_at AS version_created_at FROM sop_documents d JOIN sop_versions v ON v.sop_id=d.id WHERE d.workspace_id=? ORDER BY d.created_at,v.version",(workspace_id,)),
             "approvals":many(conn,"SELECT id,action,summary,status,requested_by,created_at,workflow_run_id,payload_sha256,expires_at,sop_id,sop_version FROM approvals WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
@@ -1764,7 +1778,12 @@ def delete_contact(contact_id:str,user=Depends(get_user)):
 def list_opportunities(workspace_id: str,user=Depends(get_user)):
     with connect() as conn:
         member_workspace(conn,user["id"],workspace_id)
-        return many(conn,"SELECT o.*,c.name AS contact_name FROM opportunities o LEFT JOIN contacts c ON c.id=o.contact_id WHERE o.workspace_id=? ORDER BY o.updated_at DESC",(workspace_id,))
+        rows=many(conn,"SELECT o.*,c.name AS contact_name,u.name AS owner_name FROM opportunities o LEFT JOIN contacts c ON c.id=o.contact_id LEFT JOIN users u ON u.id=o.owner_user_id WHERE o.workspace_id=? ORDER BY o.updated_at DESC",(workspace_id,))
+        for row in rows:
+            row["activities"]=many(conn,"SELECT id,activity_type,subject,body,occurred_at,created_by,created_at FROM opportunity_activities WHERE opportunity_id=? AND workspace_id=? ORDER BY occurred_at DESC,created_at DESC LIMIT 8",(row["id"],workspace_id))
+            row["stage_history"]=many(conn,"SELECT id,from_stage,to_stage,changed_by,changed_at FROM opportunity_stage_events WHERE opportunity_id=? AND workspace_id=? ORDER BY changed_at DESC LIMIT 8",(row["id"],workspace_id))
+            row["activity_count"]=one(conn,"SELECT COUNT(*) AS n FROM opportunity_activities WHERE opportunity_id=? AND workspace_id=?",(row["id"],workspace_id))["n"]
+        return rows
 
 @app.post("/api/opportunities",status_code=201)
 def create_opportunity(body:OpportunityIn,user=Depends(get_user)):
@@ -1772,32 +1791,85 @@ def create_opportunity(body:OpportunityIn,user=Depends(get_user)):
         ws=member_workspace(conn,user["id"],body.workspace_id); owner_required(ws)
         if body.contact_id and not one(conn,"SELECT id FROM contacts WHERE id=? AND workspace_id=?",(body.contact_id,body.workspace_id)):
             raise HTTPException(422,"Contact must belong to this workspace")
-        if body.expected_close_date:
-            try: datetime.strptime(body.expected_close_date,"%Y-%m-%d")
-            except ValueError: raise HTTPException(422,"expected_close_date must use YYYY-MM-DD")
+        if body.owner_user_id and not one(conn,"SELECT user_id FROM memberships WHERE organization_id=? AND user_id=?",(ws["organization_id"],body.owner_user_id)):
+            raise HTTPException(422,"Opportunity owner must be an organization member")
+        for field_name,value in (("expected_close_date",body.expected_close_date),("follow_up_date",body.follow_up_date)):
+            if value:
+                try:
+                    parsed=datetime.strptime(value,"%Y-%m-%d")
+                    if parsed.strftime("%Y-%m-%d")!=value: raise ValueError
+                except ValueError: raise HTTPException(422,f"{field_name} must use YYYY-MM-DD")
         stamp=now(); oid=uid()
-        conn.execute("INSERT INTO opportunities(id,workspace_id,contact_id,name,stage,estimated_value_cents,currency,expected_close_date,notes,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",(oid,body.workspace_id,body.contact_id,body.name.strip(),body.stage,body.estimated_value_cents,body.currency,body.expected_close_date,body.notes.strip(),user["id"],stamp,stamp))
-        audit(conn,user["id"],ws["organization_id"],body.workspace_id,"opportunity.created",{"opportunity_id":oid,"stage":body.stage,"value_provided":body.estimated_value_cents is not None})
-        return {"id":oid,"workspace_id":body.workspace_id,"contact_id":body.contact_id,"name":body.name.strip(),"stage":body.stage,"estimated_value_cents":body.estimated_value_cents,"currency":body.currency,"expected_close_date":body.expected_close_date,"notes":body.notes.strip(),"created_by":user["id"],"created_at":stamp,"updated_at":stamp}
+        conn.execute("""INSERT INTO opportunities
+          (id,workspace_id,contact_id,name,stage,estimated_value_cents,currency,expected_close_date,notes,created_by,created_at,updated_at,owner_user_id,next_step,follow_up_date)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+          (oid,body.workspace_id,body.contact_id,body.name.strip(),body.stage,body.estimated_value_cents,body.currency,body.expected_close_date,body.notes.strip(),user["id"],stamp,stamp,body.owner_user_id,body.next_step.strip(),body.follow_up_date))
+        conn.execute("INSERT INTO opportunity_stage_events(id,workspace_id,opportunity_id,from_stage,to_stage,changed_by,changed_at) VALUES(?,?,?,?,?,?,?)",(uid(),body.workspace_id,oid,None,body.stage,user["id"],stamp))
+        audit(conn,user["id"],ws["organization_id"],body.workspace_id,"opportunity.created",{"opportunity_id":oid,"stage":body.stage,"value_provided":body.estimated_value_cents is not None,"owner_user_id":body.owner_user_id})
+        return one(conn,"SELECT * FROM opportunities WHERE id=?",(oid,))
 
 @app.patch("/api/opportunities/{opportunity_id}")
 def update_opportunity(opportunity_id:str,body:OpportunityUpdate,user=Depends(get_user)):
     fields=body.model_dump(exclude_unset=True)
     if not fields: raise HTTPException(422,"At least one field is required")
-    if any(v is None for k,v in fields.items() if k not in {"contact_id","estimated_value_cents","expected_close_date"}): raise HTTPException(422,"Required opportunity fields cannot be null")
+    if any(v is None for k,v in fields.items() if k not in {"contact_id","estimated_value_cents","expected_close_date","owner_user_id","follow_up_date"}):
+        raise HTTPException(422,"Required opportunity fields cannot be null")
     with connect() as conn:
         row=one(conn,"SELECT o.*,w.organization_id FROM opportunities o JOIN workspaces w ON w.id=o.workspace_id WHERE o.id=?",(opportunity_id,))
         if not row: raise HTTPException(404,"Opportunity not found")
         ws=member_workspace(conn,user["id"],row["workspace_id"]); owner_required(ws)
         if fields.get("contact_id") and not one(conn,"SELECT id FROM contacts WHERE id=? AND workspace_id=?",(fields["contact_id"],row["workspace_id"])):
             raise HTTPException(422,"Contact must belong to this workspace")
-        if fields.get("expected_close_date"):
-            try: datetime.strptime(fields["expected_close_date"],"%Y-%m-%d")
-            except ValueError: raise HTTPException(422,"expected_close_date must use YYYY-MM-DD")
-        assignments=",".join(f"{k}=?" for k in fields)
-        conn.execute(f"UPDATE opportunities SET {assignments},updated_at=? WHERE id=?",(*fields.values(),now(),opportunity_id))
+        if fields.get("owner_user_id") and not one(conn,"SELECT user_id FROM memberships WHERE organization_id=? AND user_id=?",(ws["organization_id"],fields["owner_user_id"])):
+            raise HTTPException(422,"Opportunity owner must be an organization member")
+        for field_name in ("expected_close_date","follow_up_date"):
+            value=fields.get(field_name)
+            if value:
+                try:
+                    parsed=datetime.strptime(value,"%Y-%m-%d")
+                    if parsed.strftime("%Y-%m-%d")!=value: raise ValueError
+                except ValueError: raise HTTPException(422,f"{field_name} must use YYYY-MM-DD")
+        stamp=now(); assignments=",".join(f"{k}=?" for k in fields)
+        conn.execute(f"UPDATE opportunities SET {assignments},updated_at=? WHERE id=?",(*fields.values(),stamp,opportunity_id))
+        if "stage" in fields and fields["stage"]!=row["stage"]:
+            conn.execute("INSERT INTO opportunity_stage_events(id,workspace_id,opportunity_id,from_stage,to_stage,changed_by,changed_at) VALUES(?,?,?,?,?,?,?)",(uid(),row["workspace_id"],opportunity_id,row["stage"],fields["stage"],user["id"],stamp))
+            audit(conn,user["id"],ws["organization_id"],row["workspace_id"],"opportunity.stage_changed",{"opportunity_id":opportunity_id,"from_stage":row["stage"],"to_stage":fields["stage"]})
         audit(conn,user["id"],ws["organization_id"],row["workspace_id"],"opportunity.updated",{"opportunity_id":opportunity_id,"fields":sorted(fields)})
         return one(conn,"SELECT * FROM opportunities WHERE id=?",(opportunity_id,))
+
+@app.get("/api/opportunities/{opportunity_id}/activities")
+def list_opportunity_activities(opportunity_id:str,user=Depends(get_user)):
+    with connect() as conn:
+        row=one(conn,"SELECT workspace_id FROM opportunities WHERE id=?",(opportunity_id,))
+        if not row: raise HTTPException(404,"Opportunity not found")
+        member_workspace(conn,user["id"],row["workspace_id"])
+        return many(conn,"SELECT id,opportunity_id,activity_type,subject,body,occurred_at,created_by,created_at FROM opportunity_activities WHERE opportunity_id=? AND workspace_id=? ORDER BY occurred_at DESC,created_at DESC LIMIT 100",(opportunity_id,row["workspace_id"]))
+
+@app.post("/api/opportunities/{opportunity_id}/activities",status_code=201)
+def create_opportunity_activity(opportunity_id:str,body:OpportunityActivityIn,user=Depends(get_user)):
+    with connect() as conn:
+        row=one(conn,"SELECT o.workspace_id,w.organization_id FROM opportunities o JOIN workspaces w ON w.id=o.workspace_id WHERE o.id=?",(opportunity_id,))
+        if not row: raise HTTPException(404,"Opportunity not found")
+        ws=member_workspace(conn,user["id"],row["workspace_id"]); owner_required(ws)
+        occurred_at=body.occurred_at or now()
+        try:
+            parsed=datetime.fromisoformat(occurred_at.replace("Z","+00:00"))
+            if parsed.tzinfo is None: raise ValueError
+        except ValueError: raise HTTPException(422,"occurred_at must be an ISO-8601 timestamp with timezone")
+        activity_id=uid(); stamp=now()
+        conn.execute("INSERT INTO opportunity_activities(id,workspace_id,opportunity_id,activity_type,subject,body,occurred_at,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+          (activity_id,row["workspace_id"],opportunity_id,body.activity_type,body.subject.strip(),body.body.strip(),occurred_at,user["id"],stamp))
+        conn.execute("UPDATE opportunities SET updated_at=? WHERE id=?",(stamp,opportunity_id))
+        audit(conn,user["id"],ws["organization_id"],row["workspace_id"],"opportunity.activity_created",{"opportunity_id":opportunity_id,"activity_id":activity_id,"activity_type":body.activity_type})
+        return one(conn,"SELECT * FROM opportunity_activities WHERE id=?",(activity_id,))
+
+@app.get("/api/opportunities/{opportunity_id}/stage-history")
+def list_opportunity_stage_history(opportunity_id:str,user=Depends(get_user)):
+    with connect() as conn:
+        row=one(conn,"SELECT workspace_id FROM opportunities WHERE id=?",(opportunity_id,))
+        if not row: raise HTTPException(404,"Opportunity not found")
+        member_workspace(conn,user["id"],row["workspace_id"])
+        return many(conn,"SELECT id,from_stage,to_stage,changed_by,changed_at FROM opportunity_stage_events WHERE opportunity_id=? AND workspace_id=? ORDER BY changed_at DESC LIMIT 100",(opportunity_id,row["workspace_id"]))
 
 @app.delete("/api/opportunities/{opportunity_id}")
 def delete_opportunity(opportunity_id:str,user=Depends(get_user)):

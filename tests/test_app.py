@@ -430,7 +430,7 @@ def test_migrations_are_versioned(client):
     from app.db import connect, many, DATABASE_URL
     with connect() as db:
         versions=many(db,'SELECT version FROM schema_migrations ORDER BY version')
-        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps','0023_whop_payout_fee_and_net_fields','0024_whop_withdrawal_fee_type','0025_whop_payout_workspace_allocations','0026_ai_credit_usage_reservations','0027_verified_provider_model_ids_and_prices','0028_current_anthropic_model_aliases','0029_ai_agent_model_outputs','0030_ai_credit_lots_and_expiry','0031_agent_worker_heartbeats','0032_monetization_revenue_events','0033_current_provider_catalog_refresh','0034_correct_openai_standard_model_and_price','0035_agent_capability_matrix','0036_agent_job_delegation','0037_daily_retention_lease','0038_workspace_retention_holds','0039_marketing_campaign_lifecycle','0040_workspace_teams','0041_venture_validation_assessments','0042_business_operating_blueprints','0043_sop_publication_approvals','0044_venture_experiments_and_stage_gates']
+        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps','0023_whop_payout_fee_and_net_fields','0024_whop_withdrawal_fee_type','0025_whop_payout_workspace_allocations','0026_ai_credit_usage_reservations','0027_verified_provider_model_ids_and_prices','0028_current_anthropic_model_aliases','0029_ai_agent_model_outputs','0030_ai_credit_lots_and_expiry','0031_agent_worker_heartbeats','0032_monetization_revenue_events','0033_current_provider_catalog_refresh','0034_correct_openai_standard_model_and_price','0035_agent_capability_matrix','0036_agent_job_delegation','0037_daily_retention_lease','0038_workspace_retention_holds','0039_marketing_campaign_lifecycle','0040_workspace_teams','0041_venture_validation_assessments','0042_business_operating_blueprints','0043_sop_publication_approvals','0044_venture_experiments_and_stage_gates','0045_sales_growth_pipeline_activity']
         if DATABASE_URL.startswith(("postgresql://", "postgres://")):
             table= db.execute("SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='auth_rate_limits'").fetchone()
         else:
@@ -1138,7 +1138,7 @@ def test_migrations_are_idempotent_and_add_pending_invitation_index(client):
         else:
             index_row=db.execute("SELECT name FROM sqlite_master WHERE type='index' AND name='uq_org_invitations_pending_email'").fetchone()
         assert index_row is not None
-        assert len(versions)==len(set(versions)) and versions[-1]=='0044_venture_experiments_and_stage_gates'
+        assert len(versions)==len(set(versions)) and versions[-1]=='0045_sales_growth_pipeline_activity'
         organization_id=db.execute('SELECT organization_id FROM workspaces WHERE id=?',(workspace_id,)).fetchone()['organization_id']
         owner_id=db.execute("SELECT id FROM users WHERE email='founder@example.com'").fetchone()['id']
         stamp='2026-12-09T00:00:00+00:00'
@@ -2622,3 +2622,50 @@ def test_rejected_venture_stage_gate_does_not_advance_business(client):
     assert current["stage"]=="idea"
     stage_gate=client.get("/api/venture/assessments",params={"workspace_id":workspace_id}).json()[0]["stage_gate_requests"][0]
     assert stage_gate["status"]=="rejected"
+
+
+def test_sales_growth_opportunity_pipeline_activity_and_stage_history_are_scoped_and_exported(client):
+    workspace_id=register(client)["workspace_id"]
+    owner_id=client.get("/api/auth/me").json()["user"]["id"]
+    contact=client.post("/api/contacts",json={"workspace_id":workspace_id,"name":"Pipeline Contact","relationship":"lead"})
+    assert contact.status_code==201,contact.text
+    opportunity=client.post("/api/opportunities",json={
+        "workspace_id":workspace_id,"contact_id":contact.json()["id"],"name":"Pipeline Opportunity",
+        "owner_user_id":owner_id,"stage":"qualification","next_step":"Schedule discovery meeting",
+        "follow_up_date":"2027-02-15","expected_close_date":"2027-04-01","estimated_value_cents":125000
+    })
+    assert opportunity.status_code==201,opportunity.text
+    opportunity_id=opportunity.json()["id"]
+    activity=client.post(f"/api/opportunities/{opportunity_id}/activities",json={
+        "activity_type":"call","subject":"Discovery call","body":"Discussed the current workflow and decision criteria."
+    })
+    assert activity.status_code==201,activity.text
+    assert activity.json()["activity_type"]=="call"
+    updated=client.patch(f"/api/opportunities/{opportunity_id}",json={"stage":"proposal","next_step":"Send a written proposal"})
+    assert updated.status_code==200,updated.text
+    listed=client.get("/api/opportunities",params={"workspace_id":workspace_id})
+    assert listed.status_code==200
+    row=listed.json()[0]
+    assert row["owner_user_id"]==owner_id and row["owner_name"]
+    assert row["next_step"]=="Send a written proposal" and row["follow_up_date"]=="2027-02-15"
+    assert row["activity_count"]==1 and row["activities"][0]["subject"]=="Discovery call"
+    history=client.get(f"/api/opportunities/{opportunity_id}/stage-history")
+    assert history.status_code==200 and [item["to_stage"] for item in history.json()]==["proposal","qualification"]
+    assert client.post(f"/api/opportunities/{opportunity_id}/activities",json={"subject":"Invalid date","occurred_at":"2027-02-01T09:00:00"}).status_code==422
+    assert client.post("/api/opportunities",json={"workspace_id":workspace_id,"name":"Bad follow-up","follow_up_date":"02/15/2027"}).status_code==422
+    outsider=TestClient(app)
+    try:
+        register(outsider,"sales-outsider@example.com")
+        assert outsider.get(f"/api/opportunities/{opportunity_id}/activities").status_code==404
+        assert outsider.get(f"/api/opportunities/{opportunity_id}/stage-history").status_code==404
+    finally:
+        outsider.close()
+    exported=client.get(f"/api/workspaces/{workspace_id}/export")
+    assert exported.status_code==200,exported.text
+    bundle=exported.json()
+    assert bundle["opportunities"][0]["next_step"]=="Send a written proposal"
+    assert bundle["opportunity_activities"][0]["id"]==activity.json()["id"]
+    assert len(bundle["opportunity_stage_history"])==2
+    with connect() as db:
+        events={row["event_type"] for row in db.execute("SELECT event_type FROM audit_events WHERE workspace_id=?",(workspace_id,)).fetchall()}
+    assert {"opportunity.created","opportunity.activity_created","opportunity.stage_changed","opportunity.updated"}<=events
