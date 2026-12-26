@@ -319,7 +319,7 @@ def capture_credits(conn, *, request_id: str, actual_micro_usd: int) -> dict:
                      (reservation["workspace_id"], reservation["user_id"])).fetchone()
     expire_credit_lots(conn, workspace_id=reservation["workspace_id"], user_id=reservation["user_id"], at=stamp)
     allocations = conn.execute(
-        "SELECT a.*,l.workspace_id,l.user_id,l.expires_at,l.status AS lot_status FROM ai_credit_reservation_lot_allocations a JOIN ai_credit_lots l ON l.id=a.lot_id WHERE a.reservation_id=? ORDER BY a.created_at,a.id",
+        "SELECT a.*,l.workspace_id,l.user_id,l.expires_at,l.status AS lot_status FROM ai_credit_reservation_lot_allocations a JOIN ai_credit_lots l ON l.id=a.lot_id WHERE a.reservation_id=? ORDER BY CASE WHEN l.expires_at IS NULL THEN 1 ELSE 0 END,l.expires_at,l.created_at,l.id",
         (reservation["id"],),
     ).fetchall()
     returned = 0
