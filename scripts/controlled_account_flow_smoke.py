@@ -279,7 +279,7 @@ def main():
             assignment_form.locator('textarea[name="responsibilities"]').fill("Own product planning and delivery")
             assignment_form.locator('button[type="submit"]').click()
             page.get_by_text("Team assignment saved and audited.").wait_for()
-            page.get_by_text("Product lead", exact=True).wait_for()
+            page.locator("#mf-people-panel").get_by_text("Product lead", exact=False).wait_for()
             print("PASS: People & Teams creates a functional team and assigns an existing workspace member without changing access roles")
             page.locator('[data-division="operations-center"]').click()
             page.locator('[data-action="new-task"]').first.click()
