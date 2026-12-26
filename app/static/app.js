@@ -1079,3 +1079,32 @@ document.addEventListener('submit',async event=>{
  }catch(err){toast(err.message)}
 },true);
 boot();
+document.addEventListener('submit',async event=>{
+ const form=event.target.closest('[data-mf-automation-form]');
+ if(!form)return;
+ event.preventDefault();
+ const data=new FormData(form);
+ let conditions,actions;
+ try{conditions=JSON.parse(data.get('conditions')||'[]');actions=JSON.parse(data.get('actions')||'[]')}
+ catch(error){toast('Conditions and actions must be valid JSON arrays.');return}
+ if(!Array.isArray(conditions)||!Array.isArray(actions)){toast('Conditions and actions must be JSON arrays.');return}
+ const body={workspace_id:state.workspace.id,name:data.get('name'),description:data.get('description')||'',trigger_type:data.get('trigger_type'),trigger_event:data.get('trigger_event')||null,schedule_interval:data.get('schedule_interval')||null,conditions,actions};
+ try{
+  const workflowId=form.dataset.mfAutomationForm;
+  if(workflowId)await api('/automations/'+encodeURIComponent(workflowId)+'/versions',{method:'POST',body:JSON.stringify(body)});
+  else await api('/automations',{method:'POST',body:JSON.stringify(body)});
+  state.automationEditorId=null;await loadPage();toast(workflowId?'New automation version saved as a draft.':'Automation workflow saved as a draft.');
+ }catch(error){toast(error.message)}
+});
+document.addEventListener('click',async event=>{
+ const cancelEditor=event.target.closest('[data-mf-automation-editor-cancel]');
+ if(cancelEditor){state.automationEditorId=null;render();return}
+ const version=event.target.closest('[data-mf-automation-version]');
+ if(version){state.automationEditorId=version.dataset.mfAutomationVersion;render();return}
+ const submit=event.target.closest('[data-mf-automation-submit]');
+ if(submit){try{await api('/automations/'+encodeURIComponent(submit.dataset.mfAutomationSubmit)+'/submit',{method:'POST',body:JSON.stringify({})});await loadPage();toast('Workflow version submitted for independent review. Triggers remain disabled.')}catch(error){toast(error.message)}return}
+ const review=event.target.closest('[data-mf-automation-review]');
+ if(review){const decision=review.dataset.decision;if(decision==='approved'&&!confirm('Approve this workflow design? Approval does not activate triggers or execute actions.'))return;try{await api('/automations/'+encodeURIComponent(review.dataset.mfAutomationReview)+'/review',{method:'POST',body:JSON.stringify({decision,notes:'Reviewed in Automation Engine.'})});await loadPage();toast('Workflow design review recorded. Execution remains disabled.')}catch(error){toast(error.message)}return}
+ const preview=event.target.closest('[data-mf-automation-preview]');
+ if(preview){const field=document.querySelector('[data-mf-automation-sample="'+CSS.escape(preview.dataset.mfAutomationPreview)+'"]');let sample;try{sample=JSON.parse(field?.value||'{}')}catch(error){toast('Sample event must be valid JSON.');return}try{const result=await api('/automations/'+encodeURIComponent(preview.dataset.mfAutomationPreview)+'/preview',{method:'POST',body:JSON.stringify({sample_event:sample})});await loadPage();toast(result.matched?'Preview matched; action plan saved without execution.':'No conditions matched; preview saved without execution.')}catch(error){toast(error.message)}return}
+});
