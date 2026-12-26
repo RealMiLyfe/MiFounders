@@ -229,7 +229,7 @@ def main():
             print("PASS: browser planning preview stays unsaved until explicit confirmation; durable plan record created without execution")
             page.locator('[data-division="ai-workforce"]').click()
             page.get_by_text("Agent job queue").wait_for()
-            page.locator('[data-action="new-agent"]').click()
+            page.get_by_role("button", name="＋ Add founding role").click()
             page.locator('#mf-spec').select_option('chief-strategy')
             page.locator('#modal-submit').click()
             page.get_by_text("Chief Strategy", exact=False).first.wait_for()
