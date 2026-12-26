@@ -1085,8 +1085,12 @@ def remove_workspace_member(workspace_id: str, member_id: str, user=Depends(get_
         if target["role"] == "owner": raise HTTPException(409,"Transfer ownership before removing an owner")
         if ws["role"] == "admin" and target["role"] == "admin":
             raise HTTPException(403,"Only an owner can remove another administrator")
+        assignments=many(conn,"SELECT tm.id,tm.team_id,t.workspace_id FROM workspace_team_members tm JOIN workspace_teams t ON t.id=tm.team_id JOIN workspaces w ON w.id=t.workspace_id WHERE w.organization_id=? AND tm.user_id=?",(ws["organization_id"],member_id))
+        for assignment in assignments:
+            conn.execute("DELETE FROM workspace_team_members WHERE id=?",(assignment["id"],))
+            audit(conn,user["id"],ws["organization_id"],assignment["workspace_id"],"people.team_member_removed",{"team_id":assignment["team_id"],"assignment_id":assignment["id"],"member_id":member_id,"reason":"organization_membership_removed"})
         conn.execute("DELETE FROM memberships WHERE organization_id=? AND user_id=?",(ws["organization_id"],member_id))
-        audit(conn,user["id"],ws["organization_id"],workspace_id,"membership.removed",{"member_id":member_id,"role":target["role"]})
+        audit(conn,user["id"],ws["organization_id"],workspace_id,"membership.removed",{"member_id":member_id,"role":target["role"],"team_assignments_removed":len(assignments)})
         return {"ok":True,"user_id":member_id,"removed":True}
 
 @app.post("/api/organizations/{organization_id}/transfer-ownership")
@@ -1111,7 +1115,11 @@ def leave_organization(organization_id:str,request:Request,response:Response,use
         membership=one(conn,"SELECT role FROM memberships WHERE organization_id=? AND user_id=?",(organization_id,user["id"]))
         if not membership: raise HTTPException(404,"Organization membership not found")
         if membership["role"]=="owner": raise HTTPException(409,"Transfer ownership before leaving the organization")
-        audit(conn,user["id"],organization_id,None,"organization.member_left",{"user_id":user["id"],"role":membership["role"]})
+        assignments=many(conn,"SELECT tm.id,tm.team_id,t.workspace_id FROM workspace_team_members tm JOIN workspace_teams t ON t.id=tm.team_id WHERE t.workspace_id IN (SELECT id FROM workspaces WHERE organization_id=?) AND tm.user_id=?",(organization_id,user["id"]))
+        for assignment in assignments:
+            conn.execute("DELETE FROM workspace_team_members WHERE id=?",(assignment["id"],))
+            audit(conn,user["id"],organization_id,assignment["workspace_id"],"people.team_member_removed",{"team_id":assignment["team_id"],"assignment_id":assignment["id"],"member_id":user["id"],"reason":"organization_membership_left"})
+        audit(conn,user["id"],organization_id,None,"organization.member_left",{"user_id":user["id"],"role":membership["role"],"team_assignments_removed":len(assignments)})
         conn.execute("DELETE FROM memberships WHERE organization_id=? AND user_id=?",(organization_id,user["id"]))
         remaining=one(conn,"SELECT COUNT(*) AS n FROM memberships WHERE user_id=?",(user["id"],))["n"]
         if remaining==0:
