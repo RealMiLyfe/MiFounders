@@ -2940,7 +2940,7 @@ def finance_dashboard(workspace_id: str, user=Depends(get_user)):
             "cash_contribution_before_tax_and_revenue_recognition_usd":round((revenue["gross_minor"]-refunds["refunded_minor"]-payout_fees["total"])/100-ai["ai_cost_micro_usd"]/1000000,6),
             "settled_ai_requests":ai["settled_requests"],"ai_cost_by_agent":by_agent,"ai_cost_by_venture":by_venture,"venture_profitability":venture_profitability,
             "budgets":budgets,"subscriptions":subs,"outstanding_ai_credit_units":credits["outstanding_credit_units"],"orders_by_type_and_status":order_rows,
-            "accounting_note":"Cash contribution is not GAAP profit. It excludes processor fees, tax, infrastructure, deferred revenue recognition, and other operating costs."}
+            "accounting_note":"Cash contribution is not GAAP profit. It is after recorded processor payout fees and attributed AI provider costs; it excludes taxes, infrastructure, other operating costs, and deferred revenue recognition."}
 
 
 @app.get("/api/billing/catalog")
