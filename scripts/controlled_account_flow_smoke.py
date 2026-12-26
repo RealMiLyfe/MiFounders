@@ -267,7 +267,11 @@ def main():
             print("PASS: Marketing Studio campaign draft creation and submission work; creator/requester self-review is hidden")
             page.locator('[data-division="people-teams"]').click()
             team_form=page.locator('#mf-team-create-form')
-            team_form.wait_for()
+            try:
+                team_form.wait_for(timeout=10000)
+            except Exception as exc:
+                diagnostic={"url":page.url,"active_division":page.locator("#main-nav .nav-link.active").inner_text() if page.locator("#main-nav .nav-link.active").count() else None,"workspace":page.locator("#workspace-select").input_value(),"people_panel_count":page.locator("#mf-people-panel").count(),"team_form_count":team_form.count(),"content":page.locator("#content").inner_text()[:3500]}
+                raise AssertionError(f"People & Teams create form did not render: {diagnostic}; page_errors={page_errors}; console={console_messages}; failed_requests={failed_requests}") from exc
             team_form.locator('input[name="name"]').fill("QA Product Team")
             team_form.locator('textarea[name="purpose"]').fill("Validate workspace team organization and role assignments")
             team_form.locator('button[type="submit"]').click()
