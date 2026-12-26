@@ -439,6 +439,28 @@ class DivisionWorkflowIn(BaseModel):
     workspace_id: str
     objective: str = Field(min_length=5, max_length=2000)
     inputs: dict = Field(default_factory=dict)
+
+class MarketingCampaignIn(BaseModel):
+    workspace_id: str
+    name: str = Field(min_length=2, max_length=160)
+    objective: str = Field(min_length=5, max_length=2000)
+    audience: str = Field(default="", max_length=1000)
+    channels: list[Literal["website","email","social","paid_ads","events","partner","other"]] = Field(default_factory=list, max_length=8)
+    content_draft: str = Field(default="", max_length=12000)
+    measurement_plan: str = Field(default="", max_length=3000)
+
+class MarketingCampaignUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=2, max_length=160)
+    objective: Optional[str] = Field(default=None, min_length=5, max_length=2000)
+    audience: Optional[str] = Field(default=None, max_length=1000)
+    channels: Optional[list[Literal["website","email","social","paid_ads","events","partner","other"]]] = Field(default=None, max_length=8)
+    content_draft: Optional[str] = Field(default=None, max_length=12000)
+    measurement_plan: Optional[str] = Field(default=None, max_length=3000)
+
+class MarketingCampaignReviewIn(BaseModel):
+    decision: Literal["approve","request_changes"]
+    notes: str = Field(default="", max_length=2000)
+
 class AgentJobReviewIn(BaseModel):
     workspace_id: str
     decision: Literal["approve", "reject"]
@@ -1130,6 +1152,7 @@ def export_workspace(workspace_id:str,user=Depends(get_user)):
             "business_milestones":many(conn,"SELECT id,business_id,title,due_date,status,owner_user_id,notes,created_by,created_at,updated_at FROM business_milestones WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "task_dependencies":many(conn,"SELECT task_id,depends_on_task_id,created_by,created_at FROM task_dependencies WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "project_status_history":many(conn,"SELECT id,project_id,from_status,to_status,changed_by,changed_at FROM project_status_events WHERE workspace_id=? ORDER BY changed_at",(workspace_id,)),
+            "marketing_campaigns":many(conn,"SELECT id,name,objective,audience,channels_json,content_draft,measurement_plan,status,created_by,updated_by,submitted_at,submitted_by,reviewed_by,review_notes,reviewed_at,created_at,updated_at FROM marketing_campaigns WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "contacts":many(conn,"SELECT id,name,email,company,role_title,relationship,notes,created_by,created_at,updated_at FROM contacts WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "opportunities":many(conn,"SELECT id,contact_id,name,stage,estimated_value_cents,currency,expected_close_date,notes,created_by,created_at,updated_at FROM opportunities WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "projects":many(conn,"SELECT id,name,description,status,owner_user_id,due_date,created_by,created_at,updated_at FROM projects WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
@@ -1220,6 +1243,111 @@ def delete_business_milestone(milestone_id:str,user=Depends(get_user)):
         conn.execute("DELETE FROM business_milestones WHERE id=?",(milestone_id,))
         audit(conn,user["id"],row["organization_id"],row["workspace_id"],"business.milestone_deleted",{"business_id":row["business_id"],"milestone_id":milestone_id})
         return {"id":milestone_id,"deleted":True}
+
+@app.get("/api/marketing/campaigns")
+def list_marketing_campaigns(workspace_id: str,user=Depends(get_user)):
+    with connect() as conn:
+        member_workspace(conn,user["id"],workspace_id)
+        rows=many(conn,"SELECT * FROM marketing_campaigns WHERE workspace_id=? ORDER BY updated_at DESC",(workspace_id,))
+        for row in rows:
+            row["channels"]=json.loads(row.pop("channels_json") or "[]")
+        return rows
+
+@app.post("/api/marketing/campaigns",status_code=201)
+def create_marketing_campaign(body: MarketingCampaignIn,user=Depends(get_user)):
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],body.workspace_id); owner_required(ws)
+        stamp=now(); campaign_id=uid()
+        channels=list(dict.fromkeys(body.channels))
+        conn.execute("""INSERT INTO marketing_campaigns
+          (id,workspace_id,name,objective,audience,channels_json,content_draft,measurement_plan,status,
+           created_by,updated_by,created_at,updated_at)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+          (campaign_id,body.workspace_id,body.name.strip(),body.objective.strip(),body.audience.strip(),
+           json.dumps(channels),body.content_draft.strip(),body.measurement_plan.strip(),"draft",
+           user["id"],user["id"],stamp,stamp))
+        audit(conn,user["id"],ws["organization_id"],body.workspace_id,"marketing.campaign_created",
+              {"campaign_id":campaign_id,"channels":channels})
+        row=one(conn,"SELECT * FROM marketing_campaigns WHERE id=?",(campaign_id,))
+        row["channels"]=json.loads(row.pop("channels_json") or "[]")
+        return row
+
+@app.patch("/api/marketing/campaigns/{campaign_id}")
+def update_marketing_campaign(campaign_id:str,body:MarketingCampaignUpdate,user=Depends(get_user)):
+    fields=body.model_dump(exclude_unset=True)
+    if not fields: raise HTTPException(422,"At least one campaign field is required")
+    if any(value is None for value in fields.values()): raise HTTPException(422,"Campaign fields cannot be null; use an empty string to clear optional text")
+    with connect() as conn:
+        row=one(conn,"SELECT * FROM marketing_campaigns WHERE id=?",(campaign_id,))
+        if not row: raise HTTPException(404,"Campaign not found")
+        ws=member_workspace(conn,user["id"],row["workspace_id"]); owner_required(ws)
+        if row["status"] not in ("draft","changes_requested"):
+            raise HTTPException(409,"Only draft or changes-requested campaigns can be edited")
+        if "name" in fields and fields["name"] is not None: fields["name"]=fields["name"].strip()
+        if "objective" in fields and fields["objective"] is not None: fields["objective"]=fields["objective"].strip()
+        if "audience" in fields and fields["audience"] is not None: fields["audience"]=fields["audience"].strip()
+        if "content_draft" in fields and fields["content_draft"] is not None: fields["content_draft"]=fields["content_draft"].strip()
+        if "measurement_plan" in fields and fields["measurement_plan"] is not None: fields["measurement_plan"]=fields["measurement_plan"].strip()
+        if "channels" in fields:
+            if fields["channels"] is None: raise HTTPException(422,"channels cannot be null")
+            fields["channels_json"]=json.dumps(list(dict.fromkeys(fields.pop("channels"))))
+        assignments=",".join(f"{key}=?" for key in fields)
+        conn.execute(f"UPDATE marketing_campaigns SET {assignments},updated_by=?,updated_at=? WHERE id=?",
+                     (*fields.values(),user["id"],now(),campaign_id))
+        audit(conn,user["id"],ws["organization_id"],row["workspace_id"],"marketing.campaign_updated",
+              {"campaign_id":campaign_id,"fields":sorted(body.model_fields_set)})
+        updated=one(conn,"SELECT * FROM marketing_campaigns WHERE id=?",(campaign_id,))
+        updated["channels"]=json.loads(updated.pop("channels_json") or "[]")
+        return updated
+
+@app.post("/api/marketing/campaigns/{campaign_id}/submit")
+def submit_marketing_campaign(campaign_id:str,user=Depends(get_user)):
+    with connect() as conn:
+        row=one(conn,"SELECT * FROM marketing_campaigns WHERE id=?",(campaign_id,))
+        if not row: raise HTTPException(404,"Campaign not found")
+        ws=member_workspace(conn,user["id"],row["workspace_id"]); editor_required(ws)
+        if row["status"] not in ("draft","changes_requested"):
+            raise HTTPException(409,"Only a draft or changes-requested campaign can be submitted")
+        stamp=now()
+        conn.execute("""UPDATE marketing_campaigns SET status='in_review',submitted_at=?,submitted_by=?,reviewed_by=NULL,
+          reviewed_at=NULL,review_notes='',updated_by=?,updated_at=? WHERE id=?""",
+          (stamp,user["id"],user["id"],stamp,campaign_id))
+        audit(conn,user["id"],ws["organization_id"],row["workspace_id"],"marketing.campaign_submitted",
+              {"campaign_id":campaign_id})
+        return {"id":campaign_id,"status":"in_review","submitted_at":stamp}
+
+@app.post("/api/marketing/campaigns/{campaign_id}/review")
+def review_marketing_campaign(campaign_id:str,body:MarketingCampaignReviewIn,user=Depends(get_user)):
+    with connect() as conn:
+        row=one(conn,"SELECT * FROM marketing_campaigns WHERE id=?",(campaign_id,))
+        if not row: raise HTTPException(404,"Campaign not found")
+        ws=member_workspace(conn,user["id"],row["workspace_id"]); owner_required(ws)
+        if row["status"]!="in_review": raise HTTPException(409,"Campaign is not awaiting review")
+        if row["created_by"]==user["id"] or row["submitted_by"]==user["id"]: raise HTTPException(403,"The campaign creator or requester cannot review their own campaign")
+        if body.decision=="request_changes" and not body.notes.strip():
+            raise HTTPException(422,"Review notes are required when requesting changes")
+        stamp=now(); status="approved" if body.decision=="approve" else "changes_requested"
+        conn.execute("""UPDATE marketing_campaigns SET status=?,reviewed_by=?,review_notes=?,reviewed_at=?,
+          updated_by=?,updated_at=? WHERE id=?""",
+          (status,user["id"],body.notes.strip(),stamp,user["id"],stamp,campaign_id))
+        audit(conn,user["id"],ws["organization_id"],row["workspace_id"],"marketing.campaign_reviewed",
+              {"campaign_id":campaign_id,"decision":body.decision,"status":status})
+        return {"id":campaign_id,"status":status,"reviewed_by":user["id"],"reviewed_at":stamp}
+
+@app.post("/api/marketing/campaigns/{campaign_id}/archive")
+def archive_marketing_campaign(campaign_id:str,user=Depends(get_user)):
+    with connect() as conn:
+        row=one(conn,"SELECT * FROM marketing_campaigns WHERE id=?",(campaign_id,))
+        if not row: raise HTTPException(404,"Campaign not found")
+        ws=member_workspace(conn,user["id"],row["workspace_id"]); owner_required(ws)
+        if row["status"]=="in_review": raise HTTPException(409,"Withdraw the review request before archiving")
+        if row["status"]=="archived": return {"id":campaign_id,"status":"archived"}
+        stamp=now()
+        conn.execute("UPDATE marketing_campaigns SET status='archived',updated_by=?,updated_at=? WHERE id=?",
+                     (user["id"],stamp,campaign_id))
+        audit(conn,user["id"],ws["organization_id"],row["workspace_id"],"marketing.campaign_archived",
+              {"campaign_id":campaign_id,"previous_status":row["status"]})
+        return {"id":campaign_id,"status":"archived"}
 
 @app.get("/api/contacts")
 def list_contacts(workspace_id: str,user=Depends(get_user)):
