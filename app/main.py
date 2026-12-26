@@ -1304,11 +1304,18 @@ def delete_business_milestone(milestone_id:str,user=Depends(get_user)):
         audit(conn,user["id"],row["organization_id"],row["workspace_id"],"business.milestone_deleted",{"business_id":row["business_id"],"milestone_id":milestone_id})
         return {"id":milestone_id,"deleted":True}
 
+def _venture_pending_stage_gate(conn, assessment_id: str):
+    return one(conn,"SELECT id FROM venture_stage_gate_requests WHERE assessment_id=? AND status='pending'",(assessment_id,))
+
 @app.get("/api/venture/assessments")
 def list_venture_assessments(workspace_id: str, user=Depends(get_user)):
     with connect() as conn:
         member_workspace(conn,user["id"],workspace_id)
-        return many(conn,"SELECT a.*,b.name AS business_name,b.stage AS business_stage FROM venture_assessments a JOIN businesses b ON b.id=a.business_id WHERE a.workspace_id=? ORDER BY a.updated_at DESC",(workspace_id,))
+        rows=many(conn,"SELECT a.*,b.name AS business_name,b.stage AS business_stage FROM venture_assessments a JOIN businesses b ON b.id=a.business_id WHERE a.workspace_id=? ORDER BY a.updated_at DESC",(workspace_id,))
+        for row in rows:
+            row["experiments"]=many(conn,"SELECT e.*,u.name AS owner_name FROM venture_experiments e LEFT JOIN users u ON u.id=e.owner_user_id WHERE e.assessment_id=? AND e.workspace_id=? ORDER BY COALESCE(e.due_date,'9999-12-31'),e.created_at",(row["id"],workspace_id))
+            row["stage_gate_requests"]=many(conn,"SELECT g.*,u.name AS reviewer_name FROM venture_stage_gate_requests g LEFT JOIN users u ON u.id=g.reviewed_by WHERE g.assessment_id=? AND g.workspace_id=? ORDER BY g.created_at DESC",(row["id"],workspace_id))
+        return rows
 
 @app.get("/api/businesses/{business_id}/venture-assessment")
 def get_venture_assessment(business_id: str, user=Depends(get_user)):
@@ -1317,16 +1324,18 @@ def get_venture_assessment(business_id: str, user=Depends(get_user)):
         if not row: raise HTTPException(404,"Business not found")
         member_workspace(conn,user["id"],row["workspace_id"])
         assessment=one(conn,"SELECT * FROM venture_assessments WHERE business_id=? AND workspace_id=?",(business_id,row["workspace_id"]))
-        return assessment or {"business_id":business_id,"workspace_id":row["workspace_id"],"decision":"explore"}
+        return assessment or {"business_id":business_id,"workspace_id":row["workspace_id"],"title":"Opportunity validation","decision":"explore"}
 
 @app.put("/api/businesses/{business_id}/venture-assessment")
 def save_venture_assessment(business_id: str, body: VentureAssessmentIn, user=Depends(get_user)):
+    if len(body.title.strip())<2: raise HTTPException(422,"Assessment title must contain at least 2 non-space characters")
     values=body.model_dump()
     with connect() as conn:
         row=one(conn,"SELECT b.id,b.workspace_id,w.organization_id FROM businesses b JOIN workspaces w ON w.id=b.workspace_id WHERE b.id=?",(business_id,))
         if not row: raise HTTPException(404,"Business not found")
         ws=member_workspace(conn,user["id"],row["workspace_id"]); owner_required(ws)
         existing=one(conn,"SELECT id,created_by,created_at FROM venture_assessments WHERE business_id=? AND workspace_id=?",(business_id,row["workspace_id"]))
+        if existing and _venture_pending_stage_gate(conn,existing["id"]): raise HTTPException(409,"Assessment is locked while its stage-gate review is pending")
         stamp=now()
         if existing:
             assignments=",".join(f"{key}=?" for key in values)
