@@ -263,7 +263,7 @@ def main():
             page.locator('[data-mf-campaign-submit]').first.click()
             page.get_by_text("Campaign submitted for independent review.").wait_for()
             assert page.locator('[data-mf-campaign-review]').count()==0, "Campaign creator/requester must not review their own campaign"
-            page.locator('#mf-marketing-panel').get_by_text("in review", exact=False).wait_for()
+            page.locator('#mf-marketing-panel .badge.in_review').wait_for()
             print("PASS: Marketing Studio campaign draft creation and submission work; creator/requester self-review is hidden")
             page.locator('[data-division="operations-center"]').click()
             page.locator('[data-action="new-task"]').first.click()
