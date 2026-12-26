@@ -495,7 +495,7 @@ def test_credit_lot_grants_are_idempotent_and_reject_changed_replay_terms(db):
     db.execute("UPDATE ai_credit_accounts SET balance_units=0 WHERE id='credit'")
     first = credit_meter.grant_credit_lot(
         db, workspace_id="ws", user_id="u", units=2_000,
-        source_type="purchase", source_id="order-idempotent",
+        source_type="manual", source_id="manual-idempotent",
         idempotency_key="credit-grant-idempotent",
     )
     replay = credit_meter.grant_credit_lot(
@@ -507,7 +507,7 @@ def test_credit_lot_grants_are_idempotent_and_reject_changed_replay_terms(db):
     with pytest.raises(credit_meter.CreditError, match="different terms"):
         credit_meter.grant_credit_lot(
             db, workspace_id="ws", user_id="u", units=3_000,
-            source_type="purchase", source_id="order-idempotent",
+            source_type="manual", source_id="manual-idempotent",
             idempotency_key="credit-grant-idempotent",
         )
     assert db.execute("SELECT balance_units FROM ai_credit_accounts WHERE id='credit'").fetchone()[0] == 2_000
@@ -524,7 +524,7 @@ def test_credit_reservation_consumes_earliest_expiry_first_and_restores_source_l
     )
     purchase_id = credit_meter.grant_credit_lot(
         db, workspace_id="ws", user_id="u", units=1_000,
-        source_type="purchase", source_id="order-after-allowance",
+        source_type="manual", source_id="manual-after-allowance",
         idempotency_key="purchase-non-expiring",
     )
     _insert_credit_request(db, "credit-fifo-request", 700)
