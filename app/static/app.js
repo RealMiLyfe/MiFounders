@@ -134,6 +134,7 @@ function searchResultsPanel(){
  const q=state.search.toLowerCase();if(!q)return '';const hits=[];
  for(const t of state.tasks)if((t.title+' '+t.description+' '+t.assignee_name).toLowerCase().includes(q))hits.push({type:'Task',title:t.title,detail:nameOf(t.division_id)+' · '+t.status,division:t.division_id});
  for(const b of state.businesses)if((b.name+' '+b.description+' '+b.objective).toLowerCase().includes(q))hits.push({type:'Business',title:b.name,detail:b.stage,division:'business-builder'});
+ for(const a of state.ventureAssessments||[])if((a.title+' '+a.problem_hypothesis+' '+a.target_customer+' '+a.evidence_notes).toLowerCase().includes(q))hits.push({type:'Venture assessment',title:a.title,detail:a.business_name+' · '+a.business_stage,division:'venture-studio'});
  for(const c of state.contacts)if((c.name+' '+c.email+' '+c.company+' '+c.notes).toLowerCase().includes(q))hits.push({type:'Contact',title:c.name,detail:[c.company,c.relationship].filter(Boolean).join(' · '),division:'sales-growth'});
  for(const o of state.opportunities)if((o.name+' '+o.contact_name+' '+o.notes+' '+o.stage).toLowerCase().includes(q))hits.push({type:'Opportunity',title:o.name,detail:[o.contact_name,o.stage].filter(Boolean).join(' · '),division:'sales-growth'});
  for(const p of state.projects)if((p.name+' '+p.description+' '+p.status).toLowerCase().includes(q))hits.push({type:'Project',title:p.name,detail:p.status,division:'operations-center'});
