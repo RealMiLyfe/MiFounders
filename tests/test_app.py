@@ -1907,9 +1907,15 @@ def test_automation_event_trigger_uses_audit_outbox_and_recovers_expired_claim(c
     assert client.post(f'/api/automation/workflows/{workflow_id}/runs',json={'workspace_id':wid,'inputs':{}}).status_code==409
     task=client.post('/api/tasks',json={'workspace_id':wid,'title':'QA event source task','description':'Trigger test','division_id':'operations-center'})
     assert task.status_code==200,task.text
+    changed={**config,'name':'Task intake event revised','actions':[{'type':'draft_task','title':'Revised event action','description':'New version plan only.','division_id':'operations-center'}]}
+    v2=client.post(f'/api/automation/workflows/{workflow_id}/versions',json=changed)
+    assert v2.status_code==201 and v2.json()['version']==2
+    assert client.post(f'/api/automation/workflows/{workflow_id}/publish',params={'workspace_id':wid}).status_code==200
     with connect() as db:
-        outbox=db.execute("SELECT id,status,attempts FROM automation_event_outbox WHERE workspace_id=? AND event_type='task.created'",(wid,)).fetchone()
+        outbox=db.execute("SELECT id,status,attempts,workflow_version_id,workflow_name FROM automation_event_outbox WHERE workspace_id=? AND event_type='task.created'",(wid,)).fetchone()
         assert outbox and outbox['status']=='pending'
+        assert outbox['workflow_version_id']==created.json()['version_id']
+        assert outbox['workflow_name']=='Task intake event'
         db.execute("UPDATE automation_event_outbox SET status='processing',claimed_by='crashed-worker',lease_expires_at='2000-01-01T00:00:00+00:00' WHERE id=?",(outbox['id'],))
     result=process_automation_events(worker_id='automation-test-worker')
     assert result['claimed']==1 and result['processed']==1 and result['runs_created']==1
@@ -1919,13 +1925,16 @@ def test_automation_event_trigger_uses_audit_outbox_and_recovers_expired_claim(c
     run=runs[0]
     assert run['status']=='awaiting_approval'
     assert run['snapshot']['trigger_type']=='event'
+    assert run['snapshot']['version']==1
+    assert run['snapshot']['workflow_name']=='Task intake event'
+    assert run['snapshot']['actions'][0]['title']=='Review triggered task'
     assert run['inputs']['event_type']=='task.created'
     assert run['inputs']['task_id']==task.json()['id']
     exported=client.get(f'/api/workspaces/{wid}/export')
     assert exported.status_code==200
     bundle=exported.json()
     assert len(bundle['automation_workflows'])==1
-    assert len(bundle['automation_workflow_versions'])==1
+    assert len(bundle['automation_workflow_versions'])==2
     assert len(bundle['automation_workflow_runs'])==1
     assert len(bundle['automation_event_outbox'])==1
     with connect() as db:
