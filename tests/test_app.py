@@ -2346,10 +2346,6 @@ def test_venture_assessment_requires_editor_and_valid_decision(client):
         db.execute("INSERT INTO users(id,email,name,password_hash,created_at) VALUES(?,?,?,?,?)",
                    (member_id,member_id+"@example.com","Viewer","not-a-password-hash", "2026-12-26T00:00:00+00:00"))
         db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,'viewer')",(member_id,org))
-    with TestClient(app) as viewer:
-        login=viewer.post("/api/auth/login",json={"email":member_id+"@example.com","password":"not-a-password-hash"})
-        # Password hashes are never stored as plaintext; use the authenticated owner session
-        # to change the membership role, then assert the existing session becomes read-only.
     with connect() as db:
         db.execute("UPDATE memberships SET role='viewer' WHERE organization_id=? AND user_id=?",
                    (org,client.get("/api/auth/me").json()["user"]["id"]))
