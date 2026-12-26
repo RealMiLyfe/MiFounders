@@ -451,7 +451,7 @@ def test_migrations_are_versioned(client):
     from app.db import connect, many, DATABASE_URL
     with connect() as db:
         versions=many(db,'SELECT version FROM schema_migrations ORDER BY version')
-        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps','0023_whop_payout_fee_and_net_fields','0024_whop_withdrawal_fee_type','0025_whop_payout_workspace_allocations','0026_ai_credit_usage_reservations','0027_verified_provider_model_ids_and_prices','0028_current_anthropic_model_aliases','0029_ai_agent_model_outputs','0030_ai_credit_lots_and_expiry','0031_agent_worker_heartbeats','0032_monetization_revenue_events','0033_current_provider_catalog_refresh','0034_correct_openai_standard_model_and_price','0035_agent_capability_matrix','0036_agent_job_delegation','0037_daily_retention_lease','0038_workspace_retention_holds','0039_marketing_campaign_lifecycle','0040_workspace_teams','0041_venture_validation_assessments','0042_business_operating_blueprints','0043_sop_publication_approvals','0044_venture_experiments_and_stage_gates','0045_sales_growth_pipeline_activity','0046_automation_workflow_builder']
+        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps','0023_whop_payout_fee_and_net_fields','0024_whop_withdrawal_fee_type','0025_whop_payout_workspace_allocations','0026_ai_credit_usage_reservations','0027_verified_provider_model_ids_and_prices','0028_current_anthropic_model_aliases','0029_ai_agent_model_outputs','0030_ai_credit_lots_and_expiry','0031_agent_worker_heartbeats','0032_monetization_revenue_events','0033_current_provider_catalog_refresh','0034_correct_openai_standard_model_and_price','0035_agent_capability_matrix','0036_agent_job_delegation','0037_daily_retention_lease','0038_workspace_retention_holds','0039_marketing_campaign_lifecycle','0040_workspace_teams','0041_venture_validation_assessments','0042_business_operating_blueprints','0043_sop_publication_approvals','0044_venture_experiments_and_stage_gates','0045_sales_growth_pipeline_activity','0046_automation_workflow_builder','0047_automation_trigger_outbox']
         if DATABASE_URL.startswith(("postgresql://", "postgres://")):
             table= db.execute("SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='auth_rate_limits'").fetchone()
         else:
@@ -1159,7 +1159,7 @@ def test_migrations_are_idempotent_and_add_pending_invitation_index(client):
         else:
             index_row=db.execute("SELECT name FROM sqlite_master WHERE type='index' AND name='uq_org_invitations_pending_email'").fetchone()
         assert index_row is not None
-        assert len(versions)==len(set(versions)) and versions[-1]=='0046_automation_workflow_builder'
+        assert len(versions)==len(set(versions)) and versions[-1]=='0047_automation_trigger_outbox'
         organization_id=db.execute('SELECT organization_id FROM workspaces WHERE id=?',(workspace_id,)).fetchone()['organization_id']
         owner_id=db.execute("SELECT id FROM users WHERE email='founder@example.com'").fetchone()['id']
         stamp='2026-12-09T00:00:00+00:00'
@@ -1890,6 +1890,85 @@ def test_automation_workflow_rejects_unreviewed_actions_and_isolates_workspaces(
     response=other.get('/api/automation/workflows',params={'workspace_id':wid})
     assert response.status_code==404
     assert client.get('/api/automation/workflows',params={'workspace_id':other_wid}).status_code==404
+
+
+def test_automation_event_trigger_uses_audit_outbox_and_recovers_expired_claim(client):
+    from app.db import connect
+    from app.automation_engine import process_automation_events
+    wid=register(client)['workspace_id']
+    config={'workspace_id':wid,'name':'Task intake event','description':'React to a task record event.',
+        'trigger_type':'event','trigger_config':{'event_type':'task.created'},'conditions':[],
+        'actions':[{'type':'draft_task','title':'Review triggered task','description':'Plan only.','division_id':'operations-center'}],
+        'approval_policy':'always'}
+    created=client.post('/api/automation/workflows',json=config)
+    assert created.status_code==201,created.text
+    workflow_id=created.json()['id']
+    assert client.post(f'/api/automation/workflows/{workflow_id}/publish',params={'workspace_id':wid}).status_code==200
+    assert client.post(f'/api/automation/workflows/{workflow_id}/runs',json={'workspace_id':wid,'inputs':{}}).status_code==409
+    task=client.post('/api/tasks',json={'workspace_id':wid,'title':'QA event source task','description':'Trigger test','division_id':'operations-center'})
+    assert task.status_code==201,task.text
+    with connect() as db:
+        outbox=db.execute("SELECT id,status,attempts FROM automation_event_outbox WHERE workspace_id=? AND event_type='task.created'",(wid,)).fetchone()
+        assert outbox and outbox['status']=='pending'
+        db.execute("UPDATE automation_event_outbox SET status='processing',claimed_by='crashed-worker',lease_expires_at='2000-01-01T00:00:00+00:00' WHERE id=?",(outbox['id'],))
+    result=process_automation_events(worker_id='automation-test-worker')
+    assert result['claimed']==1 and result['processed']==1 and result['runs_created']==1
+    assert result['dead_lettered']==0
+    runs=client.get('/api/automation/runs',params={'workspace_id':wid}).json()
+    assert len(runs)==1
+    run=runs[0]
+    assert run['status']=='awaiting_approval'
+    assert run['snapshot']['trigger_type']=='event'
+    assert run['inputs']['event_type']=='task.created'
+    assert run['inputs']['task_id']==task.json()['id']
+    with connect() as db:
+        final=db.execute("SELECT status,attempts,claimed_by,lease_expires_at FROM automation_event_outbox WHERE id=?",(outbox['id'],)).fetchone()
+        assert final['status']=='processed' and final['attempts']==1
+        assert final['claimed_by'] is None and final['lease_expires_at'] is None
+    again=process_automation_events(worker_id='automation-test-worker')
+    assert again['claimed']==0 and again['runs_created']==0
+    assert len(client.get('/api/automation/runs',params={'workspace_id':wid}).json())==1
+
+
+def test_automation_schedule_trigger_coalesces_due_tick_and_creates_approval_record(client):
+    from app.db import connect
+    from app.automation_engine import process_due_automation_schedules
+    wid=register(client)['workspace_id']
+    config={'workspace_id':wid,'name':'Hourly operations check','description':'Scheduled operations review.',
+        'trigger_type':'schedule','trigger_config':{'interval_minutes':60},'conditions':[],
+        'actions':[{'type':'draft_task','title':'Review scheduled operations','description':'Plan only.','division_id':'operations-center'}],
+        'approval_policy':'always'}
+    created=client.post('/api/automation/workflows',json=config)
+    assert created.status_code==201,created.text
+    workflow_id=created.json()['id']
+    assert client.post(f'/api/automation/workflows/{workflow_id}/publish',params={'workspace_id':wid}).status_code==200
+    with connect() as db:
+        db.execute("UPDATE automation_workflows SET next_trigger_at='2020-01-01T00:00:00+00:00' WHERE id=?",(workflow_id,))
+    result=process_due_automation_schedules(worker_id='automation-scheduler-test')
+    assert result['claimed']==1 and result['runs_created']==1
+    assert client.post(f'/api/automation/workflows/{workflow_id}/runs',json={'workspace_id':wid,'inputs':{}}).status_code==409
+    runs=client.get('/api/automation/runs',params={'workspace_id':wid}).json()
+    assert len(runs)==1 and runs[0]['status']=='awaiting_approval'
+    assert runs[0]['snapshot']['trigger_type']=='schedule'
+    assert runs[0]['inputs']['scheduled_for']=='2020-01-01T00:00:00+00:00'
+    with connect() as db:
+        schedule=db.execute("SELECT next_trigger_at,last_triggered_at FROM automation_workflows WHERE id=?",(workflow_id,)).fetchone()
+        assert schedule['next_trigger_at']>'2020-01-01T00:00:00+00:00'
+        assert schedule['last_triggered_at']=='2020-01-01T00:00:00+00:00'
+    again=process_due_automation_schedules(worker_id='automation-scheduler-test')
+    assert again['claimed']==0 and again['runs_created']==0
+    assert len(client.get('/api/automation/runs',params={'workspace_id':wid}).json())==1
+
+
+def test_automation_trigger_config_is_bounded_to_supported_event_and_schedule_types(client):
+    wid=register(client)['workspace_id']
+    base={'workspace_id':wid,'name':'Bad trigger','conditions':[],
+        'actions':[{'type':'request_approval','summary':'Review a proposed internal action.'}],
+        'approval_policy':'always'}
+    bad_event={**base,'trigger_type':'event','trigger_config':{'event_type':'user.password_reset'}}
+    bad_schedule={**base,'name':'Bad schedule','trigger_type':'schedule','trigger_config':{'interval_minutes':5}}
+    assert client.post('/api/automation/workflows',json=bad_event).status_code==422
+    assert client.post('/api/automation/workflows',json=bad_schedule).status_code==422
 
 def test_division_specialist_plans_are_generated_for_all_twelve_divisions(client):
     from app.division_workflows import DIVISION_WORKFLOWS
