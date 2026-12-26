@@ -265,6 +265,27 @@ def main():
             assert page.locator('[data-mf-campaign-review]').count()==0, "Campaign creator/requester must not review their own campaign"
             page.locator('#mf-marketing-panel .badge.in_review').wait_for()
             print("PASS: Marketing Studio campaign draft creation and submission work; creator/requester self-review is hidden")
+            page.locator('[data-division="people-teams"]').click()
+            team_form=page.locator('#mf-team-create-form')
+            try:
+                team_form.wait_for(timeout=10000)
+            except Exception as exc:
+                diagnostic={"url":page.url,"active_division":page.locator("#main-nav .nav-link.active").inner_text() if page.locator("#main-nav .nav-link.active").count() else None,"workspace":page.locator("#workspace-select").input_value(),"people_panel_count":page.locator("#mf-people-panel").count(),"team_form_count":team_form.count(),"content":page.locator("#content").inner_text()[:3500]}
+                raise AssertionError(f"People & Teams create form did not render: {diagnostic}; page_errors={page_errors}; console={console_messages}; failed_requests={failed_requests}") from exc
+            team_form.locator('input[name="name"]').fill("QA Product Team")
+            team_form.locator('textarea[name="purpose"]').fill("Validate workspace team organization and role assignments")
+            team_form.locator('button[type="submit"]').click()
+            page.get_by_text("Team created and audited.").wait_for()
+            assignment_form=page.locator('[data-mf-team-assign]').first
+            assignment_form.locator('select[name="user_id"]').select_option(member_id)
+            assignment_form.locator('input[name="assignment_title"]').fill("Product lead")
+            assignment_form.locator('select[name="team_role"]').select_option("lead")
+            assignment_form.locator('textarea[name="responsibilities"]').fill("Own product planning and delivery")
+            assignment_form.locator('button[type="submit"]').click()
+            page.get_by_text("Team assignment saved and audited.").wait_for()
+            page.locator("#content").get_by_text("Product lead", exact=False).wait_for()
+            assert "Workspace access: member" in page.locator("#mf-people-panel").inner_text(), "Team assignment must not change the member's workspace access role"
+            print("PASS: People & Teams creates a functional team and assigns an existing workspace member without changing access roles")
             page.locator('[data-division="operations-center"]').click()
             page.locator('[data-action="new-task"]').first.click()
             page.locator('#mf-title').fill('QA assigned follow-up')

@@ -418,7 +418,7 @@ def test_migrations_are_versioned(client):
     from app.db import connect, many, DATABASE_URL
     with connect() as db:
         versions=many(db,'SELECT version FROM schema_migrations ORDER BY version')
-        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps','0023_whop_payout_fee_and_net_fields','0024_whop_withdrawal_fee_type','0025_whop_payout_workspace_allocations','0026_ai_credit_usage_reservations','0027_verified_provider_model_ids_and_prices','0028_current_anthropic_model_aliases','0029_ai_agent_model_outputs','0030_ai_credit_lots_and_expiry','0031_agent_worker_heartbeats','0032_monetization_revenue_events','0033_current_provider_catalog_refresh','0034_correct_openai_standard_model_and_price','0035_agent_capability_matrix','0036_agent_job_delegation','0037_daily_retention_lease','0038_workspace_retention_holds','0039_marketing_campaign_lifecycle']
+        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps','0023_whop_payout_fee_and_net_fields','0024_whop_withdrawal_fee_type','0025_whop_payout_workspace_allocations','0026_ai_credit_usage_reservations','0027_verified_provider_model_ids_and_prices','0028_current_anthropic_model_aliases','0029_ai_agent_model_outputs','0030_ai_credit_lots_and_expiry','0031_agent_worker_heartbeats','0032_monetization_revenue_events','0033_current_provider_catalog_refresh','0034_correct_openai_standard_model_and_price','0035_agent_capability_matrix','0036_agent_job_delegation','0037_daily_retention_lease','0038_workspace_retention_holds','0039_marketing_campaign_lifecycle','0040_workspace_teams']
         if DATABASE_URL.startswith(("postgresql://", "postgres://")):
             table= db.execute("SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='auth_rate_limits'").fetchone()
         else:
@@ -1126,7 +1126,7 @@ def test_migrations_are_idempotent_and_add_pending_invitation_index(client):
         else:
             index_row=db.execute("SELECT name FROM sqlite_master WHERE type='index' AND name='uq_org_invitations_pending_email'").fetchone()
         assert index_row is not None
-        assert len(versions)==len(set(versions)) and versions[-1]=='0039_marketing_campaign_lifecycle'
+        assert len(versions)==len(set(versions)) and versions[-1]=='0040_workspace_teams'
         organization_id=db.execute('SELECT organization_id FROM workspaces WHERE id=?',(workspace_id,)).fetchone()['organization_id']
         owner_id=db.execute("SELECT id FROM users WHERE email='founder@example.com'").fetchone()['id']
         stamp='2026-12-09T00:00:00+00:00'
@@ -2216,3 +2216,69 @@ def test_marketing_campaigns_are_workspace_isolated_and_validate_channels(client
         "channels":["private_message"]
     })
     assert invalid.status_code==422
+
+
+def test_people_teams_are_workspace_scoped_audited_and_exported(client):
+    from app.db import connect
+    owner=register(client,"people-owner@example.com")
+    workspace_id=owner["workspace_id"]
+    owner_me=client.get("/api/auth/me").json()
+    owner_id=owner_me["user"]["id"]
+    organization_id=owner_me["workspaces"][0]["organization_id"]
+    created=client.post("/api/teams",json={"workspace_id":workspace_id,"name":"Product Team","purpose":"Own product discovery and delivery"})
+    assert created.status_code==201,created.text
+    team_id=created.json()["id"]
+    assigned=client.post(f"/api/teams/{team_id}/members",json={
+        "user_id":owner_id,"assignment_title":"Product lead","team_role":"lead",
+        "responsibilities":"Prioritize roadmap and coordinate delivery"
+    })
+    assert assigned.status_code==201,assigned.text
+    assignment_id=assigned.json()["id"]
+    duplicate_lead=client.post(f"/api/teams/{team_id}/members",json={
+        "user_id":owner_id,"assignment_title":"Second lead","team_role":"lead"
+    })
+    assert duplicate_lead.status_code==409
+    updated=client.patch(f"/api/teams/{team_id}/members/{assignment_id}",json={
+        "assignment_title":"Head of product","responsibilities":"Own discovery, priorities and delivery"
+    })
+    assert updated.status_code==200 and updated.json()["assignment_title"]=="Head of product"
+    renamed=client.patch(f"/api/teams/{team_id}",json={"purpose":"Own product strategy and delivery"})
+    assert renamed.status_code==200 and renamed.json()["purpose"]=="Own product strategy and delivery"
+    listed=client.get("/api/teams",params={"workspace_id":workspace_id})
+    assert listed.status_code==200 and listed.json()[0]["members"][0]["user_id"]==owner_id
+    exported=client.get(f"/api/workspaces/{workspace_id}/export")
+    assert exported.status_code==200
+    assert exported.json()["teams"][0]["id"]==team_id
+    assert exported.json()["team_assignments"][0]["id"]==assignment_id
+
+    with TestClient(app) as other:
+        outsider=register(other,"people-outsider@example.com")
+        outsider_id=other.get("/api/auth/me").json()["user"]["id"]
+        denied=client.post(f"/api/teams/{team_id}/members",json={"user_id":outsider_id,"team_role":"member"})
+        assert denied.status_code==422
+        with connect() as db:
+            db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,?)",
+                       (outsider_id,organization_id,"viewer"))
+        read_only=other.get("/api/teams",params={"workspace_id":workspace_id})
+        assert read_only.status_code==200 and read_only.json()[0]["id"]==team_id
+        forbidden=other.post("/api/teams",json={"workspace_id":workspace_id,"name":"Unauthorized Team"})
+        assert forbidden.status_code==403
+        outsider_assignment=client.post(f"/api/teams/{team_id}/members",json={"user_id":outsider_id,"assignment_title":"Temporary contributor","team_role":"member"})
+        assert outsider_assignment.status_code==201
+        removed=client.delete(f"/api/workspaces/{workspace_id}/members/{outsider_id}")
+        assert removed.status_code==200
+        assert removed.json()["removed"] is True
+        assert client.get("/api/teams",params={"workspace_id":workspace_id}).json()[0]["members"][0]["user_id"]==owner_id
+        assert other.get("/api/teams",params={"workspace_id":workspace_id}).status_code==404
+
+    archived=client.post(f"/api/teams/{team_id}/archive",json={})
+    assert archived.status_code==200 and archived.json()["archived"] is True
+    locked=client.patch(f"/api/teams/{team_id}",json={"name":"Changed after archive"})
+    assert locked.status_code==409
+    assignment_locked=client.delete(f"/api/teams/{team_id}/members/{assignment_id}")
+    assert assignment_locked.status_code==409
+    with connect() as db:
+        events=[r["event_type"] for r in db.execute(
+            "SELECT event_type FROM audit_events WHERE workspace_id=? AND substr(event_type,1,7)='people.' ORDER BY created_at",
+            (workspace_id,)).fetchall()]
+    assert {"people.team_created","people.team_member_assigned","people.team_assignment_updated","people.team_member_removed","people.team_updated","people.team_archived"}<=set(events)
