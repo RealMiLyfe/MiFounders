@@ -355,6 +355,7 @@ def main():
             activity_form.locator('button[type="submit"]').click()
             page.get_by_text('Opportunity activity logged and audited.').wait_for()
             page.locator('[data-opportunity-stage]').first.select_option('proposal')
+            wait_for(lambda: page.evaluate("(name)=>fetch('/api/opportunities?workspace_id='+document.querySelector('#workspace-select').value).then(r=>r.json()).then(rows=>rows.some(x=>x.name===name&&x.stage==='proposal'))",'QA Sales Opportunity'),"Sales & Growth opportunity stage update")
             sales_pipeline=page.evaluate("fetch('/api/opportunities?workspace_id='+document.querySelector('#workspace-select').value).then(r=>r.json())")
             sales_opportunity=next(x for x in sales_pipeline if x['name']=='QA Sales Opportunity')
             assert sales_opportunity['follow_up_date']=='2027-02-20'
