@@ -19,6 +19,7 @@ from .revenue_ledger import record_revenue_event
 from .divisions import DIVISIONS
 from .planning_gateway import GatewayUnavailable, generate_plan as generate_ai_plan, settings as planning_gateway_settings
 from .division_workflows import DIVISION_WORKFLOWS, WORKFLOW_BY_DIVISION
+from .automation_engine import enqueue_audit_event
 from .agent_runtime import prepare_job, RuntimePolicyError
 from .agent_delegation import delegate_job as create_delegated_job, list_child_jobs, DelegationError
 from .ai_credit_meter import grant_credit_lot, expire_credit_lots, reverse_purchased_credit_lots, revoke_subscription_allowances
@@ -224,7 +225,9 @@ def password_ok(password: str, stored: str) -> bool:
     except Exception: return False
 
 def audit(conn, user_id, org_id, workspace_id, event_type, details=None):
-    conn.execute("INSERT INTO audit_events VALUES(?,?,?,?,?,?,?)", (uid(), org_id, workspace_id, user_id, event_type, json.dumps(details or {}, separators=(",", ":")), now()))
+    event_id=uid(); stamp=now()
+    conn.execute("INSERT INTO audit_events VALUES(?,?,?,?,?,?,?)", (event_id, org_id, workspace_id, user_id, event_type, json.dumps(details or {}, separators=(",", ":")), stamp))
+    enqueue_audit_event(conn,event_id,workspace_id,event_type,stamp)
 
 def get_user(request: Request, authorization: Optional[str] = Header(default=None), mf_session: Optional[str] = Cookie(default=None), x_csrf_token: Optional[str] = Header(default=None)):
     cookie_auth = not (authorization and authorization.startswith("Bearer "))
@@ -1015,7 +1018,8 @@ def create_automation_workflow_run(workflow_id:str,body:AutomationWorkflowRunIn,
             else: matched=actual in expected if isinstance(expected,list) else False
             if not matched: passed=False; break
         snapshot={"workflow_id":workflow_id,"workflow_name":workflow["name"],"version":version["version"],
-            "trigger_type":"manual","conditions":conditions,"actions":actions,"approval_policy":"always"}
+            "workflow_content_sha256":version["content_sha256"],"trigger_type":"manual","trigger_config":{},
+            "conditions":conditions,"actions":actions,"approval_policy":"always"}
         payload={"snapshot":snapshot,"inputs":body.inputs,"condition_matched":passed}
         payload_json=json.dumps(payload,sort_keys=True,separators=(",",":"),ensure_ascii=False)
         digest=hashlib.sha256(payload_json.encode()).hexdigest()
