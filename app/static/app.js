@@ -715,7 +715,7 @@ decorateDivision=function(){
   const content=document.getElementById('content');
   if(!content)return;
   if(state.division==='people-teams'&&!document.getElementById('mf-people-panel'))content.insertAdjacentHTML('afterbegin',mfV09bPeoplePanel());
-  if(state.division==='marketing-studio'&&!document.getElementById('mf-marketing-panel'))content.insertAdjacentHTML('afterbegin',mfV09bMarketingPanel());
+  /* Marketing Studio is rendered by the campaign lifecycle panel below. */
   if(state.division==='ai-workforce'&&!document.getElementById('mf-ai-job-queue'))content.insertAdjacentHTML('beforeend',mfJobQueuePanel());
   if(state.division==='automation-engine'){
     if(!document.getElementById('mf-division-workflow-launch'))content.insertAdjacentHTML('afterbegin',mfDivisionWorkflowLaunchPanel());
