@@ -2279,4 +2279,4 @@ def test_people_teams_are_workspace_scoped_audited_and_exported(client):
         events=[r["event_type"] for r in db.execute(
             "SELECT event_type FROM audit_events WHERE workspace_id=? AND substr(event_type,1,7)='people.' ORDER BY created_at",
             (workspace_id,)).fetchall()]
-    assert {"people.team_created","people.team_member_assigned","people.team_assignment_updated","people.team_updated","people.team_archived"}<=set(events)
+    assert {"people.team_created","people.team_member_assigned","people.team_assignment_updated","people.team_member_removed","people.team_updated","people.team_archived"}<=set(events)
