@@ -287,6 +287,7 @@ def test_workspace_contacts_and_opportunities_are_tenant_scoped_and_audited(clie
 
 
 def test_projects_and_versioned_sops_are_workspace_scoped(client):
+    from app.db import connect
     wid=register(client)['workspace_id']; owner=client.get('/api/auth/me').json()['user']['id']
     project=client.post('/api/projects',json={'workspace_id':wid,'name':'Launch readiness','description':'Plan the first launch','owner_user_id':owner,'due_date':'2027-05-01'})
     assert project.status_code==201,project.text
@@ -295,14 +296,25 @@ def test_projects_and_versioned_sops_are_workspace_scoped(client):
     created=client.post('/api/sops',json={'workspace_id':wid,'title':'Customer intake checklist','content':'Capture the request, confirm the scope, and record the next step.'})
     assert created.status_code==201,created.text
     sid=created.json()['id']
-    assert client.post(f'/api/sops/{sid}/publish').json()['status']=='published'
+    assert client.post(f'/api/sops/{sid}/publish',json={}).status_code==409
+    submitted=client.post(f'/api/sops/{sid}/submit',json={})
+    assert submitted.status_code==200,submitted.text
+    approval_id=submitted.json()['approval_id']
+    assert client.get('/api/sops',params={'workspace_id':wid}).json()[0]['status']=='in_review'
+    assert client.post(f'/api/sops/{sid}/versions',json={'title':'Customer intake checklist v2','content':'Confirm the request, scope, owner, expected timeline, and next step.'}).status_code==409
+    with TestClient(app) as reviewer:
+        register(reviewer,'ops-reviewer@example.com')
+        reviewer_id=reviewer.get('/api/auth/me').json()['user']['id']
+        with connect() as db:
+            organization_id=db.execute('SELECT organization_id FROM workspaces WHERE id=?',(wid,)).fetchone()['organization_id']
+            db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,'admin')",(reviewer_id,organization_id))
+        reviewed=reviewer.patch(f'/api/approvals/{approval_id}',json={'status':'approved'})
+        assert reviewed.status_code==200 and reviewed.json()['published_sop_id']==sid
+    assert client.get('/api/sops',params={'workspace_id':wid}).json()[0]['status']=='published'
     second=client.post(f'/api/sops/{sid}/versions',json={'title':'Customer intake checklist v2','content':'Confirm the request, scope, owner, expected timeline, and next step.'})
     assert second.status_code==201 and second.json()['current_version']==2
     assert client.get('/api/sops',params={'workspace_id':wid}).json()[0]['status']=='draft'
-    assert client.post(f'/api/sops/{sid}/publish').json()['version']==2
     assert len(client.get(f'/api/sops/{sid}/versions').json())==2
-    assert client.post(f'/api/sops/{sid}/archive').json()['status']=='archived'
-    assert client.post(f'/api/sops/{sid}/versions',json={'title':'Invalid new SOP revision','content':'A sufficiently detailed procedure body.'}).status_code==409
     with TestClient(app) as outsider:
         register(outsider,'ops-outsider@example.com')
         assert outsider.get('/api/projects',params={'workspace_id':wid}).status_code==404
@@ -325,7 +337,7 @@ def test_approval_is_payload_bound_independent_and_only_a_record(client):
             reviewer_id=db.execute('SELECT id FROM users WHERE email=?',('approval-reviewer@example.com',)).fetchone()['id']
             db.execute('INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,?)',(reviewer_id,org,'admin'))
         reviewed=reviewer.patch(f'/api/approvals/{aid}',json={'status':'approved'})
-        assert reviewed.status_code==200 and reviewed.json()['payload_sha256']==result['workflow']['payload_sha256'] and 'No external action' in reviewed.json()['note']
+        assert reviewed.status_code==200 and reviewed.json()['payload_sha256']==result['workflow']['payload_sha256'] and 'no external action' in reviewed.json()['note'].lower()
         assert reviewer.patch(f'/api/approvals/{aid}',json={'status':'approved'}).status_code==409
 
 def test_expired_preview_and_bound_approval_are_not_reusable(client):
@@ -418,7 +430,7 @@ def test_migrations_are_versioned(client):
     from app.db import connect, many, DATABASE_URL
     with connect() as db:
         versions=many(db,'SELECT version FROM schema_migrations ORDER BY version')
-        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps','0023_whop_payout_fee_and_net_fields','0024_whop_withdrawal_fee_type','0025_whop_payout_workspace_allocations','0026_ai_credit_usage_reservations','0027_verified_provider_model_ids_and_prices','0028_current_anthropic_model_aliases','0029_ai_agent_model_outputs','0030_ai_credit_lots_and_expiry','0031_agent_worker_heartbeats','0032_monetization_revenue_events','0033_current_provider_catalog_refresh','0034_correct_openai_standard_model_and_price','0035_agent_capability_matrix','0036_agent_job_delegation','0037_daily_retention_lease','0038_workspace_retention_holds','0039_marketing_campaign_lifecycle','0040_workspace_teams','0041_venture_validation_assessments','0042_business_operating_blueprints']
+        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps','0023_whop_payout_fee_and_net_fields','0024_whop_withdrawal_fee_type','0025_whop_payout_workspace_allocations','0026_ai_credit_usage_reservations','0027_verified_provider_model_ids_and_prices','0028_current_anthropic_model_aliases','0029_ai_agent_model_outputs','0030_ai_credit_lots_and_expiry','0031_agent_worker_heartbeats','0032_monetization_revenue_events','0033_current_provider_catalog_refresh','0034_correct_openai_standard_model_and_price','0035_agent_capability_matrix','0036_agent_job_delegation','0037_daily_retention_lease','0038_workspace_retention_holds','0039_marketing_campaign_lifecycle','0040_workspace_teams','0041_venture_validation_assessments','0042_business_operating_blueprints','0043_sop_publication_approvals']
         if DATABASE_URL.startswith(("postgresql://", "postgres://")):
             table= db.execute("SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='auth_rate_limits'").fetchone()
         else:
@@ -1126,7 +1138,7 @@ def test_migrations_are_idempotent_and_add_pending_invitation_index(client):
         else:
             index_row=db.execute("SELECT name FROM sqlite_master WHERE type='index' AND name='uq_org_invitations_pending_email'").fetchone()
         assert index_row is not None
-        assert len(versions)==len(set(versions)) and versions[-1]=='0042_business_operating_blueprints'
+        assert len(versions)==len(set(versions)) and versions[-1]=='0043_sop_publication_approvals'
         organization_id=db.execute('SELECT organization_id FROM workspaces WHERE id=?',(workspace_id,)).fetchone()['organization_id']
         owner_id=db.execute("SELECT id FROM users WHERE email='founder@example.com'").fetchone()['id']
         stamp='2026-12-09T00:00:00+00:00'
@@ -2447,3 +2459,69 @@ def test_finance_dashboard_exposes_source_records_reconciliation_and_revenue_cas
     assert body["recognized_monetization_receivable_platform_minor"]==1000
     assert body["reconciliation_summary"]["refunds"]==1
     assert body["reconciliation_summary"]["ai_usage"]==1
+
+def test_sop_publication_requires_independent_review_of_immutable_version(client):
+    owner=register(client,"sop-owner@example.com")
+    workspace_id=owner["workspace_id"]
+    organization_id=client.get("/api/auth/me").json()["workspaces"][0]["organization_id"]
+    sop=client.post("/api/sops",json={"workspace_id":workspace_id,"title":"Customer intake","content":"1. Receive the request. 2. Verify required details. 3. Assign an owner."})
+    assert sop.status_code==201,sop.text
+    sop_id=sop.json()["id"]
+    submitted=client.post(f"/api/sops/{sop_id}/submit",json={})
+    assert submitted.status_code==200,submitted.text
+    approval_id=submitted.json()["approval_id"]
+    listed=client.get("/api/sops",params={"workspace_id":workspace_id})
+    assert listed.status_code==200 and listed.json()[0]["status"]=="in_review"
+    assert listed.json()[0]["pending_approval_id"]==approval_id
+    assert client.post(f"/api/sops/{sop_id}/versions",json={"title":"Changed procedure","content":"A revised version with new steps."}).status_code==409
+    assert client.post(f"/api/sops/{sop_id}/publish",json={}).status_code==409
+    assert client.post(f"/api/sops/{sop_id}/archive",json={}).status_code==409
+    assert client.patch(f"/api/approvals/{approval_id}",json={"status":"approved"}).status_code==403
+    with TestClient(app) as reviewer:
+        register(reviewer,"sop-reviewer@example.com")
+        reviewer_id=reviewer.get("/api/auth/me").json()["user"]["id"]
+        with connect() as db:
+            db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,?)",(reviewer_id,organization_id,"admin"))
+        reviewed=reviewer.patch(f"/api/approvals/{approval_id}",json={"status":"approved"})
+        assert reviewed.status_code==200,reviewed.text
+        assert reviewed.json()["published_sop_id"]==sop_id
+    published=client.get("/api/sops",params={"workspace_id":workspace_id}).json()[0]
+    assert published["status"]=="published"
+    assert published["content"].startswith("1. Receive")
+    with connect() as db:
+        version=db.execute("SELECT status FROM sop_versions WHERE sop_id=? AND version=1",(sop_id,)).fetchone()
+        events={r["event_type"] for r in db.execute("SELECT event_type FROM audit_events WHERE workspace_id=?",(workspace_id,)).fetchall()}
+    assert version["status"]=="published"
+    assert {"sop.submitted_for_review","sop.published","approval.reviewed"}<=events
+
+
+def test_sop_publication_rejection_keeps_draft_and_content_tampering_blocks_review(client):
+    owner=register(client,"sop-reject-owner@example.com")
+    workspace_id=owner["workspace_id"]
+    organization_id=client.get("/api/auth/me").json()["workspaces"][0]["organization_id"]
+    sop=client.post("/api/sops",json={"workspace_id":workspace_id,"title":"Incident response","content":"Record the incident, notify the owner, and preserve evidence."}).json()
+    sop_id=sop["id"]
+    submitted=client.post(f"/api/sops/{sop_id}/submit",json={}).json()
+    approval_id=submitted["approval_id"]
+    with connect() as db:
+        db.execute("UPDATE sop_versions SET content='Altered after submission' WHERE sop_id=? AND version=1",(sop_id,))
+    with TestClient(app) as reviewer:
+        register(reviewer,"sop-tamper-reviewer@example.com")
+        reviewer_id=reviewer.get("/api/auth/me").json()["user"]["id"]
+        with connect() as db:
+            db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,?)",(reviewer_id,organization_id,"admin"))
+        stale=reviewer.patch(f"/api/approvals/{approval_id}",json={"status":"approved"})
+        assert stale.status_code==409
+    assert client.get("/api/approvals",params={"workspace_id":workspace_id}).json()[0]["status"]=="pending"
+    with connect() as db:
+        db.execute("UPDATE sop_versions SET content='Record the incident, notify the owner, and preserve evidence.' WHERE sop_id=? AND version=1",(sop_id,))
+    with TestClient(app) as reviewer:
+        register(reviewer,"sop-reject-reviewer@example.com")
+        reviewer_id=reviewer.get("/api/auth/me").json()["user"]["id"]
+        with connect() as db:
+            db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,?)",(reviewer_id,organization_id,"admin"))
+        rejected=reviewer.patch(f"/api/approvals/{approval_id}",json={"status":"rejected"})
+        assert rejected.status_code==200,rejected.text
+    current=client.get("/api/sops",params={"workspace_id":workspace_id}).json()[0]
+    assert current["status"]=="draft"
+    assert current["content"]=="Record the incident, notify the owner, and preserve evidence."
