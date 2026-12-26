@@ -1122,3 +1122,18 @@ document.addEventListener('submit',async event=>{
  }catch(err){toast(err.message)}
 },true);
 boot();
+document.addEventListener('submit',async event=>{
+ const form=event.target.closest('#mf-retention-hold-form');
+ if(!form)return;
+ event.preventDefault();
+ const data=new FormData(form),toIso=value=>value?new Date(value).toISOString():null;
+ const body={reason:data.get('reason'),reference:data.get('reference')||null,starts_at:toIso(data.get('starts_at')),ends_at:toIso(data.get('ends_at'))};
+ if((data.get('starts_at')&&!body.starts_at)||(data.get('ends_at')&&!body.ends_at)){toast('Enter valid local start and end times.');return}
+ try{await api('/workspaces/'+encodeURIComponent(state.workspace.id)+'/retention-holds',{method:'POST',body:JSON.stringify(body)});await loadPage();toast('Legal hold recorded. Ephemeral cleanup will pause while it is active.')}catch(error){toast(error.message)}
+});
+document.addEventListener('click',async event=>{
+ const release=event.target.closest('[data-mf-retention-release]');
+ if(!release)return;
+ if(!confirm('Release this legal hold? Workspace ephemeral retention may resume on the next cleanup cycle.'))return;
+ try{await api('/workspaces/'+encodeURIComponent(state.workspace.id)+'/retention-holds/'+encodeURIComponent(release.dataset.mfRetentionRelease)+'/release',{method:'POST',body:JSON.stringify({release_note:'Released from Legal & Governance.'})});await loadPage();toast('Legal hold released and audited.')}catch(error){toast(error.message)}
+});
