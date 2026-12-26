@@ -913,7 +913,7 @@ def _automation_version(row):
 def list_automation_workflows(workspace_id:str,user=Depends(get_user)):
     with connect() as conn:
         member_workspace(conn,user["id"],workspace_id)
-        rows=many(conn,"""SELECT w.id,w.workspace_id,w.name,w.description,w.status,w.current_version,w.created_by,w.updated_by,w.created_at,w.updated_at,
+        rows=many(conn,"""SELECT w.id,w.workspace_id,w.name,w.description,w.status,w.current_version,w.next_trigger_at,w.last_triggered_at,w.created_by,w.updated_by,w.created_at,w.updated_at,
             v.id AS version_id,v.trigger_type,v.trigger_config_json,v.conditions_json,v.actions_json,v.approval_policy,v.content_sha256,v.state AS version_state,v.created_at AS version_created_at
             FROM automation_workflows w JOIN automation_workflow_versions v ON v.workflow_id=w.id AND v.version=w.current_version
             WHERE w.workspace_id=? ORDER BY w.updated_at DESC""",(workspace_id,))
@@ -1062,6 +1062,31 @@ def review_automation_workflow_run(run_id:str,body:AutomationWorkflowReviewIn,us
         if not changed: raise HTTPException(409,"Workflow run changed concurrently.")
         audit(conn,user["id"],ws["organization_id"],run["workspace_id"],"automation.workflow_run_reviewed",{"run_id":run_id,"decision":body.decision,"payload_sha256":run["payload_sha256"],"execution_enabled":False})
         return {"id":run_id,"status":decision,"execution_enabled":False,"note":"Approval is recorded for the exact workflow snapshot. Actions remain unexecuted."}
+
+
+@app.get("/api/automation/events")
+def list_automation_event_outbox(workspace_id:str,user=Depends(get_user)):
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id); owner_required(ws)
+        return many(conn,"""SELECT id,audit_event_id,workflow_version_id,workflow_name,event_type,status,attempts,
+            available_at,lease_expires_at,last_error,created_at,processed_at
+            FROM automation_event_outbox WHERE workspace_id=? ORDER BY created_at DESC LIMIT 100""",(workspace_id,))
+
+@app.post("/api/automation/events/{outbox_id}/retry")
+def retry_automation_event(outbox_id:str,user=Depends(get_user)):
+    with connect() as conn:
+        row=one(conn,"SELECT * FROM automation_event_outbox WHERE id=?",(outbox_id,))
+        if not row: raise HTTPException(404,"Automation event not found")
+        ws=member_workspace(conn,user["id"],row["workspace_id"]); owner_required(ws)
+        if row["status"]!="dead_letter": raise HTTPException(409,"Only a dead-lettered automation event can be retried.")
+        stamp=now()
+        changed=one(conn,"""UPDATE automation_event_outbox SET status='pending',attempts=0,available_at=?,
+            claimed_by=NULL,lease_expires_at=NULL,last_error=NULL,processed_at=NULL
+            WHERE id=? AND status='dead_letter' RETURNING id""",(stamp,outbox_id))
+        if not changed: raise HTTPException(409,"Automation event state changed concurrently.")
+        audit(conn,user["id"],ws["organization_id"],row["workspace_id"],"automation.event_requeued",
+              {"outbox_id":outbox_id,"audit_event_id":row["audit_event_id"],"workflow_version_id":row["workflow_version_id"]})
+        return {"id":outbox_id,"status":"pending","execution_enabled":False,"note":"The original event snapshot was requeued; any resulting run still requires independent approval."}
 
 @app.post("/api/automation/runs/{run_id}/cancel")
 def cancel_automation_workflow_run(run_id:str,user=Depends(get_user)):
