@@ -495,12 +495,15 @@ def main():
             role_select=page.locator(f'[data-member-role="{member_id}"]')
             role_select.select_option("viewer")
             wait_for(lambda: page.locator(f'[data-member-role="{member_id}"]').input_value()=="viewer", "browser role update")
+            page.wait_for_function("(id) => { const role=document.querySelector('[data-member-role=\\\"'+id+'\\\"]'); const remove=document.querySelector('[data-member-remove=\\\"'+id+'\\\"]'); return !!role && role.value==='viewer' && !!remove; }", arg=member_id)
             accept_dialog = lambda dialog: dialog.accept()
             page.on("dialog", accept_dialog)
-            page.locator(f'[data-member-remove="{member_id}"]').click()
+            page.locator(f'[data-member-remove="{member_id}"]').evaluate("(button) => button.click()")
             def member_absent_from_api():
-                remaining_members=page.evaluate("fetch('/api/workspaces/' + document.querySelector('#workspace-select').value + '/members').then(r => r.json())")
-                return all(member["id"] != member_id for member in remaining_members)
+                response=page.evaluate("fetch('/api/workspaces/' + document.querySelector('#workspace-select').value + '/members').then(async r => ({status:r.status,body:await r.json()}))")
+                if response["status"]!=200 or not isinstance(response["body"],list):
+                    raise AssertionError(f"membership API returned status {response['status']}: {response['body']!r}")
+                return all(member["id"] != member_id for member in response["body"])
             wait_for(member_absent_from_api,"removed member disappears from authoritative membership API")
             page.remove_listener("dialog", accept_dialog)
             print("PASS: browser governance roster, audited role change/removal, workspace JSON export, and session rotation/revocation controls")

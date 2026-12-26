@@ -511,6 +511,24 @@ class DivisionWorkflowIn(BaseModel):
     objective: str = Field(min_length=5, max_length=2000)
     inputs: dict = Field(default_factory=dict)
 
+class AutomationWorkflowIn(BaseModel):
+    workspace_id: str
+    name: str = Field(min_length=2, max_length=120)
+    description: str = Field(default="", max_length=2000)
+    trigger_type: Literal["manual","event","schedule"] = "manual"
+    trigger_config: dict = Field(default_factory=dict)
+    conditions: list[dict] = Field(default_factory=list, max_length=10)
+    actions: list[dict] = Field(min_length=1, max_length=10)
+    approval_policy: Literal["always"] = "always"
+
+class AutomationWorkflowRunIn(BaseModel):
+    workspace_id: str
+    inputs: dict = Field(default_factory=dict)
+
+class AutomationWorkflowReviewIn(BaseModel):
+    decision: Literal["approve","reject"]
+    notes: str = Field(default="", max_length=2000)
+
 class MarketingCampaignIn(BaseModel):
     workspace_id: str
     name: str = Field(min_length=2, max_length=160)
@@ -810,6 +828,251 @@ def create_division_workflow(division_id: str, body: DivisionWorkflowIn,
               {"job_id": job["id"], "division_id": division_id, "workflow_id": workflow["id"],
                "agent_id": agent["id"], "payload_sha256": job["payload_sha256"]})
         return {"job": job, "workflow": workflow, "execution_enabled": False}
+
+
+def _automation_scalar(value):
+    return value is None or isinstance(value,(str,int,float,bool))
+
+def _automation_normalize(body: AutomationWorkflowIn):
+    trigger_config=body.trigger_config
+    if body.trigger_type=="manual" and trigger_config:
+        raise HTTPException(422,"Manual triggers do not accept trigger configuration.")
+    if body.trigger_type=="event":
+        allowed_events={"task.created","business.created","opportunity.created","opportunity.stage_changed","project.created","marketing.campaign_submitted","sop.published","people.team_created"}
+        if set(trigger_config)!={"event_type"} or trigger_config.get("event_type") not in allowed_events:
+            raise HTTPException(422,"Choose a supported internal audit event trigger.")
+    if body.trigger_type=="schedule":
+        interval=trigger_config.get("interval_minutes")
+        if set(trigger_config)!={"interval_minutes"} or isinstance(interval,bool) or not isinstance(interval,int) or not 60<=interval<=10080:
+            raise HTTPException(422,"Schedule triggers require interval_minutes from 60 to 10080; schedules use UTC.")
+    conditions=[]
+    for item in body.conditions:
+        if set(item)!={"field","operator","value"}:
+            raise HTTPException(422,"Each condition must contain only field, operator and value.")
+        field=item.get("field")
+        if not isinstance(field,str) or not field.startswith("input.") or not field[6:].replace("_","").isalnum() or len(field)>80:
+            raise HTTPException(422,"Conditions may reference only simple input.field names.")
+        op=item.get("operator"); value=item.get("value")
+        if op not in {"equals","not_equals","contains","in"}:
+            raise HTTPException(422,"Unsupported condition operator.")
+        if op=="in":
+            if not isinstance(value,list) or not 1<=len(value)<=20 or not all(_automation_scalar(x) for x in value):
+                raise HTTPException(422,"The 'in' operator requires a list of up to 20 simple values.")
+        elif not _automation_scalar(value) or (isinstance(value,str) and len(value)>500):
+            raise HTTPException(422,"Condition values must be simple values of at most 500 characters.")
+        if op=="contains" and not isinstance(value,str):
+            raise HTTPException(422,"The 'contains' operator requires a text value.")
+        conditions.append({"field":field,"operator":op,"value":value})
+    actions=[]
+    valid_divisions={d["id"] for d in DIVISIONS}
+    for item in body.actions:
+        if not isinstance(item,dict):
+            raise HTTPException(422,"Each action must be a structured object.")
+        kind=item.get("type")
+        if kind=="draft_task":
+            if set(item)-{"type","title","description","division_id"}:
+                raise HTTPException(422,"Task draft actions contain unsupported fields.")
+            title=item.get("title"); description=item.get("description",""); division=item.get("division_id")
+            if not isinstance(title,str) or not 2<=len(title.strip())<=160 or not isinstance(description,str) or len(description)>2000 or division not in valid_divisions:
+                raise HTTPException(422,"Task draft action requires a title, optional description and valid division.")
+            actions.append({"type":kind,"title":title.strip(),"description":description,"division_id":division})
+        elif kind=="draft_agent_job":
+            if set(item)-{"type","objective","division_id"}:
+                raise HTTPException(422,"Agent job draft actions contain unsupported fields.")
+            objective=item.get("objective"); division=item.get("division_id")
+            if not isinstance(objective,str) or not 5<=len(objective.strip())<=2000 or division not in valid_divisions:
+                raise HTTPException(422,"Agent job draft action requires an objective and valid division.")
+            actions.append({"type":kind,"objective":objective.strip(),"division_id":division})
+        elif kind=="request_approval":
+            if set(item)-{"type","summary"}:
+                raise HTTPException(422,"Approval request actions contain unsupported fields.")
+            summary=item.get("summary")
+            if not isinstance(summary,str) or not 5<=len(summary.strip())<=1000:
+                raise HTTPException(422,"Approval request action requires a 5–1000 character summary.")
+            actions.append({"type":kind,"summary":summary.strip()})
+        else:
+            raise HTTPException(422,"Action type is not in the reviewed internal action catalog.")
+    content={"name":body.name.strip(),"description":body.description.strip(),"trigger_type":body.trigger_type,
+        "trigger_config":trigger_config,"conditions":conditions,"actions":actions,"approval_policy":"always"}
+    encoded=json.dumps(content,sort_keys=True,separators=(",",":"),ensure_ascii=False)
+    if len(encoded)>16000: raise HTTPException(422,"Workflow definition is too large.")
+    content["content_sha256"]=hashlib.sha256(encoded.encode()).hexdigest()
+    return content
+
+def _automation_version(row):
+    item=dict(row)
+    for field in ("trigger_config_json","conditions_json","actions_json"):
+        raw=item.pop(field)
+        item[field.removesuffix("_json")]=json.loads(raw)
+    return item
+
+@app.get("/api/automation/workflows")
+def list_automation_workflows(workspace_id:str,user=Depends(get_user)):
+    with connect() as conn:
+        member_workspace(conn,user["id"],workspace_id)
+        rows=many(conn,"""SELECT w.id,w.workspace_id,w.name,w.description,w.status,w.current_version,w.created_by,w.updated_by,w.created_at,w.updated_at,
+            v.id AS version_id,v.trigger_type,v.trigger_config_json,v.conditions_json,v.actions_json,v.approval_policy,v.content_sha256,v.state AS version_state,v.created_at AS version_created_at
+            FROM automation_workflows w JOIN automation_workflow_versions v ON v.workflow_id=w.id AND v.version=w.current_version
+            WHERE w.workspace_id=? ORDER BY w.updated_at DESC""",(workspace_id,))
+        return [_automation_version(row) for row in rows]
+
+@app.get("/api/automation/workflows/{workflow_id}/versions")
+def list_automation_workflow_versions(workflow_id:str,workspace_id:str,user=Depends(get_user)):
+    with connect() as conn:
+        member_workspace(conn,user["id"],workspace_id)
+        rows=many(conn,"""SELECT v.* FROM automation_workflow_versions v JOIN automation_workflows w ON w.id=v.workflow_id
+            WHERE w.id=? AND w.workspace_id=? ORDER BY v.version DESC""",(workflow_id,workspace_id))
+        return [_automation_version(row) for row in rows]
+
+@app.post("/api/automation/workflows",status_code=201)
+def create_automation_workflow(body:AutomationWorkflowIn,user=Depends(get_user)):
+    content=_automation_normalize(body)
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],body.workspace_id); owner_required(ws)
+        duplicate=one(conn,"SELECT id FROM automation_workflows WHERE workspace_id=? AND lower(name)=lower(?)",(body.workspace_id,content["name"]))
+        if duplicate: raise HTTPException(409,"A workflow with this name already exists in the workspace.")
+        workflow_id=uid(); version_id=uid(); stamp=now()
+        conn.execute("""INSERT INTO automation_workflows(id,workspace_id,name,description,status,current_version,created_by,updated_by,created_at,updated_at)
+            VALUES(?,?,?,?,'draft',1,?,?,?,?)""",(workflow_id,body.workspace_id,content["name"],content["description"],user["id"],user["id"],stamp,stamp))
+        conn.execute("""INSERT INTO automation_workflow_versions(id,workflow_id,version,trigger_type,trigger_config_json,conditions_json,actions_json,approval_policy,content_sha256,state,author_id,created_at,updated_at)
+            VALUES(?,?,1,?,?,?,?,?,?,'draft',?,?,?)""",(version_id,workflow_id,content["trigger_type"],json.dumps(content["trigger_config"],sort_keys=True),json.dumps(content["conditions"],sort_keys=True),json.dumps(content["actions"],sort_keys=True),content["approval_policy"],content["content_sha256"],user["id"],stamp,stamp))
+        audit(conn,user["id"],ws["organization_id"],body.workspace_id,"automation.workflow_created",{"workflow_id":workflow_id,"version":1,"content_sha256":content["content_sha256"]})
+        return {"id":workflow_id,"version_id":version_id,"version":1,"status":"draft","content_sha256":content["content_sha256"],"execution_enabled":False}
+
+@app.patch("/api/automation/workflows/{workflow_id}")
+def update_automation_workflow(workflow_id:str,body:AutomationWorkflowIn,user=Depends(get_user)):
+    content=_automation_normalize(body)
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],body.workspace_id); owner_required(ws)
+        workflow=one(conn,"SELECT * FROM automation_workflows WHERE id=? AND workspace_id=?",(workflow_id,body.workspace_id))
+        if not workflow: raise HTTPException(404,"Automation workflow not found")
+        version=one(conn,"SELECT * FROM automation_workflow_versions WHERE workflow_id=? AND version=?",(workflow_id,workflow["current_version"]))
+        if not version or version["state"]!="draft": raise HTTPException(409,"Only the current draft version can be edited; create a new version first.")
+        stamp=now()
+        conn.execute("""UPDATE automation_workflow_versions SET trigger_type=?,trigger_config_json=?,conditions_json=?,actions_json=?,approval_policy='always',content_sha256=?,updated_at=? WHERE id=? AND state='draft'""",
+            (content["trigger_type"],json.dumps(content["trigger_config"],sort_keys=True),json.dumps(content["conditions"],sort_keys=True),json.dumps(content["actions"],sort_keys=True),content["content_sha256"],stamp,version["id"]))
+        conn.execute("UPDATE automation_workflows SET name=?,description=?,updated_by=?,updated_at=? WHERE id=?",(content["name"],content["description"],user["id"],stamp,workflow_id))
+        audit(conn,user["id"],ws["organization_id"],body.workspace_id,"automation.workflow_updated",{"workflow_id":workflow_id,"version":workflow["current_version"],"content_sha256":content["content_sha256"]})
+        return {"id":workflow_id,"version":workflow["current_version"],"status":"draft","content_sha256":content["content_sha256"],"execution_enabled":False}
+
+@app.post("/api/automation/workflows/{workflow_id}/versions",status_code=201)
+def create_automation_workflow_version(workflow_id:str,body:AutomationWorkflowIn,user=Depends(get_user)):
+    content=_automation_normalize(body)
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],body.workspace_id); owner_required(ws)
+        workflow=one(conn,"SELECT * FROM automation_workflows WHERE id=? AND workspace_id=?",(workflow_id,body.workspace_id))
+        if not workflow: raise HTTPException(404,"Automation workflow not found")
+        current=one(conn,"SELECT state FROM automation_workflow_versions WHERE workflow_id=? AND version=?",(workflow_id,workflow["current_version"]))
+        if current and current["state"]=="draft": raise HTTPException(409,"Finish or publish the current draft before creating another version.")
+        version=int(workflow["current_version"])+1; version_id=uid(); stamp=now()
+        conn.execute("""INSERT INTO automation_workflow_versions(id,workflow_id,version,trigger_type,trigger_config_json,conditions_json,actions_json,approval_policy,content_sha256,state,author_id,created_at,updated_at)
+            VALUES(?,?,?,?,?,?,?,?,?,'draft',?,?,?)""",(version_id,workflow_id,version,content["trigger_type"],json.dumps(content["trigger_config"],sort_keys=True),json.dumps(content["conditions"],sort_keys=True),json.dumps(content["actions"],sort_keys=True),content["approval_policy"],content["content_sha256"],user["id"],stamp,stamp))
+        conn.execute("UPDATE automation_workflows SET name=?,description=?,status='draft',current_version=?,updated_by=?,updated_at=? WHERE id=?",(content["name"],content["description"],version,user["id"],stamp,workflow_id))
+        audit(conn,user["id"],ws["organization_id"],body.workspace_id,"automation.workflow_version_created",{"workflow_id":workflow_id,"version":version,"content_sha256":content["content_sha256"]})
+        return {"id":workflow_id,"version_id":version_id,"version":version,"status":"draft","content_sha256":content["content_sha256"],"execution_enabled":False}
+
+@app.post("/api/automation/workflows/{workflow_id}/publish")
+def publish_automation_workflow(workflow_id:str,workspace_id:str,user=Depends(get_user)):
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id); owner_required(ws)
+        workflow=one(conn,"SELECT * FROM automation_workflows WHERE id=? AND workspace_id=?",(workflow_id,workspace_id))
+        if not workflow: raise HTTPException(404,"Automation workflow not found")
+        version=one(conn,"SELECT * FROM automation_workflow_versions WHERE workflow_id=? AND version=?",(workflow_id,workflow["current_version"]))
+        if not version or version["state"]!="draft": raise HTTPException(409,"Only the current draft can be published.")
+        stamp=now()
+        conn.execute("UPDATE automation_workflow_versions SET state='superseded',updated_at=? WHERE workflow_id=? AND state='published'",(stamp,workflow_id))
+        changed=one(conn,"UPDATE automation_workflow_versions SET state='published',published_at=?,updated_at=? WHERE id=? AND state='draft' RETURNING id",(stamp,stamp,version["id"]))
+        if not changed: raise HTTPException(409,"Workflow version changed concurrently.")
+        next_trigger_at=None
+        if version["trigger_type"]=="schedule":
+            interval=json.loads(version["trigger_config_json"])["interval_minutes"]
+            next_trigger_at=(datetime.now(timezone.utc)+timedelta(minutes=interval)).isoformat()
+        conn.execute("UPDATE automation_workflows SET status='published',next_trigger_at=?,last_triggered_at=NULL,updated_by=?,updated_at=? WHERE id=?",(next_trigger_at,user["id"],stamp,workflow_id))
+        audit(conn,user["id"],ws["organization_id"],workspace_id,"automation.workflow_published",{"workflow_id":workflow_id,"version":workflow["current_version"],"content_sha256":version["content_sha256"]})
+        return {"id":workflow_id,"version":workflow["current_version"],"status":"published","execution_enabled":False}
+
+@app.post("/api/automation/workflows/{workflow_id}/runs",status_code=201)
+def create_automation_workflow_run(workflow_id:str,body:AutomationWorkflowRunIn,
+        idempotency_key:Optional[str]=Header(default=None,alias="Idempotency-Key"),user=Depends(get_user)):
+    if idempotency_key is not None and (not idempotency_key.strip() or len(idempotency_key)>200):
+        raise HTTPException(422,"Invalid idempotency key.")
+    encoded_inputs=json.dumps(body.inputs,sort_keys=True,separators=(",",":"),ensure_ascii=False)
+    if len(encoded_inputs)>8000: raise HTTPException(422,"Workflow run inputs are too large.")
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],body.workspace_id); editor_required(ws)
+        workflow=one(conn,"SELECT * FROM automation_workflows WHERE id=? AND workspace_id=?",(workflow_id,body.workspace_id))
+        if not workflow: raise HTTPException(404,"Automation workflow not found")
+        version=one(conn,"SELECT * FROM automation_workflow_versions WHERE workflow_id=? AND version=?",(workflow_id,workflow["current_version"]))
+        if not version or version["state"]!="published": raise HTTPException(409,"Publish a workflow version before starting a run.")
+        if version["trigger_type"]!="manual": raise HTTPException(409,"Only manual-trigger workflows can be started directly; this workflow is event/schedule driven.")
+        conditions=json.loads(version["conditions_json"]); actions=json.loads(version["actions_json"])
+        passed=True
+        for condition in conditions:
+            key=condition["field"][6:]; actual=body.inputs.get(key); expected=condition["value"]; op=condition["operator"]
+            if op=="equals": matched=actual==expected
+            elif op=="not_equals": matched=actual!=expected
+            elif op=="contains": matched=isinstance(actual,str) and expected in actual
+            else: matched=actual in expected if isinstance(expected,list) else False
+            if not matched: passed=False; break
+        snapshot={"workflow_id":workflow_id,"workflow_name":workflow["name"],"version":version["version"],
+            "trigger_type":"manual","conditions":conditions,"actions":actions,"approval_policy":"always"}
+        payload={"snapshot":snapshot,"inputs":body.inputs,"condition_matched":passed}
+        payload_json=json.dumps(payload,sort_keys=True,separators=(",",":"),ensure_ascii=False)
+        digest=hashlib.sha256(payload_json.encode()).hexdigest()
+        if idempotency_key:
+            existing=one(conn,"SELECT * FROM automation_workflow_runs WHERE workspace_id=? AND idempotency_key=?",(body.workspace_id,idempotency_key))
+            if existing:
+                if existing["payload_sha256"]!=digest: raise HTTPException(409,"Idempotency key was already used for a different workflow run.")
+                return {"id":existing["id"],"status":existing["status"],"payload_sha256":digest,"idempotent_replay":True,"execution_enabled":False}
+        run_id=uid(); stamp=now(); status="awaiting_approval" if passed else "skipped_condition"
+        conn.execute("""INSERT INTO automation_workflow_runs(id,workspace_id,workflow_id,workflow_version_id,requested_by,status,inputs_json,snapshot_json,payload_sha256,idempotency_key,created_at,updated_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",(run_id,body.workspace_id,workflow_id,version["id"],user["id"],status,encoded_inputs,json.dumps(snapshot,sort_keys=True),digest,idempotency_key,stamp,stamp))
+        audit(conn,user["id"],ws["organization_id"],body.workspace_id,"automation.workflow_run_created",{"run_id":run_id,"workflow_id":workflow_id,"version":version["version"],"status":status,"payload_sha256":digest})
+        return {"id":run_id,"status":status,"payload_sha256":digest,"approval_required":passed,"execution_enabled":False,
+            "note":"A matching run waits for independent approval. Approval records authorization only; it does not execute actions."}
+
+@app.get("/api/automation/runs")
+def list_automation_workflow_runs(workspace_id:str,user=Depends(get_user)):
+    with connect() as conn:
+        member_workspace(conn,user["id"],workspace_id)
+        rows=many(conn,"""SELECT r.id,r.workflow_id,w.name AS workflow_name,r.workflow_version_id,r.requested_by,r.status,r.inputs_json,r.snapshot_json,r.payload_sha256,r.reviewer_id,r.review_notes,r.reviewed_at,r.created_at,r.updated_at
+            FROM automation_workflow_runs r JOIN automation_workflows w ON w.id=r.workflow_id
+            WHERE r.workspace_id=? ORDER BY r.created_at DESC LIMIT 200""",(workspace_id,))
+        for row in rows:
+            row["inputs"]=json.loads(row.pop("inputs_json")); row["snapshot"]=json.loads(row.pop("snapshot_json"))
+        return rows
+
+@app.post("/api/automation/runs/{run_id}/review")
+def review_automation_workflow_run(run_id:str,body:AutomationWorkflowReviewIn,user=Depends(get_user)):
+    with connect() as conn:
+        run=one(conn,"SELECT * FROM automation_workflow_runs WHERE id=?",(run_id,))
+        if not run: raise HTTPException(404,"Automation workflow run not found")
+        ws=member_workspace(conn,user["id"],run["workspace_id"]); owner_required(ws)
+        if run["status"]!="awaiting_approval": raise HTTPException(409,"Workflow run is not awaiting approval.")
+        if run["requested_by"]==user["id"]: raise HTTPException(403,"The requester cannot approve their own workflow run.")
+        snapshot=json.loads(run["snapshot_json"]); digest=hashlib.sha256(json.dumps({"snapshot":snapshot,"inputs":json.loads(run["inputs_json"]),"condition_matched":True},sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest()
+        if digest!=run["payload_sha256"]: raise HTTPException(409,"Workflow run snapshot integrity check failed.")
+        decision="approved_not_executed" if body.decision=="approve" else "rejected"; stamp=now()
+        changed=one(conn,"UPDATE automation_workflow_runs SET status=?,reviewer_id=?,review_notes=?,reviewed_at=?,updated_at=? WHERE id=? AND status='awaiting_approval' RETURNING id",
+            (decision,user["id"],body.notes.strip(),stamp,stamp,run_id))
+        if not changed: raise HTTPException(409,"Workflow run changed concurrently.")
+        audit(conn,user["id"],ws["organization_id"],run["workspace_id"],"automation.workflow_run_reviewed",{"run_id":run_id,"decision":body.decision,"payload_sha256":run["payload_sha256"],"execution_enabled":False})
+        return {"id":run_id,"status":decision,"execution_enabled":False,"note":"Approval is recorded for the exact workflow snapshot. Actions remain unexecuted."}
+
+@app.post("/api/automation/runs/{run_id}/cancel")
+def cancel_automation_workflow_run(run_id:str,user=Depends(get_user)):
+    with connect() as conn:
+        run=one(conn,"SELECT * FROM automation_workflow_runs WHERE id=?",(run_id,))
+        if not run: raise HTTPException(404,"Automation workflow run not found")
+        ws=member_workspace(conn,user["id"],run["workspace_id"])
+        if run["requested_by"]!=user["id"] and ws["role"] not in {"owner","admin"}:
+            raise HTTPException(403,"Only the requester or an owner/admin can cancel this run.")
+        if run["status"]!="awaiting_approval": raise HTTPException(409,"Only a pending workflow run can be cancelled.")
+        stamp=now()
+        changed=one(conn,"UPDATE automation_workflow_runs SET status='cancelled',updated_at=? WHERE id=? AND status='awaiting_approval' RETURNING id",(stamp,run_id))
+        if not changed: raise HTTPException(409,"Workflow run changed concurrently.")
+        audit(conn,user["id"],ws["organization_id"],run["workspace_id"],"automation.workflow_run_cancelled",{"run_id":run_id,"payload_sha256":run["payload_sha256"]})
+        return {"id":run_id,"status":"cancelled","execution_enabled":False}
 
 @app.get("/api/admin/workers/health")
 def admin_worker_health(workspace_id: str, user=Depends(get_user)):
