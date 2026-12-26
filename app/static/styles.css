@@ -64,3 +64,13 @@
 .mf-venture-create-experiment{display:grid;gap:10px;padding:16px;border:1px dashed var(--border,#dce4e9);border-radius:12px;background:var(--surface-muted,#f5f8fa)}
 .mf-venture-section form{display:grid;gap:10px}
 .mf-venture-section .field{margin:0}
+
+/* Sales & Growth opportunity pipeline */
+.mf-opportunity-card{display:grid;gap:12px;padding:16px;border:1px solid var(--border,#dce4e9);border-radius:12px;background:var(--surface,#fff)}
+.mf-opportunity-meta{display:flex;flex-wrap:wrap;gap:8px 16px;color:var(--text-muted,#526574);font-size:12px}
+.mf-opportunity-card p{margin:0;font-size:13px;line-height:1.5}
+.mf-opportunity-details{border-top:1px solid var(--border,#dce4e9);padding-top:10px}
+.mf-opportunity-details summary{cursor:pointer;font-weight:600;color:var(--text,#172f42)}
+.mf-opportunity-details h4{margin:14px 0 8px;font-size:13px}
+.mf-opportunity-activity{display:grid;gap:10px;padding:14px;margin:10px 0;background:var(--surface-muted,#f5f8fa);border:1px dashed var(--border,#dce4e9);border-radius:10px}
+.mf-opportunity-activity .field{margin:0}
