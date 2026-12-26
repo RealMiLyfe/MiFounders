@@ -332,6 +332,22 @@ class WorkspaceRenameIn(BaseModel): name: str = Field(min_length=2, max_length=1
 class MembershipRoleIn(BaseModel): role: Literal["admin", "member", "viewer"]
 class OwnershipTransferIn(BaseModel): new_owner_id: str = Field(min_length=1, max_length=100)
 class InvitationIn(BaseModel): email: AccountEmail; role: Literal["admin", "member", "viewer"] = "member"
+class TeamCreateIn(BaseModel):
+    workspace_id: str
+    name: str = Field(min_length=2, max_length=100)
+    purpose: str = Field(default="", max_length=1000)
+class TeamUpdateIn(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=2, max_length=100)
+    purpose: Optional[str] = Field(default=None, max_length=1000)
+class TeamAssignmentIn(BaseModel):
+    user_id: str = Field(min_length=1, max_length=100)
+    assignment_title: str = Field(default="", max_length=120)
+    team_role: Literal["lead", "member", "observer"] = "member"
+    responsibilities: str = Field(default="", max_length=1500)
+class TeamAssignmentUpdateIn(BaseModel):
+    assignment_title: Optional[str] = Field(default=None, max_length=120)
+    team_role: Optional[Literal["lead", "member", "observer"]] = None
+    responsibilities: Optional[str] = Field(default=None, max_length=1500)
 class BusinessIn(BaseModel):
     workspace_id: str
     name: str = Field(min_length=2, max_length=140)
@@ -1153,6 +1169,8 @@ def export_workspace(workspace_id:str,user=Depends(get_user)):
             "task_dependencies":many(conn,"SELECT task_id,depends_on_task_id,created_by,created_at FROM task_dependencies WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "project_status_history":many(conn,"SELECT id,project_id,from_status,to_status,changed_by,changed_at FROM project_status_events WHERE workspace_id=? ORDER BY changed_at",(workspace_id,)),
             "marketing_campaigns":many(conn,"SELECT id,name,objective,audience,channels_json,content_draft,measurement_plan,status,created_by,updated_by,submitted_at,submitted_by,reviewed_by,review_notes,reviewed_at,created_at,updated_at FROM marketing_campaigns WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "teams":many(conn,"SELECT id,name,purpose,created_by,created_at,updated_at,archived_at FROM workspace_teams WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "team_assignments":many(conn,"SELECT tm.id,tm.team_id,tm.user_id,tm.assignment_title,tm.team_role,tm.responsibilities,tm.assigned_by,tm.created_at,tm.updated_at FROM workspace_team_members tm JOIN workspace_teams t ON t.id=tm.team_id WHERE t.workspace_id=? ORDER BY tm.created_at",(workspace_id,)),
             "contacts":many(conn,"SELECT id,name,email,company,role_title,relationship,notes,created_by,created_at,updated_at FROM contacts WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "opportunities":many(conn,"SELECT id,contact_id,name,stage,estimated_value_cents,currency,expected_close_date,notes,created_by,created_at,updated_at FROM opportunities WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "projects":many(conn,"SELECT id,name,description,status,owner_user_id,due_date,created_by,created_at,updated_at FROM projects WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
@@ -1348,6 +1366,112 @@ def archive_marketing_campaign(campaign_id:str,user=Depends(get_user)):
         audit(conn,user["id"],ws["organization_id"],row["workspace_id"],"marketing.campaign_archived",
               {"campaign_id":campaign_id,"previous_status":row["status"]})
         return {"id":campaign_id,"status":"archived"}
+
+@app.get("/api/teams")
+def list_workspace_teams(workspace_id: str, user=Depends(get_user)):
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id)
+        teams=many(conn,"SELECT id,workspace_id,name,purpose,created_by,created_at,updated_at,archived_at FROM workspace_teams WHERE workspace_id=? ORDER BY archived_at IS NOT NULL,lower(name)",(workspace_id,))
+        for team in teams:
+            team["members"]=many(conn,"SELECT tm.id,tm.user_id,u.name,u.email,tm.assignment_title,tm.team_role,tm.responsibilities,tm.assigned_by,tm.created_at,tm.updated_at FROM workspace_team_members tm JOIN users u ON u.id=tm.user_id WHERE tm.team_id=? ORDER BY CASE tm.team_role WHEN 'lead' THEN 0 WHEN 'member' THEN 1 ELSE 2 END,lower(u.name)",(team["id"],))
+        return teams
+
+@app.post("/api/teams",status_code=201)
+def create_workspace_team(body: TeamCreateIn,user=Depends(get_user)):
+    name=body.name.strip()
+    if len(name)<2: raise HTTPException(422,"Team name must contain at least two characters")
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],body.workspace_id)
+        editor_required(ws)
+        stamp=now(); team_id=uid()
+        conn.execute("INSERT INTO workspace_teams(id,workspace_id,name,purpose,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",(team_id,body.workspace_id,name,body.purpose.strip(),user["id"],stamp,stamp))
+        audit(conn,user["id"],ws["organization_id"],body.workspace_id,"people.team_created",{"team_id":team_id})
+        return {"id":team_id,"workspace_id":body.workspace_id,"name":name,"purpose":body.purpose.strip(),"created_by":user["id"],"created_at":stamp,"updated_at":stamp,"archived_at":None,"members":[]}
+
+@app.patch("/api/teams/{team_id}")
+def update_workspace_team(team_id:str,body:TeamUpdateIn,user=Depends(get_user)):
+    fields=body.model_dump(exclude_unset=True)
+    if not fields: raise HTTPException(422,"Provide at least one team field to update")
+    if any(value is None for value in fields.values()): raise HTTPException(422,"Team fields cannot be null")
+    if "name" in fields:
+        fields["name"]=fields["name"].strip()
+        if len(fields["name"])<2: raise HTTPException(422,"Team name must contain at least two characters")
+    if "purpose" in fields: fields["purpose"]=fields["purpose"].strip()
+    with connect() as conn:
+        row=one(conn,"SELECT t.*,w.organization_id FROM workspace_teams t JOIN workspaces w ON w.id=t.workspace_id WHERE t.id=?",(team_id,))
+        if not row: raise HTTPException(404,"Team not found")
+        ws=member_workspace(conn,user["id"],row["workspace_id"]); editor_required(ws)
+        if row["archived_at"]: raise HTTPException(409,"Archived teams cannot be edited")
+        assignments=",".join(f"{key}=?" for key in fields)
+        stamp=now()
+        conn.execute(f"UPDATE workspace_teams SET {assignments},updated_at=? WHERE id=? AND workspace_id=?",(*fields.values(),stamp,team_id,row["workspace_id"]))
+        audit(conn,user["id"],ws["organization_id"],row["workspace_id"],"people.team_updated",{"team_id":team_id,"fields":sorted(fields)})
+        return one(conn,"SELECT id,workspace_id,name,purpose,created_by,created_at,updated_at,archived_at FROM workspace_teams WHERE id=?",(team_id,))
+
+@app.post("/api/teams/{team_id}/members",status_code=201)
+def assign_workspace_team_member(team_id:str,body:TeamAssignmentIn,user=Depends(get_user)):
+    with connect() as conn:
+        team=one(conn,"SELECT t.*,w.organization_id FROM workspace_teams t JOIN workspaces w ON w.id=t.workspace_id WHERE t.id=?",(team_id,))
+        if not team: raise HTTPException(404,"Team not found")
+        ws=member_workspace(conn,user["id"],team["workspace_id"]); editor_required(ws)
+        if team["archived_at"]: raise HTTPException(409,"Archived teams cannot receive assignments")
+        target=one(conn,"SELECT user_id FROM memberships WHERE organization_id=? AND user_id=?",(ws["organization_id"],body.user_id))
+        if not target: raise HTTPException(422,"Team assignments must be existing organization members")
+        stamp=now(); assignment_id=uid()
+        try:
+            conn.execute("INSERT INTO workspace_team_members(id,team_id,user_id,assignment_title,team_role,responsibilities,assigned_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",(assignment_id,team_id,body.user_id,body.assignment_title.strip(),body.team_role,body.responsibilities.strip(),user["id"],stamp,stamp))
+        except Exception as exc:
+            if is_unique_violation(exc):
+                raise HTTPException(409,"This person is already assigned to the team, or the team already has a lead") from exc
+            raise
+        audit(conn,user["id"],ws["organization_id"],team["workspace_id"],"people.team_member_assigned",{"team_id":team_id,"assignment_id":assignment_id,"member_id":body.user_id,"team_role":body.team_role})
+        return one(conn,"SELECT tm.id,tm.team_id,tm.user_id,u.name,u.email,tm.assignment_title,tm.team_role,tm.responsibilities,tm.assigned_by,tm.created_at,tm.updated_at FROM workspace_team_members tm JOIN users u ON u.id=tm.user_id WHERE tm.id=?",(assignment_id,))
+
+@app.patch("/api/teams/{team_id}/members/{assignment_id}")
+def update_workspace_team_assignment(team_id:str,assignment_id:str,body:TeamAssignmentUpdateIn,user=Depends(get_user)):
+    fields=body.model_dump(exclude_unset=True)
+    if not fields: raise HTTPException(422,"Provide at least one assignment field to update")
+    if any(value is None for value in fields.values()): raise HTTPException(422,"Assignment fields cannot be null")
+    if "assignment_title" in fields: fields["assignment_title"]=fields["assignment_title"].strip()
+    if "responsibilities" in fields: fields["responsibilities"]=fields["responsibilities"].strip()
+    with connect() as conn:
+        team=one(conn,"SELECT t.*,w.organization_id FROM workspace_teams t JOIN workspaces w ON w.id=t.workspace_id WHERE t.id=?",(team_id,))
+        if not team: raise HTTPException(404,"Team not found")
+        ws=member_workspace(conn,user["id"],team["workspace_id"]); editor_required(ws)
+        if team["archived_at"]: raise HTTPException(409,"Archived teams cannot be edited")
+        assignment=one(conn,"SELECT id,user_id FROM workspace_team_members WHERE id=? AND team_id=?",(assignment_id,team_id))
+        if not assignment: raise HTTPException(404,"Team assignment not found")
+        try:
+            assignments=",".join(f"{key}=?" for key in fields); stamp=now()
+            conn.execute(f"UPDATE workspace_team_members SET {assignments},updated_at=? WHERE id=? AND team_id=?",(*fields.values(),stamp,assignment_id,team_id))
+        except Exception as exc:
+            if is_unique_violation(exc): raise HTTPException(409,"The team already has a lead") from exc
+            raise
+        audit(conn,user["id"],ws["organization_id"],team["workspace_id"],"people.team_assignment_updated",{"team_id":team_id,"assignment_id":assignment_id,"fields":sorted(fields)})
+        return one(conn,"SELECT tm.id,tm.team_id,tm.user_id,u.name,u.email,tm.assignment_title,tm.team_role,tm.responsibilities,tm.assigned_by,tm.created_at,tm.updated_at FROM workspace_team_members tm JOIN users u ON u.id=tm.user_id WHERE tm.id=?",(assignment_id,))
+
+@app.delete("/api/teams/{team_id}/members/{assignment_id}")
+def remove_workspace_team_assignment(team_id:str,assignment_id:str,user=Depends(get_user)):
+    with connect() as conn:
+        team=one(conn,"SELECT t.*,w.organization_id FROM workspace_teams t JOIN workspaces w ON w.id=t.workspace_id WHERE t.id=?",(team_id,))
+        if not team: raise HTTPException(404,"Team not found")
+        ws=member_workspace(conn,user["id"],team["workspace_id"]); editor_required(ws)
+        removed=one(conn,"DELETE FROM workspace_team_members WHERE id=? AND team_id=? RETURNING id,user_id,team_role",(assignment_id,team_id))
+        if not removed: raise HTTPException(404,"Team assignment not found")
+        audit(conn,user["id"],ws["organization_id"],team["workspace_id"],"people.team_member_removed",{"team_id":team_id,"assignment_id":assignment_id,"member_id":removed["user_id"],"team_role":removed["team_role"]})
+        return {"id":assignment_id,"removed":True}
+
+@app.post("/api/teams/{team_id}/archive")
+def archive_workspace_team(team_id:str,user=Depends(get_user)):
+    with connect() as conn:
+        team=one(conn,"SELECT t.*,w.organization_id FROM workspace_teams t JOIN workspaces w ON w.id=t.workspace_id WHERE t.id=?",(team_id,))
+        if not team: raise HTTPException(404,"Team not found")
+        ws=member_workspace(conn,user["id"],team["workspace_id"]); editor_required(ws)
+        if team["archived_at"]: return {"id":team_id,"archived":True,"unchanged":True}
+        stamp=now()
+        conn.execute("UPDATE workspace_teams SET archived_at=?,updated_at=? WHERE id=? AND workspace_id=? AND archived_at IS NULL",(stamp,stamp,team_id,team["workspace_id"]))
+        audit(conn,user["id"],ws["organization_id"],team["workspace_id"],"people.team_archived",{"team_id":team_id})
+        return {"id":team_id,"archived":True}
 
 @app.get("/api/contacts")
 def list_contacts(workspace_id: str,user=Depends(get_user)):
