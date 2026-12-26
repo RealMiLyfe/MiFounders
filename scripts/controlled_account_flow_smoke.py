@@ -480,7 +480,7 @@ def main():
             page.get_by_text('Needs attention').wait_for()
             page.get_by_text('Work by division').wait_for()
             page.get_by_text('Opportunity pipeline').wait_for()
-            page.get_by_text('No revenue, profitability or forecasts', exact=False).wait_for()
+            page.get_by_text('This snapshot excludes estimated opportunity values', exact=False).wait_for()
             print("PASS: browser Intelligence & Analytics shows workspace operating counts, workload attention, division breakdowns and explicit financial data boundaries")
             page.locator('[data-division="legal-governance"]').click()
 
