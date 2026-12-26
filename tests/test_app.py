@@ -2340,6 +2340,7 @@ def test_venture_stage_gate_uses_existing_approval_and_requires_independent_revi
     gate=client.post(f"/api/venture-assessments/{assessment_id}/stage-gates",json={"proposed_business_stage":"validating","rationale":"Discovery evidence supports a structured validation phase."})
     assert gate.status_code==201, gate.text
     approval_id=gate.json()["approval_id"]
+    assert client.patch(f"/api/businesses/{business['id']}",json={"stage":"paused"}).status_code==409
     assert client.patch(f"/api/approvals/{approval_id}",json={"status":"approved"}).status_code==403
     assert client.patch(f"/api/venture-assessments/{assessment_id}",json={"evidence_notes":"Changed after submission"}).status_code==409
     assert client.post(f"/api/venture-assessments/{assessment_id}/experiments",json={"title":"Blocked while pending"}).status_code==409
