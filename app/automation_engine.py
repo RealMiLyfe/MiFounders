@@ -138,6 +138,7 @@ def process_automation_events(*, worker_id, limit=25, lease_seconds=60):
     processed = created = skipped = retried = dead_lettered = 0
     for outbox_id, attempts in claimed:
         try:
+            event_created = event_skipped = 0
             with connect() as conn:
                 outbox = one(conn, """SELECT o.*,e.actor_id,e.created_at AS event_created_at,e.details
                     FROM automation_event_outbox o JOIN audit_events e ON e.id=o.audit_event_id
@@ -169,12 +170,14 @@ def process_automation_events(*, worker_id, limit=25, lease_seconds=60):
                                "approval_policy": workflow["approval_policy"], "content_sha256": workflow["content_sha256"]}
                     key = f"event:{outbox['audit_event_id']}:{workflow['id']}:v{version['version']}"
                     _, was_created = _insert_run(conn, workflow, version, inputs, outbox["actor_id"], key)
-                    created += int(was_created)
-                    skipped += int(not _matches(json.loads(version["conditions_json"]), inputs))
+                    event_created += int(was_created)
+                    event_skipped += int(not _matches(json.loads(version["conditions_json"]), inputs))
                 conn.execute("""UPDATE automation_event_outbox SET status='processed',claimed_by=NULL,
                     lease_expires_at=NULL,processed_at=?,last_error=NULL WHERE id=? AND claimed_by=?""",
                     (_now(), outbox_id, worker_id))
-                processed += 1
+            processed += 1
+            created += event_created
+            skipped += event_skipped
         except Exception as exc:
             delay = min(3600, 15 * (2 ** max(0, attempts - 1)))
             next_attempt = (datetime.now(timezone.utc) + timedelta(seconds=delay)).isoformat()
