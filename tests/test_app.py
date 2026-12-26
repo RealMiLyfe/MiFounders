@@ -418,7 +418,7 @@ def test_migrations_are_versioned(client):
     from app.db import connect, many, DATABASE_URL
     with connect() as db:
         versions=many(db,'SELECT version FROM schema_migrations ORDER BY version')
-        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps','0023_whop_payout_fee_and_net_fields','0024_whop_withdrawal_fee_type','0025_whop_payout_workspace_allocations','0026_ai_credit_usage_reservations','0027_verified_provider_model_ids_and_prices','0028_current_anthropic_model_aliases','0029_ai_agent_model_outputs','0030_ai_credit_lots_and_expiry','0031_agent_worker_heartbeats','0032_monetization_revenue_events','0033_current_provider_catalog_refresh','0034_correct_openai_standard_model_and_price','0035_agent_capability_matrix','0036_agent_job_delegation','0037_daily_retention_lease','0038_workspace_retention_holds','0039_marketing_campaign_lifecycle','0040_workspace_teams']
+        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps','0023_whop_payout_fee_and_net_fields','0024_whop_withdrawal_fee_type','0025_whop_payout_workspace_allocations','0026_ai_credit_usage_reservations','0027_verified_provider_model_ids_and_prices','0028_current_anthropic_model_aliases','0029_ai_agent_model_outputs','0030_ai_credit_lots_and_expiry','0031_agent_worker_heartbeats','0032_monetization_revenue_events','0033_current_provider_catalog_refresh','0034_correct_openai_standard_model_and_price','0035_agent_capability_matrix','0036_agent_job_delegation','0037_daily_retention_lease','0038_workspace_retention_holds','0039_marketing_campaign_lifecycle','0040_workspace_teams','0041_venture_studio_validation']
         if DATABASE_URL.startswith(("postgresql://", "postgres://")):
             table= db.execute("SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='auth_rate_limits'").fetchone()
         else:
@@ -2282,3 +2282,98 @@ def test_people_teams_are_workspace_scoped_audited_and_exported(client):
             "SELECT event_type FROM audit_events WHERE workspace_id=? AND substr(event_type,1,7)='people.' ORDER BY created_at",
             (workspace_id,)).fetchall()]
     assert {"people.team_created","people.team_member_assigned","people.team_assignment_updated","people.team_member_removed","people.team_updated","people.team_archived"}<=set(events)
+
+
+def test_venture_assessments_and_experiments_are_scoped_audited_and_exported(client):
+    workspace_id=register(client)["workspace_id"]
+    business=client.post("/api/businesses",json={"workspace_id":workspace_id,"name":"Northstar Product","stage":"idea"})
+    assert business.status_code==200, business.text
+    business_id=business.json()["id"]
+    assessment=client.post("/api/venture-assessments",json={
+        "workspace_id":workspace_id,"business_id":business_id,"title":"Northstar validation",
+        "problem_hypothesis":"Independent operators lose time coordinating recurring work.",
+        "target_customer":"Small service-business owners",
+        "value_proposition":"One operating view for teams, tasks and approvals.",
+        "market_assumptions":"Initial demand exists among owner-operated service firms.",
+        "evidence_notes":"Three discovery interviews recorded by the founder.",
+        "risk_notes":"Willingness to pay and onboarding effort remain unproven."
+    })
+    assert assessment.status_code==201, assessment.text
+    assessment_id=assessment.json()["id"]
+    assert client.post("/api/venture-assessments",json={"workspace_id":workspace_id,"business_id":business_id,"title":"Duplicate"}).status_code==409
+    experiment=client.post(f"/api/venture-assessments/{assessment_id}/experiments",json={
+        "title":"Customer discovery interviews","hypothesis":"Owners identify coordination as a recurring pain.",
+        "method":"Conduct five structured interviews.","success_criteria":"At least three owners independently confirm the problem.",
+        "due_date":"2027-01-20"
+    })
+    assert experiment.status_code==201, experiment.text
+    experiment_id=experiment.json()["id"]
+    assert client.patch(f"/api/venture-experiments/{experiment_id}",json={"outcome":"validated","result_notes":"Four of five interviewees confirmed the problem."}).json()["completed_at"]
+    assert client.post(f"/api/venture-assessments/{assessment_id}/experiments",json={"title":"Bad date","due_date":"20-01-2027"}).status_code==422
+    listed=client.get("/api/venture-assessments",params={"workspace_id":workspace_id})
+    assert listed.status_code==200 and listed.json()[0]["business_name"]=="Northstar Product"
+    assert listed.json()[0]["experiments"][0]["outcome"]=="validated"
+    outsider=TestClient(app)
+    try:
+        register(outsider,"venture-outsider@example.com")
+        assert outsider.patch(f"/api/venture-assessments/{assessment_id}",json={"title":"Cross-tenant edit"}).status_code==404
+        assert outsider.patch(f"/api/venture-experiments/{experiment_id}",json={"outcome":"invalidated"}).status_code==404
+    finally:
+        outsider.close()
+    exported=client.get(f"/api/workspaces/{workspace_id}/export")
+    assert exported.status_code==200
+    bundle=exported.json()
+    assert bundle["venture_assessments"][0]["id"]==assessment_id
+    assert bundle["venture_experiments"][0]["id"]==experiment_id
+    with connect() as db:
+        events={row["event_type"] for row in db.execute("SELECT event_type FROM audit_events WHERE workspace_id=?",(workspace_id,)).fetchall()}
+    assert {"venture.assessment_created","venture.experiment_created","venture.experiment_updated"} <= events
+
+
+def test_venture_stage_gate_uses_existing_approval_and_requires_independent_reviewer(client):
+    workspace_id=register(client)["workspace_id"]
+    organization_id=client.get("/api/auth/me").json()["workspaces"][0]["organization_id"]
+    business=client.post("/api/businesses",json={"workspace_id":workspace_id,"name":"Gate Review Venture","stage":"idea"}).json()
+    assessment=client.post("/api/venture-assessments",json={"workspace_id":workspace_id,"business_id":business["id"],"title":"Stage gate package","problem_hypothesis":"Teams need a shared command view.","target_customer":"Small business founders","value_proposition":"A unified founder workspace.","evidence_notes":"Evidence notes supplied by the founder."}).json()
+    assessment_id=assessment["id"]
+    assert client.post(f"/api/venture-assessments/{assessment_id}/stage-gates",json={"proposed_business_stage":"launched","rationale":"Skip validation"}).status_code==409
+    gate=client.post(f"/api/venture-assessments/{assessment_id}/stage-gates",json={"proposed_business_stage":"validating","rationale":"Discovery evidence supports a structured validation phase."})
+    assert gate.status_code==201, gate.text
+    approval_id=gate.json()["approval_id"]
+    assert client.patch(f"/api/approvals/{approval_id}",json={"status":"approved"}).status_code==403
+    assert client.patch(f"/api/venture-assessments/{assessment_id}",json={"evidence_notes":"Changed after submission"}).status_code==409
+    assert client.post(f"/api/venture-assessments/{assessment_id}/experiments",json={"title":"Blocked while pending"}).status_code==409
+    with TestClient(app) as reviewer:
+        register(reviewer,"venture-reviewer@example.com")
+        reviewer_id=reviewer.get("/api/auth/me").json()["user"]["id"]
+        with connect() as db:
+            db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,?)",(reviewer_id,organization_id,"admin"))
+        approved=reviewer.patch(f"/api/approvals/{approval_id}",json={"status":"approved"})
+        assert approved.status_code==200, approved.text
+        assert approved.json()["venture_stage"]=="validating"
+    updated_business=client.get("/api/businesses",params={"workspace_id":workspace_id}).json()[0]
+    assert updated_business["stage"]=="validating"
+    gate_rows=client.get("/api/venture-assessments",params={"workspace_id":workspace_id}).json()[0]["stage_gate_requests"]
+    assert gate_rows[0]["status"]=="approved" and gate_rows[0]["reviewed_by"]==reviewer_id
+    with connect() as db:
+        events={row["event_type"] for row in db.execute("SELECT event_type FROM audit_events WHERE workspace_id=?",(workspace_id,)).fetchall()}
+    assert {"venture.stage_gate_requested","venture.stage_gate_reviewed","approval.reviewed"} <= events
+
+
+def test_rejected_venture_stage_gate_does_not_advance_business(client):
+    workspace_id=register(client)["workspace_id"]
+    organization_id=client.get("/api/auth/me").json()["workspaces"][0]["organization_id"]
+    business=client.post("/api/businesses",json={"workspace_id":workspace_id,"name":"Rejected Gate Venture","stage":"idea"}).json()
+    assessment=client.post("/api/venture-assessments",json={"workspace_id":workspace_id,"business_id":business["id"],"title":"Rejected gate package"}).json()
+    gate=client.post(f"/api/venture-assessments/{assessment['id']}/stage-gates",json={"proposed_business_stage":"validating","rationale":"Request validation review."}).json()
+    with TestClient(app) as reviewer:
+        register(reviewer,"venture-rejector@example.com")
+        reviewer_id=reviewer.get("/api/auth/me").json()["user"]["id"]
+        with connect() as db:
+            db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,?)",(reviewer_id,organization_id,"admin"))
+        rejected=reviewer.patch(f"/api/approvals/{gate['approval_id']}",json={"status":"rejected"})
+        assert rejected.status_code==200, rejected.text
+    current=client.get("/api/businesses",params={"workspace_id":workspace_id}).json()[0]
+    assert current["stage"]=="idea"
+    stage_gate=client.get("/api/venture-assessments",params={"workspace_id":workspace_id}).json()[0]["stage_gate_requests"][0]
+    assert stage_gate["status"]=="rejected"
