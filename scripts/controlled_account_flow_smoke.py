@@ -348,7 +348,7 @@ def main():
             page.get_by_text('in_review', exact=True).wait_for()
             assert page.locator('[data-sop-submit]').count()==0
             assert page.locator('[data-sop-new-version]').count()==0
-            assert page.evaluate("fetch('/api/sops/'+arguments[0]+'/publish',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(r=>r.status)",sop_id)==409
+            assert page.evaluate("(sopId)=>fetch('/api/sops/'+sopId+'/publish',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(r=>r.status)",sop_id)==409
             page.locator('[data-division="business-builder"]').click()
             page.locator('[data-action="new-business"]').click()
             page.locator('#mf-name').fill('QA Service Venture')
@@ -475,7 +475,7 @@ def main():
             sop_approval=next((item for item in approvals if item.get('action')=='sop.publish' and item.get('status')=='pending'),None)
             assert sop_approval, approvals
             page.locator(f'[data-review="{sop_approval["id"]}"][data-decision="approved"]').click()
-            wait_for(lambda: page.evaluate("fetch('/api/sops?workspace_id='+document.querySelector('#workspace-select').value).then(r=>r.json()).then(rows=>rows.some(x=>x.id===arguments[0]&&x.status==='published'))",sop_id), "independent SOP publication review")
+            wait_for(lambda: page.evaluate("(sopId)=>fetch('/api/sops?workspace_id='+document.querySelector('#workspace-select').value).then(r=>r.json()).then(rows=>rows.some(x=>x.id===sopId&&x.status==='published'))",sop_id), "independent SOP publication review")
             print("PASS: SOP publication requires an independent admin review of the exact submitted version")
             page.get_by_text("qa-invitee@example.test").wait_for()
             wait_for(lambda: page.locator("#workspace-select").input_value() == invitation[0]["workspace_id"], "invited workspace selection")
