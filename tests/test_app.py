@@ -197,6 +197,7 @@ def test_task_command_requires_confirmation_and_creates_idempotent_durable_plan(
     assert client.get('/api/dashboard',params={'workspace_id':wid}).json()['stats']['completed_tasks']==1
 
 def test_automation_engine_versions_reviews_preview_and_workspace_isolation(client):
+    from app.db import one
     workspace_id=register(client)['workspace_id']
     payload={
         'workspace_id':workspace_id,'name':'Task triage flow','description':'Classify a task event and prepare safe next steps.',
