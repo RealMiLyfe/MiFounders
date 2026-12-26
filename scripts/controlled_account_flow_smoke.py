@@ -495,7 +495,7 @@ def main():
             role_select=page.locator(f'[data-member-role="{member_id}"]')
             role_select.select_option("viewer")
             wait_for(lambda: page.locator(f'[data-member-role="{member_id}"]').input_value()=="viewer", "browser role update")
-            page.wait_for_function("(id) => { const role=document.querySelector('[data-member-role=\\\"'+id+'\\\"]'); const remove=document.querySelector('[data-member-remove=\\\"'+id+'\\\"]'); return !!role && role.value==='viewer' && !!remove; }", member_id)
+            page.wait_for_function("(id) => { const role=document.querySelector('[data-member-role=\\\"'+id+'\\\"]'); const remove=document.querySelector('[data-member-remove=\\\"'+id+'\\\"]'); return !!role && role.value==='viewer' && !!remove; }", arg=member_id)
             accept_dialog = lambda dialog: dialog.accept()
             page.on("dialog", accept_dialog)
             page.locator(f'[data-member-remove="{member_id}"]').evaluate("(button) => button.click()")
