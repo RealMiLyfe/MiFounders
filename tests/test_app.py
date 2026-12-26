@@ -2261,6 +2261,13 @@ def test_people_teams_are_workspace_scoped_audited_and_exported(client):
         assert read_only.status_code==200 and read_only.json()[0]["id"]==team_id
         forbidden=other.post("/api/teams",json={"workspace_id":workspace_id,"name":"Unauthorized Team"})
         assert forbidden.status_code==403
+        outsider_assignment=client.post(f"/api/teams/{team_id}/members",json={"user_id":outsider_id,"assignment_title":"Temporary contributor","team_role":"member"})
+        assert outsider_assignment.status_code==201
+        removed=client.delete(f"/api/workspaces/{workspace_id}/members/{outsider_id}")
+        assert removed.status_code==200
+        assert removed.json()["removed"] is True
+        assert client.get("/api/teams",params={"workspace_id":workspace_id}).json()[0]["members"][0]["user_id"]==owner_id
+        assert other.get("/api/teams",params={"workspace_id":workspace_id}).status_code==404
 
     archived=client.post(f"/api/teams/{team_id}/archive",json={})
     assert archived.status_code==200 and archived.json()["archived"] is True
