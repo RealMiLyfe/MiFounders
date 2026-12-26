@@ -2447,3 +2447,67 @@ def test_finance_dashboard_exposes_source_records_reconciliation_and_revenue_cas
     assert body["recognized_monetization_receivable_platform_minor"]==1000
     assert body["reconciliation_summary"]["refunds"]==1
     assert body["reconciliation_summary"]["ai_usage"]==1
+
+def test_sop_publication_requires_independent_review_of_immutable_version(client):
+    owner=register(client,"sop-owner@example.com")
+    workspace_id=owner["workspace_id"]
+    sop=client.post("/api/sops",json={"workspace_id":workspace_id,"title":"Customer intake","content":"1. Receive the request. 2. Verify required details. 3. Assign an owner."})
+    assert sop.status_code==201,sop.text
+    sop_id=sop.json()["id"]
+    submitted=client.post(f"/api/sops/{sop_id}/submit",json={})
+    assert submitted.status_code==200,submitted.text
+    approval_id=submitted.json()["approval_id"]
+    listed=client.get("/api/sops",params={"workspace_id":workspace_id})
+    assert listed.status_code==200 and listed.json()[0]["status"]=="in_review"
+    assert listed.json()[0]["pending_approval_id"]==approval_id
+    assert client.post(f"/api/sops/{sop_id}/versions",json={"title":"Changed procedure","content":"A revised version with new steps."}).status_code==409
+    assert client.post(f"/api/sops/{sop_id}/publish",json={}).status_code==409
+    assert client.post(f"/api/sops/{sop_id}/archive",json={}).status_code==409
+    assert client.patch(f"/api/approvals/{approval_id}",json={"status":"approved"}).status_code==403
+    with TestClient(app) as reviewer:
+        register(reviewer,"sop-reviewer@example.com")
+        reviewer_id=reviewer.get("/api/auth/me").json()["user"]["id"]
+        with connect() as db:
+            db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,?)",(reviewer_id,owner["organization_id"],"admin"))
+        reviewed=reviewer.patch(f"/api/approvals/{approval_id}",json={"status":"approved"})
+        assert reviewed.status_code==200,reviewed.text
+        assert reviewed.json()["published_sop_id"]==sop_id
+    published=client.get("/api/sops",params={"workspace_id":workspace_id}).json()[0]
+    assert published["status"]=="published"
+    assert published["content"].startswith("1. Receive")
+    with connect() as db:
+        version=db.execute("SELECT status FROM sop_versions WHERE sop_id=? AND version=1",(sop_id,)).fetchone()
+        events={r["event_type"] for r in db.execute("SELECT event_type FROM audit_events WHERE workspace_id=?",(workspace_id,)).fetchall()}
+    assert version["status"]=="published"
+    assert {"sop.submitted_for_review","sop.published","approval.reviewed"}<=events
+
+
+def test_sop_publication_rejection_keeps_draft_and_content_tampering_blocks_review(client):
+    owner=register(client,"sop-reject-owner@example.com")
+    workspace_id=owner["workspace_id"]
+    sop=client.post("/api/sops",json={"workspace_id":workspace_id,"title":"Incident response","content":"Record the incident, notify the owner, and preserve evidence."}).json()
+    sop_id=sop["id"]
+    submitted=client.post(f"/api/sops/{sop_id}/submit",json={}).json()
+    approval_id=submitted["approval_id"]
+    with connect() as db:
+        db.execute("UPDATE sop_versions SET content='Altered after submission' WHERE sop_id=? AND version=1",(sop_id,))
+    with TestClient(app) as reviewer:
+        register(reviewer,"sop-tamper-reviewer@example.com")
+        reviewer_id=reviewer.get("/api/auth/me").json()["user"]["id"]
+        with connect() as db:
+            db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,?)",(reviewer_id,owner["organization_id"],"admin"))
+        stale=reviewer.patch(f"/api/approvals/{approval_id}",json={"status":"approved"})
+        assert stale.status_code==409
+    assert client.get("/api/approvals",params={"workspace_id":workspace_id}).json()[0]["status"]=="pending"
+    with connect() as db:
+        db.execute("UPDATE sop_versions SET content='Record the incident, notify the owner, and preserve evidence.' WHERE sop_id=? AND version=1",(sop_id,))
+    with TestClient(app) as reviewer:
+        register(reviewer,"sop-reject-reviewer@example.com")
+        reviewer_id=reviewer.get("/api/auth/me").json()["user"]["id"]
+        with connect() as db:
+            db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,?)",(reviewer_id,owner["organization_id"],"admin"))
+        rejected=reviewer.patch(f"/api/approvals/{approval_id}",json={"status":"rejected"})
+        assert rejected.status_code==200,rejected.text
+    current=client.get("/api/sops",params={"workspace_id":workspace_id}).json()[0]
+    assert current["status"]=="draft"
+    assert current["content"]=="Record the incident, notify the owner, and preserve evidence."
