@@ -348,6 +348,43 @@ class TeamAssignmentUpdateIn(BaseModel):
     assignment_title: Optional[str] = Field(default=None, max_length=120)
     team_role: Optional[Literal["lead", "member", "observer"]] = None
     responsibilities: Optional[str] = Field(default=None, max_length=1500)
+class VentureAssessmentIn(BaseModel):
+    workspace_id: str
+    business_id: str = Field(min_length=1, max_length=100)
+    title: str = Field(min_length=2, max_length=160)
+    problem_hypothesis: str = Field(default="", max_length=2000)
+    target_customer: str = Field(default="", max_length=1200)
+    value_proposition: str = Field(default="", max_length=1200)
+    market_assumptions: str = Field(default="", max_length=2000)
+    evidence_notes: str = Field(default="", max_length=3000)
+    risk_notes: str = Field(default="", max_length=2000)
+class VentureAssessmentUpdate(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=2, max_length=160)
+    problem_hypothesis: Optional[str] = Field(default=None, max_length=2000)
+    target_customer: Optional[str] = Field(default=None, max_length=1200)
+    value_proposition: Optional[str] = Field(default=None, max_length=1200)
+    market_assumptions: Optional[str] = Field(default=None, max_length=2000)
+    evidence_notes: Optional[str] = Field(default=None, max_length=3000)
+    risk_notes: Optional[str] = Field(default=None, max_length=2000)
+class VentureExperimentIn(BaseModel):
+    title: str = Field(min_length=2, max_length=160)
+    hypothesis: str = Field(default="", max_length=1500)
+    method: str = Field(default="", max_length=2000)
+    success_criteria: str = Field(default="", max_length=1500)
+    owner_user_id: Optional[str] = None
+    due_date: Optional[str] = Field(default=None, max_length=10)
+class VentureExperimentUpdate(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=2, max_length=160)
+    hypothesis: Optional[str] = Field(default=None, max_length=1500)
+    method: Optional[str] = Field(default=None, max_length=2000)
+    success_criteria: Optional[str] = Field(default=None, max_length=1500)
+    result_notes: Optional[str] = Field(default=None, max_length=3000)
+    outcome: Optional[Literal["planned","in_progress","validated","invalidated","inconclusive"]] = None
+    owner_user_id: Optional[str] = None
+    due_date: Optional[str] = Field(default=None, max_length=10)
+class VentureStageGateIn(BaseModel):
+    proposed_business_stage: Literal["validating","building","launched","paused"]
+    rationale: str = Field(min_length=5, max_length=1000)
 class BusinessIn(BaseModel):
     workspace_id: str
     name: str = Field(min_length=2, max_length=140)
