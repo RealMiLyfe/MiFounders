@@ -1260,7 +1260,6 @@ def list_business_milestones(business_id:str,user=Depends(get_user)):
 @app.post("/api/businesses/{business_id}/milestones",status_code=201)
 def create_business_milestone(business_id:str,body:MilestoneIn,user=Depends(get_user)):
     if len(body.title.strip()) < 2: raise HTTPException(422,"Milestone title must contain at least 2 non-space characters")
-    if len(body.title.strip())<2: raise HTTPException(422,"Experiment title must contain at least 2 non-space characters")
     if body.due_date:
         try:
             parsed=datetime.strptime(body.due_date,"%Y-%m-%d")
@@ -1598,6 +1597,7 @@ def update_venture_assessment(assessment_id: str,body: VentureAssessmentUpdate,u
 
 @app.post("/api/venture-assessments/{assessment_id}/experiments",status_code=201)
 def create_venture_experiment(assessment_id: str,body: VentureExperimentIn,user=Depends(get_user)):
+    if len(body.title.strip())<2: raise HTTPException(422,"Experiment title must contain at least 2 non-space characters")
     if body.due_date:
         try:
             parsed=datetime.strptime(body.due_date,"%Y-%m-%d")
