@@ -2282,3 +2282,75 @@ def test_people_teams_are_workspace_scoped_audited_and_exported(client):
             "SELECT event_type FROM audit_events WHERE workspace_id=? AND substr(event_type,1,7)='people.' ORDER BY created_at",
             (workspace_id,)).fetchall()]
     assert {"people.team_created","people.team_member_assigned","people.team_assignment_updated","people.team_member_removed","people.team_updated","people.team_archived"}<=set(events)
+
+
+def test_venture_assessment_is_workspace_scoped_audited_and_exported(client):
+    owner=register(client)
+    wid=owner["workspace_id"]
+    business=client.post("/api/businesses",json={
+        "workspace_id":wid,"name":"Neighborhood Meal Prep",
+        "description":"Prepared meals for busy local households"
+    })
+    assert business.status_code==200,business.text
+    bid=business.json()["id"]
+    payload={
+        "customer_problem":"Busy households struggle to plan affordable weekday meals.",
+        "target_customer":"Working adults within the initial service area.",
+        "proposed_solution":"A weekly preorder menu with scheduled pickup.",
+        "value_proposition":"Predictable meals with transparent weekly pricing.",
+        "alternatives":"Grocery meal kits, restaurants, cooking at home.",
+        "evidence_summary":"Three informal conversations; no market-size claim.",
+        "assumptions":"Customers will preorder and collect on a fixed schedule.",
+        "risks":"Food safety, demand variability, and delivery/pickup logistics.",
+        "experiment":"Offer a small paid preorder pilot after required permits are confirmed.",
+        "success_metric":"At least 10 completed paid preorders with positive contribution margin.",
+        "decision":"validate"
+    }
+    saved=client.put(f"/api/businesses/{bid}/venture-assessment",json=payload)
+    assert saved.status_code==200,saved.text
+    record=saved.json()
+    assert record["business_id"]==bid and record["decision"]=="validate"
+    assert record["updated_by"]==client.get("/api/auth/me").json()["user"]["id"]
+    fetched=client.get(f"/api/businesses/{bid}/venture-assessment")
+    assert fetched.status_code==200 and fetched.json()["customer_problem"]==payload["customer_problem"]
+    assert len(client.get("/api/venture/assessments",params={"workspace_id":wid}).json())==1
+    changed={**payload,"decision":"hold","risks":"Permits and food-safety requirements need confirmation first."}
+    revised=client.put(f"/api/businesses/{bid}/venture-assessment",json=changed)
+    assert revised.status_code==200 and revised.json()["id"]==record["id"]
+    assert revised.json()["decision"]=="hold"
+    assert len(client.get("/api/venture/assessments",params={"workspace_id":wid}).json())==1
+    events=client.get("/api/audit",params={"workspace_id":wid})
+    assert events.status_code==200
+    event_types=[e["event_type"] for e in events.json()]
+    assert "venture.assessment_created" in event_types and "venture.assessment_updated" in event_types
+    exported=client.get(f"/api/workspaces/{wid}/export")
+    assert exported.status_code==200
+    assert exported.json()["venture_assessments"][0]["decision"]=="hold"
+    with TestClient(app) as outsider:
+        register(outsider,"venture-outsider@example.com")
+        assert outsider.get("/api/venture/assessments",params={"workspace_id":wid}).status_code==404
+        assert outsider.get(f"/api/businesses/{bid}/venture-assessment").status_code==404
+
+
+def test_venture_assessment_requires_editor_and_valid_decision(client):
+    owner=register(client)
+    wid=owner["workspace_id"]
+    business=client.post("/api/businesses",json={"workspace_id":wid,"name":"Access Test Venture"})
+    assert business.status_code==200,business.text
+    bid=business.json()["id"]
+    assert client.put(f"/api/businesses/{bid}/venture-assessment",json={"decision":"not-a-decision"}).status_code==422
+    from app.db import connect
+    with connect() as db:
+        org=db.execute("SELECT organization_id FROM workspaces WHERE id=?",(wid,)).fetchone()["organization_id"]
+        member_id="venture_viewer_"+uuid.uuid4().hex
+        db.execute("INSERT INTO users(id,email,name,password_hash,created_at) VALUES(?,?,?,?,?)",
+                   (member_id,member_id+"@example.com","Viewer","not-a-password-hash", "2026-12-26T00:00:00+00:00"))
+        db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,'viewer')",(member_id,org))
+    with TestClient(app) as viewer:
+        login=viewer.post("/api/auth/login",json={"email":member_id+"@example.com","password":"not-a-password-hash"})
+        # Password hashes are never stored as plaintext; use the authenticated owner session
+        # to change the membership role, then assert the existing session becomes read-only.
+    with connect() as db:
+        db.execute("UPDATE memberships SET role='viewer' WHERE organization_id=? AND user_id=?",
+                   (org,client.get("/api/auth/me").json()["user"]["id"]))
+    assert client.put(f"/api/businesses/{bid}/venture-assessment",json={"decision":"explore"}).status_code==403
