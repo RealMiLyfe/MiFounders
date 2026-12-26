@@ -2053,7 +2053,9 @@ def test_scheduled_retention_is_daily_idempotent_and_covers_all_workspaces(clien
 def test_workspace_retention_does_not_cross_organization_or_delete_global_rate_limits(client):
     from app.db import connect, one
     owner=register(client,"retention-scope-owner@example.com")
-    owner_id=client.get("/api/auth/me").json()["user"]["id"]
+    owner_me=client.get("/api/auth/me").json()
+    owner_id=owner_me["user"]["id"]
+    organization_id=owner_me["workspaces"][0]["organization_id"]
     with TestClient(app) as outsider:
         other=register(outsider,"retention-scope-outsider@example.com")
         other_id=outsider.get("/api/auth/me").json()["user"]["id"]
@@ -2256,7 +2258,7 @@ def test_people_teams_are_workspace_scoped_audited_and_exported(client):
         assert denied.status_code==422
         with connect() as db:
             db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,?)",
-                       (outsider_id,owner["organization_id"],"viewer"))
+                       (outsider_id,organization_id,"viewer"))
         read_only=other.get("/api/teams",params={"workspace_id":workspace_id})
         assert read_only.status_code==200 and read_only.json()[0]["id"]==team_id
         forbidden=other.post("/api/teams",json={"workspace_id":workspace_id,"name":"Unauthorized Team"})
