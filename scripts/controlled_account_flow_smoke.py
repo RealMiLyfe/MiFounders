@@ -266,6 +266,11 @@ def main():
             page.locator('#mf-marketing-panel .badge.in_review').wait_for()
             print("PASS: Marketing Studio campaign draft creation and submission work; creator/requester self-review is hidden")
             page.locator('[data-division="venture-studio"]').click()
+            try:
+                page.locator('[data-action="new-business"]').first.wait_for(timeout=10000)
+            except Exception as exc:
+                diagnostic={"active_division":page.locator("[data-division].active").first.inner_text() if page.locator("[data-division].active").count() else None,"content_heading":page.locator("#content h1").first.inner_text() if page.locator("#content h1").count() else None,"content":page.locator("#content").inner_text()[:2500],"actions":[page.locator("[data-action]").nth(i).get_attribute("data-action") for i in range(min(page.locator("[data-action]").count(),20))]}
+                raise AssertionError(f"Venture Studio navigation did not expose the Add venture action: {diagnostic}; page_errors={page_errors}; console={console_messages}") from exc
             page.locator('[data-action="new-business"]').first.click()
             page.locator('#mf-name').fill('QA Venture Studio')
             page.locator('#mf-description').fill('Browser smoke venture for structured validation')
