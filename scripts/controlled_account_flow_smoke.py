@@ -265,6 +265,60 @@ def main():
             assert page.locator('[data-mf-campaign-review]').count()==0, "Campaign creator/requester must not review their own campaign"
             page.locator('#mf-marketing-panel .badge.in_review').wait_for()
             print("PASS: Marketing Studio campaign draft creation and submission work; creator/requester self-review is hidden")
+            page.locator('[data-division="venture-studio"]').click()
+            try:
+                page.locator('[data-action="new-business"]').first.wait_for(timeout=10000)
+            except Exception as exc:
+                diagnostic={"active_division":page.locator("[data-division].active").first.inner_text() if page.locator("[data-division].active").count() else None,"content_heading":page.locator("#content h1").first.inner_text() if page.locator("#content h1").count() else None,"content":page.locator("#content").inner_text()[:2500],"actions":[page.locator("[data-action]").nth(i).get_attribute("data-action") for i in range(min(page.locator("[data-action]").count(),20))]}
+                raise AssertionError(f"Venture Studio navigation did not expose the Add venture action: {diagnostic}; page_errors={page_errors}; console={console_messages}") from exc
+            page.locator('[data-action="new-business"]').first.click()
+            page.locator('#mf-name').fill('QA Venture Studio')
+            page.locator('#mf-description').fill('Browser smoke venture for structured validation')
+            page.locator('#mf-objective').fill('Record hypotheses, experiments, evidence and a reviewed stage gate')
+            page.locator('#modal-submit').click()
+            page.get_by_text('Saved to this workspace.').wait_for()
+            venture_form=page.locator('[data-mf-venture-assessment-create]')
+            venture_form.wait_for()
+            venture_form.locator('textarea[name="problem_hypothesis"]').fill('Small service-business owners struggle to coordinate recurring work.')
+            venture_form.locator('textarea[name="target_customer"]').fill('Owner-operated service businesses')
+            venture_form.locator('textarea[name="value_proposition"]').fill('A shared command workspace for the owner and team.')
+            venture_form.locator('textarea[name="market_assumptions"]').fill('Owners will value one place for work, people and approvals.')
+            venture_form.locator('textarea[name="evidence_notes"]').fill('Founder-entered hypothesis; not yet independently verified.')
+            venture_form.locator('textarea[name="risk_notes"]').fill('Willingness to pay and adoption remain unknown.')
+            venture_responses=[]
+            page.on("response",lambda response:venture_responses.append({"url":response.url,"status":response.status}) if "/api/venture" in response.url else None)
+            venture_form.locator('button[type="submit"]').click()
+            try:
+                page.get_by_text('Venture assessment created.').wait_for(timeout=10000)
+            except Exception as exc:
+                diagnostic={"toast":page.locator("#toast").inner_text(),"selected_business":page.locator("#mf-venture-business-select option:checked").inner_text() if page.locator("#mf-venture-business-select option:checked").count() else None,"assessment_form_count":page.locator("[data-mf-venture-assessment-edit]").count(),"create_form_count":page.locator("[data-mf-venture-assessment-create]").count(),"content":page.locator("#mf-venture-studio-panel").inner_text()[:3000] if page.locator("#mf-venture-studio-panel").count() else None,"venture_responses":venture_responses}
+                raise AssertionError(f"Venture assessment create failed: {diagnostic}; page_errors={page_errors}; console={console_messages}; failed_requests={failed_requests}") from exc
+            experiment_form=page.locator('[data-mf-venture-experiment-create]')
+            experiment_form.locator('input[name="title"]').fill('Customer discovery interviews')
+            experiment_form.locator('textarea[name="hypothesis"]').fill('Owners independently identify coordination as a recurring problem.')
+            experiment_form.locator('textarea[name="method"]').fill('Conduct five structured customer interviews.')
+            experiment_form.locator('textarea[name="success_criteria"]').fill('At least three interviewees confirm the problem without prompting.')
+            experiment_form.locator('input[name="due_date"]').fill('2027-02-20')
+            experiment_form.locator('button[type="submit"]').click()
+            page.get_by_text('Validation experiment added.').wait_for()
+            result_form=page.locator('[data-mf-venture-experiment-update]').first
+            result_form.locator('select[name="outcome"]').select_option('validated')
+            result_form.locator('textarea[name="result_notes"]').fill('QA record only: four of five interviewees confirmed the problem.')
+            result_form.locator('button[type="submit"]').click()
+            page.get_by_text('Experiment outcome and evidence saved.').wait_for()
+            gate_form=page.locator('[data-mf-venture-stage-gate]')
+            gate_form.locator('select[name="proposed_business_stage"]').select_option('validating')
+            gate_form.locator('textarea[name="rationale"]').fill('The recorded discovery evidence supports a structured validation phase.')
+            gate_form.locator('button[type="submit"]').click()
+            page.get_by_text('Stage gate submitted for independent review.').wait_for()
+            assert 'idea' in page.locator('#mf-venture-business-select option:checked').inner_text(), 'Business stage must not advance before independent approval'
+            print('PASS: Venture Studio captures assessment, experiment outcomes and an independent stage-gate request without advancing the business early')
+            page.locator('[data-division="legal-governance"]').click()
+            gate_approval=page.locator('.record').filter(has_text='venture.stage_gate')
+            gate_approval.get_by_text('A different owner/admin must review this request.').wait_for()
+            assert gate_approval.locator('[data-review]').count()==0, 'Stage-gate requester must not approve their own request'
+            print('PASS: Venture stage-gate approval uses existing independent-review controls')
+
             page.locator('[data-division="people-teams"]').click()
             team_form=page.locator('#mf-team-create-form')
             try:
@@ -362,7 +416,7 @@ def main():
             page.locator('#mf-target_date').fill('2027-04-01')
             page.locator('#modal-submit').click()
             page.locator('.record').filter(has_text='QA Service Venture').first.wait_for()
-            page.locator('[data-business-edit]').click()
+            page.locator('.record').filter(has_text='QA Service Venture').locator('[data-business-edit]').click()
             page.locator('#mf-objective').fill('Confirm first customer interviews')
             page.locator('#modal-submit').click()
             page.get_by_text('Objective: Confirm first customer interviews').wait_for()
