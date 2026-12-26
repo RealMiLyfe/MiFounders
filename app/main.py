@@ -362,6 +362,19 @@ class BusinessUpdate(BaseModel):
     objective: Optional[str] = Field(default=None, max_length=2000)
     owner_user_id: Optional[str] = None
     target_date: Optional[str] = Field(default=None, max_length=10)
+class VentureAssessmentIn(BaseModel):
+    customer_problem: str = Field(default="", max_length=3000)
+    target_customer: str = Field(default="", max_length=2000)
+    proposed_solution: str = Field(default="", max_length=3000)
+    value_proposition: str = Field(default="", max_length=2000)
+    alternatives: str = Field(default="", max_length=2000)
+    evidence_summary: str = Field(default="", max_length=4000)
+    assumptions: str = Field(default="", max_length=3000)
+    risks: str = Field(default="", max_length=3000)
+    experiment: str = Field(default="", max_length=3000)
+    success_metric: str = Field(default="", max_length=1000)
+    decision: Literal["explore","validate","build","hold","stop"] = "explore"
+
 class ContactIn(BaseModel):
     workspace_id: str
     name: str = Field(min_length=2, max_length=140)
@@ -1174,6 +1187,7 @@ def export_workspace(workspace_id:str,user=Depends(get_user)):
             "tasks":many(conn,"SELECT t.id,t.title,t.description,t.division_id,t.status,t.priority,t.due_date,t.assigned_to,u.name AS assignee_name,t.created_at,t.updated_at FROM tasks t LEFT JOIN users u ON u.id=t.assigned_to WHERE t.workspace_id=? ORDER BY t.created_at",(workspace_id,)),
             "task_comments":many(conn,"SELECT id,task_id,author_id,body,created_at FROM task_comments WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "business_milestones":many(conn,"SELECT id,business_id,title,due_date,status,owner_user_id,notes,created_by,created_at,updated_at FROM business_milestones WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "venture_assessments":many(conn,"SELECT id,business_id,customer_problem,target_customer,proposed_solution,value_proposition,alternatives,evidence_summary,assumptions,risks,experiment,success_metric,decision,created_by,updated_by,created_at,updated_at FROM venture_assessments WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "task_dependencies":many(conn,"SELECT task_id,depends_on_task_id,created_by,created_at FROM task_dependencies WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "project_status_history":many(conn,"SELECT id,project_id,from_status,to_status,changed_by,changed_at FROM project_status_events WHERE workspace_id=? ORDER BY changed_at",(workspace_id,)),
             "marketing_campaigns":many(conn,"SELECT id,name,objective,audience,channels_json,content_draft,measurement_plan,status,created_by,updated_by,submitted_at,submitted_by,reviewed_by,review_notes,reviewed_at,created_at,updated_at FROM marketing_campaigns WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
@@ -1269,6 +1283,47 @@ def delete_business_milestone(milestone_id:str,user=Depends(get_user)):
         conn.execute("DELETE FROM business_milestones WHERE id=?",(milestone_id,))
         audit(conn,user["id"],row["organization_id"],row["workspace_id"],"business.milestone_deleted",{"business_id":row["business_id"],"milestone_id":milestone_id})
         return {"id":milestone_id,"deleted":True}
+
+@app.get("/api/venture/assessments")
+def list_venture_assessments(workspace_id: str, user=Depends(get_user)):
+    with connect() as conn:
+        member_workspace(conn,user["id"],workspace_id)
+        return many(conn,"SELECT a.*,b.name AS business_name,b.stage AS business_stage FROM venture_assessments a JOIN businesses b ON b.id=a.business_id WHERE a.workspace_id=? ORDER BY a.updated_at DESC",(workspace_id,))
+
+@app.get("/api/businesses/{business_id}/venture-assessment")
+def get_venture_assessment(business_id: str, user=Depends(get_user)):
+    with connect() as conn:
+        row=one(conn,"SELECT id,workspace_id FROM businesses WHERE id=?",(business_id,))
+        if not row: raise HTTPException(404,"Business not found")
+        member_workspace(conn,user["id"],row["workspace_id"])
+        assessment=one(conn,"SELECT * FROM venture_assessments WHERE business_id=? AND workspace_id=?",(business_id,row["workspace_id"]))
+        return assessment or {"business_id":business_id,"workspace_id":row["workspace_id"],"decision":"explore"}
+
+@app.put("/api/businesses/{business_id}/venture-assessment")
+def save_venture_assessment(business_id: str, body: VentureAssessmentIn, user=Depends(get_user)):
+    values=body.model_dump()
+    with connect() as conn:
+        row=one(conn,"SELECT b.id,b.workspace_id,w.organization_id FROM businesses b JOIN workspaces w ON w.id=b.workspace_id WHERE b.id=?",(business_id,))
+        if not row: raise HTTPException(404,"Business not found")
+        ws=member_workspace(conn,user["id"],row["workspace_id"]); owner_required(ws)
+        existing=one(conn,"SELECT id,created_by,created_at FROM venture_assessments WHERE business_id=? AND workspace_id=?",(business_id,row["workspace_id"]))
+        stamp=now()
+        if existing:
+            assignments=",".join(f"{key}=?" for key in values)
+            conn.execute(f"UPDATE venture_assessments SET {assignments},updated_by=?,updated_at=? WHERE id=?",
+                         (*values.values(),user["id"],stamp,existing["id"]))
+            assessment_id=existing["id"]
+            event="venture.assessment_updated"
+        else:
+            assessment_id=uid()
+            columns=["id","workspace_id","business_id",*values.keys(),"created_by","updated_by","created_at","updated_at"]
+            placeholders=",".join("?" for _ in columns)
+            conn.execute(f"INSERT INTO venture_assessments({','.join(columns)}) VALUES({placeholders})",
+                         (assessment_id,row["workspace_id"],business_id,*values.values(),user["id"],user["id"],stamp,stamp))
+            event="venture.assessment_created"
+        audit(conn,user["id"],row["organization_id"],row["workspace_id"],event,
+              {"business_id":business_id,"assessment_id":assessment_id,"decision":body.decision})
+        return one(conn,"SELECT * FROM venture_assessments WHERE id=?",(assessment_id,))
 
 @app.get("/api/marketing/campaigns")
 def list_marketing_campaigns(workspace_id: str,user=Depends(get_user)):
