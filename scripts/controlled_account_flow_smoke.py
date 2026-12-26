@@ -280,8 +280,14 @@ def main():
             venture_form.locator('textarea[name="market_assumptions"]').fill('Owners will value one place for work, people and approvals.')
             venture_form.locator('textarea[name="evidence_notes"]').fill('Founder-entered hypothesis; not yet independently verified.')
             venture_form.locator('textarea[name="risk_notes"]').fill('Willingness to pay and adoption remain unknown.')
+            venture_responses=[]
+            page.on("response",lambda response:venture_responses.append({"url":response.url,"status":response.status}) if "/api/venture" in response.url else None)
             venture_form.locator('button[type="submit"]').click()
-            page.get_by_text('Venture assessment created.').wait_for()
+            try:
+                page.get_by_text('Venture assessment created.').wait_for(timeout=10000)
+            except Exception as exc:
+                diagnostic={"toast":page.locator("#toast").inner_text(),"selected_business":page.locator("#mf-venture-business-select option:checked").inner_text() if page.locator("#mf-venture-business-select option:checked").count() else None,"assessment_form_count":page.locator("[data-mf-venture-assessment-edit]").count(),"create_form_count":page.locator("[data-mf-venture-assessment-create]").count(),"content":page.locator("#mf-venture-studio-panel").inner_text()[:3000] if page.locator("#mf-venture-studio-panel").count() else None,"venture_responses":venture_responses}
+                raise AssertionError(f"Venture assessment create failed: {diagnostic}; page_errors={page_errors}; console={console_messages}; failed_requests={failed_requests}") from exc
             experiment_form=page.locator('[data-mf-venture-experiment-create]')
             experiment_form.locator('input[name="title"]').fill('Customer discovery interviews')
             experiment_form.locator('textarea[name="hypothesis"]').fill('Owners independently identify coordination as a recurring problem.')
