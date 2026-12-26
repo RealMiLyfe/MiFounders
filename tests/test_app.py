@@ -2273,6 +2273,8 @@ def test_people_teams_are_workspace_scoped_audited_and_exported(client):
     assert archived.status_code==200 and archived.json()["archived"] is True
     locked=client.patch(f"/api/teams/{team_id}",json={"name":"Changed after archive"})
     assert locked.status_code==409
+    assignment_locked=client.delete(f"/api/teams/{team_id}/members/{assignment_id}")
+    assert assignment_locked.status_code==409
     with connect() as db:
         events=[r["event_type"] for r in db.execute(
             "SELECT event_type FROM audit_events WHERE workspace_id=? AND substr(event_type,1,7)='people.' ORDER BY created_at",
