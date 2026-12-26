@@ -2383,10 +2383,24 @@ def review_approval(approval_id:str,body:ApprovalUpdate,user=Depends(get_user)):
         if row["workflow_run_id"]:
             run=one(conn,"SELECT state,payload_sha256 FROM workflow_runs WHERE id=? AND workspace_id=?",(row["workflow_run_id"],row["workspace_id"]))
             if not run or run["payload_sha256"]!=row["payload_sha256"] or run["state"]!="planned": raise HTTPException(409,"The approved payload changed or its plan is no longer pending")
+        gate_request=None
+        gate_business=None
+        if row["action"]=="venture.stage_gate":
+            gate_request=one(conn,"SELECT * FROM venture_stage_gate_requests WHERE approval_id=? AND workspace_id=?",(approval_id,row["workspace_id"]))
+            if not gate_request or gate_request["status"]!="pending": raise HTTPException(409,"Venture stage-gate request is missing or no longer pending")
+            gate_business=one(conn,"SELECT b.id,b.stage FROM businesses b JOIN venture_assessments va ON va.business_id=b.id WHERE va.id=? AND va.workspace_id=?",(gate_request["assessment_id"],row["workspace_id"]))
+            if not gate_business: raise HTTPException(409,"Venture business no longer exists")
+            if gate_business["stage"]!=gate_request["current_business_stage"]: raise HTTPException(409,"Venture stage changed after the gate was requested; submit a fresh review")
         changed=one(conn,"UPDATE approvals SET status=?,reviewed_by=?,reviewed_at=? WHERE id=? AND status='pending' AND (expires_at IS NULL OR expires_at>?) RETURNING id",(body.status,user["id"],stamp,approval_id,stamp))
         if not changed: raise HTTPException(409,"Approval expired or was reviewed concurrently")
         audit(conn,user["id"],row["organization_id"],row["workspace_id"],"approval.reviewed",{"approval_id":approval_id,"status":body.status,"workflow_run_id":row["workflow_run_id"],"payload_sha256":row["payload_sha256"]})
-        return {"id":approval_id,"status":body.status,"payload_sha256":row["payload_sha256"],"expires_at":row["expires_at"],"note":"Review decision recorded only. No external action was performed."}
+        if gate_request:
+            if body.status=="approved":
+                advanced=one(conn,"UPDATE businesses SET stage=?,updated_at=? WHERE id=? AND stage=? RETURNING id",(gate_request["proposed_business_stage"],stamp,gate_business["id"],gate_request["current_business_stage"]))
+                if not advanced: raise HTTPException(409,"Venture stage changed while the gate was being reviewed")
+            conn.execute("UPDATE venture_stage_gate_requests SET status=?,reviewed_by=?,reviewed_at=? WHERE id=? AND status='pending'",(body.status,user["id"],stamp,gate_request["id"]))
+            audit(conn,user["id"],row["organization_id"],row["workspace_id"],"venture.stage_gate_reviewed",{"assessment_id":gate_request["assessment_id"],"request_id":gate_request["id"],"approval_id":approval_id,"decision":body.status,"business_stage":gate_request["proposed_business_stage"] if body.status=="approved" else gate_request["current_business_stage"]})
+        return {"id":approval_id,"status":body.status,"payload_sha256":row["payload_sha256"],"expires_at":row["expires_at"],"venture_stage":gate_request["proposed_business_stage"] if gate_request and body.status=="approved" else None,"note":"Review decision recorded. A venture stage advances only when its linked stage-gate approval is approved; no external action was performed."}
 
 @app.get("/api/audit")
 def audit_events(workspace_id:str,user=Depends(get_user)):
