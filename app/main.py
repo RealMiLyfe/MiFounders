@@ -385,6 +385,26 @@ class VentureAssessmentIn(BaseModel):
     success_metric: str = Field(default="", max_length=1000)
     decision: Literal["explore","validate","build","hold","stop"] = "explore"
 
+class VentureExperimentIn(BaseModel):
+    title: str = Field(min_length=2, max_length=160)
+    hypothesis: str = Field(default="", max_length=1500)
+    method: str = Field(default="", max_length=2000)
+    success_criteria: str = Field(default="", max_length=1500)
+    owner_user_id: Optional[str] = None
+    due_date: Optional[str] = Field(default=None, max_length=10)
+class VentureExperimentUpdate(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=2, max_length=160)
+    hypothesis: Optional[str] = Field(default=None, max_length=1500)
+    method: Optional[str] = Field(default=None, max_length=2000)
+    success_criteria: Optional[str] = Field(default=None, max_length=1500)
+    result_notes: Optional[str] = Field(default=None, max_length=3000)
+    outcome: Optional[Literal["planned","in_progress","validated","invalidated","inconclusive"]] = None
+    owner_user_id: Optional[str] = None
+    due_date: Optional[str] = Field(default=None, max_length=10)
+class VentureStageGateIn(BaseModel):
+    proposed_business_stage: Literal["validating","building","launched","paused"]
+    rationale: str = Field(min_length=5, max_length=1000)
+
 class ContactIn(BaseModel):
     workspace_id: str
     name: str = Field(min_length=2, max_length=140)
@@ -1326,11 +1346,18 @@ def save_business_blueprint(business_id:str,body:BusinessBlueprintIn,user=Depend
         audit(conn,user["id"],row["organization_id"],row["workspace_id"],event,{"business_id":business_id,"blueprint_id":blueprint_id})
         return one(conn,"SELECT * FROM business_blueprints WHERE id=?",(blueprint_id,))
 
+def _venture_pending_stage_gate(conn, assessment_id: str):
+    return one(conn,"SELECT id FROM venture_stage_gate_requests WHERE assessment_id=? AND status='pending'",(assessment_id,))
+
 @app.get("/api/venture/assessments")
 def list_venture_assessments(workspace_id: str, user=Depends(get_user)):
     with connect() as conn:
         member_workspace(conn,user["id"],workspace_id)
-        return many(conn,"SELECT a.*,b.name AS business_name,b.stage AS business_stage FROM venture_assessments a JOIN businesses b ON b.id=a.business_id WHERE a.workspace_id=? ORDER BY a.updated_at DESC",(workspace_id,))
+        rows=many(conn,"SELECT a.*,b.name AS business_name,b.stage AS business_stage FROM venture_assessments a JOIN businesses b ON b.id=a.business_id WHERE a.workspace_id=? ORDER BY a.updated_at DESC",(workspace_id,))
+        for row in rows:
+            row["experiments"]=many(conn,"SELECT e.*,u.name AS owner_name FROM venture_experiments e LEFT JOIN users u ON u.id=e.owner_user_id WHERE e.assessment_id=? AND e.workspace_id=? ORDER BY COALESCE(e.due_date,'9999-12-31'),e.created_at",(row["id"],workspace_id))
+            row["stage_gate_requests"]=many(conn,"SELECT g.*,u.name AS reviewer_name FROM venture_stage_gate_requests g LEFT JOIN users u ON u.id=g.reviewed_by WHERE g.assessment_id=? AND g.workspace_id=? ORDER BY g.created_at DESC",(row["id"],workspace_id))
+        return rows
 
 @app.get("/api/businesses/{business_id}/venture-assessment")
 def get_venture_assessment(business_id: str, user=Depends(get_user)):
@@ -1349,6 +1376,8 @@ def save_venture_assessment(business_id: str, body: VentureAssessmentIn, user=De
         if not row: raise HTTPException(404,"Business not found")
         ws=member_workspace(conn,user["id"],row["workspace_id"]); owner_required(ws)
         existing=one(conn,"SELECT id,created_by,created_at FROM venture_assessments WHERE business_id=? AND workspace_id=?",(business_id,row["workspace_id"]))
+        if existing and _venture_pending_stage_gate(conn,existing["id"]):
+            raise HTTPException(409,"Assessment is locked while its stage-gate review is pending")
         stamp=now()
         if existing:
             assignments=",".join(f"{key}=?" for key in values)
@@ -1366,6 +1395,86 @@ def save_venture_assessment(business_id: str, body: VentureAssessmentIn, user=De
         audit(conn,user["id"],row["organization_id"],row["workspace_id"],event,
               {"business_id":business_id,"assessment_id":assessment_id,"decision":body.decision})
         return one(conn,"SELECT * FROM venture_assessments WHERE id=?",(assessment_id,))
+
+ 
+@app.post("/api/venture-assessments/{assessment_id}/experiments",status_code=201)
+def create_venture_experiment(assessment_id: str,body: VentureExperimentIn,user=Depends(get_user)):
+    if len(body.title.strip())<2: raise HTTPException(422,"Experiment title must contain at least 2 non-space characters")
+    if body.due_date:
+        try:
+            parsed=datetime.strptime(body.due_date,"%Y-%m-%d")
+            if parsed.strftime("%Y-%m-%d") != body.due_date: raise ValueError
+        except ValueError: raise HTTPException(422,"due_date must use YYYY-MM-DD")
+    with connect() as conn:
+        assessment=one(conn,"SELECT va.*,w.organization_id FROM venture_assessments va JOIN workspaces w ON w.id=va.workspace_id WHERE va.id=?",(assessment_id,))
+        if not assessment: raise HTTPException(404,"Venture assessment not found")
+        ws=member_workspace(conn,user["id"],assessment["workspace_id"]); owner_required(ws)
+        if _venture_pending_stage_gate(conn,assessment_id): raise HTTPException(409,"Experiments are locked while stage-gate review is pending")
+        owner_user_id=body.owner_user_id or None
+        if owner_user_id and not one(conn,"SELECT user_id FROM memberships WHERE organization_id=? AND user_id=?",(ws["organization_id"],owner_user_id)):
+            raise HTTPException(422,"Experiment owner must be an organization member")
+        experiment_id=uid(); stamp=now()
+        conn.execute("""INSERT INTO venture_experiments
+          (id,workspace_id,assessment_id,title,hypothesis,method,success_criteria,owner_user_id,due_date,created_by,created_at,updated_at)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+          (experiment_id,assessment["workspace_id"],assessment_id,body.title.strip(),body.hypothesis.strip(),body.method.strip(),body.success_criteria.strip(),owner_user_id,body.due_date,user["id"],stamp,stamp))
+        audit(conn,user["id"],ws["organization_id"],assessment["workspace_id"],"venture.experiment_created",{"assessment_id":assessment_id,"experiment_id":experiment_id})
+        return one(conn,"SELECT * FROM venture_experiments WHERE id=?",(experiment_id,))
+
+@app.patch("/api/venture-experiments/{experiment_id}")
+def update_venture_experiment(experiment_id: str,body: VentureExperimentUpdate,user=Depends(get_user)):
+    fields=body.model_dump(exclude_unset=True)
+    if not fields: raise HTTPException(422,"At least one experiment field is required")
+    if any(value is None for key,value in fields.items() if key not in {"owner_user_id","due_date"}):
+        raise HTTPException(422,"Required experiment fields cannot be null")
+    if "title" in fields and len(fields["title"].strip())<2: raise HTTPException(422,"Experiment title must contain at least 2 non-space characters")
+    if fields.get("owner_user_id")=="": fields["owner_user_id"]=None
+    if fields.get("due_date"):
+        try:
+            parsed=datetime.strptime(fields["due_date"],"%Y-%m-%d")
+            if parsed.strftime("%Y-%m-%d") != fields["due_date"]: raise ValueError
+        except ValueError: raise HTTPException(422,"due_date must use YYYY-MM-DD")
+    with connect() as conn:
+        row=one(conn,"SELECT e.*,va.id AS assessment_id,w.organization_id FROM venture_experiments e JOIN venture_assessments va ON va.id=e.assessment_id JOIN workspaces w ON w.id=e.workspace_id WHERE e.id=?",(experiment_id,))
+        if not row: raise HTTPException(404,"Venture experiment not found")
+        ws=member_workspace(conn,user["id"],row["workspace_id"]); owner_required(ws)
+        if _venture_pending_stage_gate(conn,row["assessment_id"]): raise HTTPException(409,"Experiments are locked while stage-gate review is pending")
+        if fields.get("owner_user_id") and not one(conn,"SELECT user_id FROM memberships WHERE organization_id=? AND user_id=?",(ws["organization_id"],fields["owner_user_id"])):
+            raise HTTPException(422,"Experiment owner must be an organization member")
+        values={key:(value.strip() if isinstance(value,str) else value) for key,value in fields.items()}
+        assignments=",".join(f"{key}=?" for key in values)
+        stamp=now(); completed_at=row["completed_at"]
+        if "outcome" in values:
+            completed_at=stamp if values["outcome"] in {"validated","invalidated","inconclusive"} else None
+        conn.execute(f"UPDATE venture_experiments SET {assignments},completed_at=?,updated_at=? WHERE id=?",(*values.values(),completed_at,stamp,experiment_id))
+        audit(conn,user["id"],ws["organization_id"],row["workspace_id"],"venture.experiment_updated",{"assessment_id":row["assessment_id"],"experiment_id":experiment_id,"fields":sorted(values)})
+        return one(conn,"SELECT * FROM venture_experiments WHERE id=?",(experiment_id,))
+
+@app.post("/api/venture-assessments/{assessment_id}/stage-gates",status_code=201)
+def request_venture_stage_gate(assessment_id: str,body: VentureStageGateIn,user=Depends(get_user)):
+    if len(body.rationale.strip())<5: raise HTTPException(422,"Stage-gate rationale must contain at least 5 non-space characters")
+    with connect() as conn:
+        assessment=one(conn,"SELECT va.*,w.organization_id,b.name AS business_name,b.stage AS business_stage FROM venture_assessments va JOIN workspaces w ON w.id=va.workspace_id JOIN businesses b ON b.id=va.business_id WHERE va.id=?",(assessment_id,))
+        if not assessment: raise HTTPException(404,"Venture assessment not found")
+        ws=member_workspace(conn,user["id"],assessment["workspace_id"]); owner_required(ws)
+        if _venture_pending_stage_gate(conn,assessment_id): raise HTTPException(409,"A stage-gate review is already pending")
+        allowed={"idea":{"validating","paused"},"validating":{"building","paused"},"building":{"launched","paused"},"paused":{"validating","building"},"launched":set()}
+        if body.proposed_business_stage not in allowed.get(assessment["business_stage"],set()):
+            raise HTTPException(409,f"Stage transition from {assessment['business_stage']} to {body.proposed_business_stage} is not allowed")
+        approval_id=uid(); request_id=uid(); stamp=now()
+        summary=(f"Venture stage gate: {assessment['business_name']} — {assessment['business_stage']} → {body.proposed_business_stage}. "
+          f"Problem: {assessment['customer_problem'][:220]}. Customer: {assessment['target_customer'][:160]}. "
+          f"Value: {assessment['value_proposition'][:160]}. Evidence: {assessment['evidence_summary'][:220]}. "
+          f"Rationale: {body.rationale.strip()}")[:1200]
+        conn.execute("INSERT INTO approvals(id,workspace_id,action,summary,status,requested_by,reviewed_by,created_at,reviewed_at) VALUES(?,?,?,?,?,?,?,?,?)",
+          (approval_id,assessment["workspace_id"],"venture.stage_gate",summary,"pending",user["id"],None,stamp,None))
+        conn.execute("""INSERT INTO venture_stage_gate_requests
+          (id,workspace_id,assessment_id,approval_id,current_business_stage,proposed_business_stage,rationale,requested_by,status,created_at)
+          VALUES(?,?,?,?,?,?,?,?,?,?)""",
+          (request_id,assessment["workspace_id"],assessment_id,approval_id,assessment["business_stage"],body.proposed_business_stage,body.rationale.strip(),user["id"],"pending",stamp))
+        audit(conn,user["id"],ws["organization_id"],assessment["workspace_id"],"approval.requested",{"approval_id":approval_id,"action":"venture.stage_gate","assessment_id":assessment_id})
+        audit(conn,user["id"],ws["organization_id"],assessment["workspace_id"],"venture.stage_gate_requested",{"assessment_id":assessment_id,"request_id":request_id,"approval_id":approval_id,"from_stage":assessment["business_stage"],"proposed_stage":body.proposed_business_stage})
+        return {"id":request_id,"approval_id":approval_id,"assessment_id":assessment_id,"status":"pending","current_business_stage":assessment["business_stage"],"proposed_business_stage":body.proposed_business_stage,"created_at":stamp}
 
 @app.get("/api/marketing/campaigns")
 def list_marketing_campaigns(workspace_id: str,user=Depends(get_user)):
