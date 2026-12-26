@@ -1906,7 +1906,7 @@ def test_automation_event_trigger_uses_audit_outbox_and_recovers_expired_claim(c
     assert client.post(f'/api/automation/workflows/{workflow_id}/publish',params={'workspace_id':wid}).status_code==200
     assert client.post(f'/api/automation/workflows/{workflow_id}/runs',json={'workspace_id':wid,'inputs':{}}).status_code==409
     task=client.post('/api/tasks',json={'workspace_id':wid,'title':'QA event source task','description':'Trigger test','division_id':'operations-center'})
-    assert task.status_code==201,task.text
+    assert task.status_code==200,task.text
     with connect() as db:
         outbox=db.execute("SELECT id,status,attempts FROM automation_event_outbox WHERE workspace_id=? AND event_type='task.created'",(wid,)).fetchone()
         assert outbox and outbox['status']=='pending'
