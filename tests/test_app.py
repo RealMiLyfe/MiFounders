@@ -2451,6 +2451,7 @@ def test_finance_dashboard_exposes_source_records_reconciliation_and_revenue_cas
 def test_sop_publication_requires_independent_review_of_immutable_version(client):
     owner=register(client,"sop-owner@example.com")
     workspace_id=owner["workspace_id"]
+    organization_id=client.get("/api/auth/me").json()["workspaces"][0]["organization_id"]
     sop=client.post("/api/sops",json={"workspace_id":workspace_id,"title":"Customer intake","content":"1. Receive the request. 2. Verify required details. 3. Assign an owner."})
     assert sop.status_code==201,sop.text
     sop_id=sop.json()["id"]
@@ -2468,7 +2469,7 @@ def test_sop_publication_requires_independent_review_of_immutable_version(client
         register(reviewer,"sop-reviewer@example.com")
         reviewer_id=reviewer.get("/api/auth/me").json()["user"]["id"]
         with connect() as db:
-            db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,?)",(reviewer_id,owner["organization_id"],"admin"))
+            db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,?)",(reviewer_id,organization_id,"admin"))
         reviewed=reviewer.patch(f"/api/approvals/{approval_id}",json={"status":"approved"})
         assert reviewed.status_code==200,reviewed.text
         assert reviewed.json()["published_sop_id"]==sop_id
@@ -2485,6 +2486,7 @@ def test_sop_publication_requires_independent_review_of_immutable_version(client
 def test_sop_publication_rejection_keeps_draft_and_content_tampering_blocks_review(client):
     owner=register(client,"sop-reject-owner@example.com")
     workspace_id=owner["workspace_id"]
+    organization_id=client.get("/api/auth/me").json()["workspaces"][0]["organization_id"]
     sop=client.post("/api/sops",json={"workspace_id":workspace_id,"title":"Incident response","content":"Record the incident, notify the owner, and preserve evidence."}).json()
     sop_id=sop["id"]
     submitted=client.post(f"/api/sops/{sop_id}/submit",json={}).json()
@@ -2495,7 +2497,7 @@ def test_sop_publication_rejection_keeps_draft_and_content_tampering_blocks_revi
         register(reviewer,"sop-tamper-reviewer@example.com")
         reviewer_id=reviewer.get("/api/auth/me").json()["user"]["id"]
         with connect() as db:
-            db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,?)",(reviewer_id,owner["organization_id"],"admin"))
+            db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,?)",(reviewer_id,organization_id,"admin"))
         stale=reviewer.patch(f"/api/approvals/{approval_id}",json={"status":"approved"})
         assert stale.status_code==409
     assert client.get("/api/approvals",params={"workspace_id":workspace_id}).json()[0]["status"]=="pending"
