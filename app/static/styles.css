@@ -54,3 +54,13 @@
 .mf-campaign-content{white-space:pre-wrap;overflow-wrap:anywhere}
 .mf-campaign-edit{padding-top:10px;border-top:1px solid var(--border,#dce4e9)}
 .mf-campaign-card .record-actions{margin-top:12px}
+
+/* Venture Studio validation workspace */
+#mf-venture-studio-panel{display:grid;gap:16px}
+.mf-venture-section{display:grid;gap:12px;padding-top:16px;border-top:1px solid var(--border,#dce4e9)}
+.mf-venture-section h3{margin:4px 0 0;font-size:14px;color:var(--text,#172f42)}
+.mf-venture-experiment{display:grid;gap:10px;padding:14px;border:1px solid var(--border,#dce4e9);border-radius:12px;background:var(--surface,#fff)}
+.mf-venture-experiment p{margin:0;font-size:13px;line-height:1.5;color:var(--text-muted,#526574)}
+.mf-venture-create-experiment{display:grid;gap:10px;padding:16px;border:1px dashed var(--border,#dce4e9);border-radius:12px;background:var(--surface-muted,#f5f8fa)}
+.mf-venture-section form{display:grid;gap:10px}
+.mf-venture-section .field{margin:0}
