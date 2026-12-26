@@ -1464,6 +1464,7 @@ def remove_workspace_team_assignment(team_id:str,assignment_id:str,user=Depends(
         team=one(conn,"SELECT t.*,w.organization_id FROM workspace_teams t JOIN workspaces w ON w.id=t.workspace_id WHERE t.id=?",(team_id,))
         if not team: raise HTTPException(404,"Team not found")
         ws=member_workspace(conn,user["id"],team["workspace_id"]); editor_required(ws)
+        if team["archived_at"]: raise HTTPException(409,"Archived team assignments cannot be changed")
         removed=one(conn,"DELETE FROM workspace_team_members WHERE id=? AND team_id=? RETURNING id,user_id,team_role",(assignment_id,team_id))
         if not removed: raise HTTPException(404,"Team assignment not found")
         audit(conn,user["id"],ws["organization_id"],team["workspace_id"],"people.team_member_removed",{"team_id":team_id,"assignment_id":assignment_id,"member_id":removed["user_id"],"team_role":removed["team_role"]})
