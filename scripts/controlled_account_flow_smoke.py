@@ -320,8 +320,14 @@ def main():
             result_form.locator('button[type="submit"]').click()
             page.get_by_text('Experiment outcome and evidence saved.').wait_for()
             page.locator('[data-mf-venture-stage-gate]').locator('textarea[name="rationale"]').fill('Founder-entered evidence supports a structured validation phase.')
+            stage_gate_responses=[]
+            page.on("response",lambda response:stage_gate_responses.append({"url":response.url,"status":response.status}) if "/api/venture-assessments/" in response.url and "/stage-gates" in response.url else None)
             page.locator('[data-mf-venture-stage-gate] button[type="submit"]').click()
-            page.get_by_text('Stage gate submitted for independent review.').wait_for()
+            try:
+                page.get_by_text('Stage gate submitted for independent review.').wait_for(timeout=10000)
+            except Exception as exc:
+                diagnostic={"toast":page.locator("#toast").inner_text(),"stage_gate_form_count":page.locator("[data-mf-venture-stage-gate]").count(),"stage_gate_responses":stage_gate_responses,"venture_panel":page.locator("#mf-venture-studio-panel").inner_text()[:3500] if page.locator("#mf-venture-studio-panel").count() else None}
+                raise AssertionError(f"Venture stage-gate submission failed: {diagnostic}; page_errors={page_errors}; console={console_messages}") from exc
             venture_bundle=page.evaluate("fetch('/api/venture/assessments?workspace_id='+document.querySelector('#workspace-select').value).then(r=>r.json())")
             venture_assessment=next(x for x in venture_bundle if x['business_name']=='QA Service Venture')
             venture_stage_gate_approval_id=venture_assessment['stage_gate_requests'][0]['approval_id']
