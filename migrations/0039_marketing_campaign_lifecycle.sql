@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS marketing_campaigns (
   created_by TEXT NOT NULL,
   updated_by TEXT NOT NULL,
   submitted_at TEXT,
+  submitted_by TEXT,
   reviewed_by TEXT,
   review_notes TEXT NOT NULL DEFAULT '',
   reviewed_at TEXT,
