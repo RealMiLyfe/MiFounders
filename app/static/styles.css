@@ -32,3 +32,10 @@
 .brand-wordmark .mi-mark,.auth-logo .mi-mark{flex:0 0 auto}
 .auth-logo{display:flex;align-items:center;gap:12px;color:#f4fbf8;font-size:18px;letter-spacing:-.03em;position:relative;z-index:1}
 .auth-logo .mi-mark{height:34px;width:34px;border-radius:10px;background:rgba(176,239,221,.16);color:#a9f0d7;font-size:12px}
+
+
+/* Approval-gated AI Workforce / Automation Engine job console. */
+.mf-job-json{white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto;padding:12px;border:1px solid var(--border,#dce4e9);border-radius:10px;background:var(--surface-muted,#f5f8fa);font:12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--text,#172f42)}
+#mf-division-workflow-form{display:grid;gap:12px}
+#mf-division-workflow-form .field{margin:0}
+#mf-ai-job-queue .stat-strip,#mf-automation-job-queue .stat-strip{grid-template-columns:repeat(auto-fit,minmax(110px,1fr));margin:12px 0}
