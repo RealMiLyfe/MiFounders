@@ -515,7 +515,7 @@ class AutomationWorkflowIn(BaseModel):
     workspace_id: str
     name: str = Field(min_length=2, max_length=120)
     description: str = Field(default="", max_length=2000)
-    trigger_type: Literal["manual"] = "manual"
+    trigger_type: Literal["manual","event","schedule"] = "manual"
     trigger_config: dict = Field(default_factory=dict)
     conditions: list[dict] = Field(default_factory=list, max_length=10)
     actions: list[dict] = Field(min_length=1, max_length=10)
@@ -834,8 +834,17 @@ def _automation_scalar(value):
     return value is None or isinstance(value,(str,int,float,bool))
 
 def _automation_normalize(body: AutomationWorkflowIn):
-    if body.trigger_type!="manual" or body.trigger_config:
-        raise HTTPException(422,"Only manual triggers are available in this release; event and schedule triggers are not active.")
+    trigger_config=body.trigger_config
+    if body.trigger_type=="manual" and trigger_config:
+        raise HTTPException(422,"Manual triggers do not accept trigger configuration.")
+    if body.trigger_type=="event":
+        allowed_events={"task.created","business.created","opportunity.created","opportunity.stage_changed","project.created","marketing.campaign_submitted","sop.published","people.team_created"}
+        if set(trigger_config)!={"event_type"} or trigger_config.get("event_type") not in allowed_events:
+            raise HTTPException(422,"Choose a supported internal audit event trigger.")
+    if body.trigger_type=="schedule":
+        interval=trigger_config.get("interval_minutes")
+        if set(trigger_config)!={"interval_minutes"} or isinstance(interval,bool) or not isinstance(interval,int) or not 60<=interval<=10080:
+            raise HTTPException(422,"Schedule triggers require interval_minutes from 60 to 10080; schedules use UTC.")
     conditions=[]
     for item in body.conditions:
         if set(item)!={"field","operator","value"}:
@@ -884,7 +893,7 @@ def _automation_normalize(body: AutomationWorkflowIn):
         else:
             raise HTTPException(422,"Action type is not in the reviewed internal action catalog.")
     content={"name":body.name.strip(),"description":body.description.strip(),"trigger_type":"manual",
-        "trigger_config":{},"conditions":conditions,"actions":actions,"approval_policy":"always"}
+        "trigger_config":trigger_config,"conditions":conditions,"actions":actions,"approval_policy":"always"}
     encoded=json.dumps(content,sort_keys=True,separators=(",",":"),ensure_ascii=False)
     if len(encoded)>16000: raise HTTPException(422,"Workflow definition is too large.")
     content["content_sha256"]=hashlib.sha256(encoded.encode()).hexdigest()
@@ -926,7 +935,7 @@ def create_automation_workflow(body:AutomationWorkflowIn,user=Depends(get_user))
         conn.execute("""INSERT INTO automation_workflows(id,workspace_id,name,description,status,current_version,created_by,updated_by,created_at,updated_at)
             VALUES(?,?,?,?,'draft',1,?,?,?,?)""",(workflow_id,body.workspace_id,content["name"],content["description"],user["id"],user["id"],stamp,stamp))
         conn.execute("""INSERT INTO automation_workflow_versions(id,workflow_id,version,trigger_type,trigger_config_json,conditions_json,actions_json,approval_policy,content_sha256,state,author_id,created_at,updated_at)
-            VALUES(?,?,1,'manual','{}',?,?,?,?,'draft',?,?,?)""",(version_id,workflow_id,json.dumps(content["conditions"],sort_keys=True),json.dumps(content["actions"],sort_keys=True),content["approval_policy"],content["content_sha256"],user["id"],stamp,stamp))
+            VALUES(?,?,1,?,?,?,?,?,?,'draft',?,?,?)""",(version_id,workflow_id,content["trigger_type"],json.dumps(content["trigger_config"],sort_keys=True),json.dumps(content["conditions"],sort_keys=True),json.dumps(content["actions"],sort_keys=True),content["approval_policy"],content["content_sha256"],user["id"],stamp,stamp))
         audit(conn,user["id"],ws["organization_id"],body.workspace_id,"automation.workflow_created",{"workflow_id":workflow_id,"version":1,"content_sha256":content["content_sha256"]})
         return {"id":workflow_id,"version_id":version_id,"version":1,"status":"draft","content_sha256":content["content_sha256"],"execution_enabled":False}
 
@@ -940,8 +949,8 @@ def update_automation_workflow(workflow_id:str,body:AutomationWorkflowIn,user=De
         version=one(conn,"SELECT * FROM automation_workflow_versions WHERE workflow_id=? AND version=?",(workflow_id,workflow["current_version"]))
         if not version or version["state"]!="draft": raise HTTPException(409,"Only the current draft version can be edited; create a new version first.")
         stamp=now()
-        conn.execute("""UPDATE automation_workflow_versions SET trigger_type='manual',trigger_config_json='{}',conditions_json=?,actions_json=?,approval_policy='always',content_sha256=?,updated_at=? WHERE id=? AND state='draft'""",
-            (json.dumps(content["conditions"],sort_keys=True),json.dumps(content["actions"],sort_keys=True),content["content_sha256"],stamp,version["id"]))
+        conn.execute("""UPDATE automation_workflow_versions SET trigger_type=?,trigger_config_json=?,conditions_json=?,actions_json=?,approval_policy='always',content_sha256=?,updated_at=? WHERE id=? AND state='draft'""",
+            (content["trigger_type"],json.dumps(content["trigger_config"],sort_keys=True),json.dumps(content["conditions"],sort_keys=True),json.dumps(content["actions"],sort_keys=True),content["content_sha256"],stamp,version["id"]))
         conn.execute("UPDATE automation_workflows SET name=?,description=?,updated_by=?,updated_at=? WHERE id=?",(content["name"],content["description"],user["id"],stamp,workflow_id))
         audit(conn,user["id"],ws["organization_id"],body.workspace_id,"automation.workflow_updated",{"workflow_id":workflow_id,"version":workflow["current_version"],"content_sha256":content["content_sha256"]})
         return {"id":workflow_id,"version":workflow["current_version"],"status":"draft","content_sha256":content["content_sha256"],"execution_enabled":False}
@@ -957,7 +966,7 @@ def create_automation_workflow_version(workflow_id:str,body:AutomationWorkflowIn
         if current and current["state"]=="draft": raise HTTPException(409,"Finish or publish the current draft before creating another version.")
         version=int(workflow["current_version"])+1; version_id=uid(); stamp=now()
         conn.execute("""INSERT INTO automation_workflow_versions(id,workflow_id,version,trigger_type,trigger_config_json,conditions_json,actions_json,approval_policy,content_sha256,state,author_id,created_at,updated_at)
-            VALUES(?,?,?,'manual','{}',?,?,?,?,'draft',?,?,?)""",(version_id,workflow_id,version,json.dumps(content["conditions"],sort_keys=True),json.dumps(content["actions"],sort_keys=True),content["approval_policy"],content["content_sha256"],user["id"],stamp,stamp))
+            VALUES(?,?,?,?,?,?,?,?,'draft',?,?,?)""",(version_id,workflow_id,version,content["trigger_type"],json.dumps(content["trigger_config"],sort_keys=True),json.dumps(content["conditions"],sort_keys=True),json.dumps(content["actions"],sort_keys=True),content["approval_policy"],content["content_sha256"],user["id"],stamp,stamp))
         conn.execute("UPDATE automation_workflows SET name=?,description=?,status='draft',current_version=?,updated_by=?,updated_at=? WHERE id=?",(content["name"],content["description"],version,user["id"],stamp,workflow_id))
         audit(conn,user["id"],ws["organization_id"],body.workspace_id,"automation.workflow_version_created",{"workflow_id":workflow_id,"version":version,"content_sha256":content["content_sha256"]})
         return {"id":workflow_id,"version_id":version_id,"version":version,"status":"draft","content_sha256":content["content_sha256"],"execution_enabled":False}
@@ -974,7 +983,11 @@ def publish_automation_workflow(workflow_id:str,workspace_id:str,user=Depends(ge
         conn.execute("UPDATE automation_workflow_versions SET state='superseded',updated_at=? WHERE workflow_id=? AND state='published'",(stamp,workflow_id))
         changed=one(conn,"UPDATE automation_workflow_versions SET state='published',published_at=?,updated_at=? WHERE id=? AND state='draft' RETURNING id",(stamp,stamp,version["id"]))
         if not changed: raise HTTPException(409,"Workflow version changed concurrently.")
-        conn.execute("UPDATE automation_workflows SET status='published',updated_by=?,updated_at=? WHERE id=?",(user["id"],stamp,workflow_id))
+        next_trigger_at=None
+        if version["trigger_type"]=="schedule":
+            interval=json.loads(version["trigger_config_json"])["interval_minutes"]
+            next_trigger_at=(datetime.now(timezone.utc)+timedelta(minutes=interval)).isoformat()
+        conn.execute("UPDATE automation_workflows SET status='published',next_trigger_at=?,last_triggered_at=NULL,updated_by=?,updated_at=? WHERE id=?",(next_trigger_at,user["id"],stamp,workflow_id))
         audit(conn,user["id"],ws["organization_id"],workspace_id,"automation.workflow_published",{"workflow_id":workflow_id,"version":workflow["current_version"],"content_sha256":version["content_sha256"]})
         return {"id":workflow_id,"version":workflow["current_version"],"status":"published","execution_enabled":False}
 
@@ -991,6 +1004,7 @@ def create_automation_workflow_run(workflow_id:str,body:AutomationWorkflowRunIn,
         if not workflow: raise HTTPException(404,"Automation workflow not found")
         version=one(conn,"SELECT * FROM automation_workflow_versions WHERE workflow_id=? AND version=?",(workflow_id,workflow["current_version"]))
         if not version or version["state"]!="published": raise HTTPException(409,"Publish a workflow version before starting a run.")
+        if version["trigger_type"]!="manual": raise HTTPException(409,"Only manual-trigger workflows can be started directly; this workflow is event/schedule driven.")
         conditions=json.loads(version["conditions_json"]); actions=json.loads(version["actions_json"])
         passed=True
         for condition in conditions:
