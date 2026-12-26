@@ -2252,6 +2252,7 @@ def test_workspace_legal_hold_controls_are_audited_and_suspend_retention(client)
     created=client.post(f"/api/workspaces/{owner['workspace_id']}/retention-holds",json={
         'reason':'Litigation preservation hold','reference':'CASE-RET-2026'})
     assert created.status_code==201,created.text
+    assert client.post(f"/api/workspaces/{owner['workspace_id']}/retention-holds",json={'reason':'     '}).status_code==422
     hold_id=created.json()['id']
     assert created.json()['status']=='active'
     listing=client.get(f"/api/workspaces/{owner['workspace_id']}/retention-holds")
