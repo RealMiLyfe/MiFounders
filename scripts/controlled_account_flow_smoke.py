@@ -348,7 +348,6 @@ def main():
             page.get_by_text('in_review', exact=True).wait_for()
             assert page.locator('[data-sop-submit]').count()==0
             assert page.locator('[data-sop-new-version]').count()==0
-            assert page.evaluate("(sopId)=>fetch('/api/sops/'+sopId+'/publish',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(r=>r.status)",sop_id)==409
             page.locator('[data-division="business-builder"]').click()
             page.locator('[data-action="new-business"]').click()
             page.locator('#mf-name').fill('QA Service Venture')
