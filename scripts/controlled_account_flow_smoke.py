@@ -550,6 +550,7 @@ def main():
             page.locator(f'[data-invite-accept="{invitation[0]["id"]}"]').click()
             page.locator(".panel-title").filter(has_text="Team & access").wait_for()
             page.locator('[data-division="legal-governance"]').click()
+            wait_for(lambda: page.evaluate("fetch('/api/approvals?workspace_id='+document.querySelector('#workspace-select').value).then(r=>r.json()).then(rows=>rows.some(x=>x.action==='sop.publish'&&x.status==='pending')&&rows.some(x=>x.action==='venture.stage_gate'&&x.status==='pending'))"),"both pending SOP and Venture approvals visible to invited admin")
             approvals=page.evaluate("fetch('/api/approvals?workspace_id='+document.querySelector('#workspace-select').value).then(r=>r.json())")
             sop_approval=next((item for item in approvals if item.get('action')=='sop.publish' and item.get('status')=='pending'),None)
             assert sop_approval, approvals
