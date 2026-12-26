@@ -88,3 +88,18 @@ A whole-project audit is recorded in [PROJECT_AUDIT_2026-12-14.md](PROJECT_AUDIT
 - **Agent spec v1.1.0:** migration 0035 upgrades built-in agent instances; capability grants are now role-scoped. Task creation is limited to five roles and SOP reads to six roles, always behind the existing approval gate. Stale v1.0.0 jobs fail closed.
 - **Idempotency hardening:** replay keys now bind agent spec version, capability, action, data scope, requester and payload hash.
 - **Exact-head validation:** run #49359454404 passed SQLite 143, Chromium/local-SMTP browser regression, PostgreSQL 17 143, Docker build and cleanup on `85642c4bc1dfedc9e58cdf7456c7fef1c58be729`; security run #49359454379 passed dependency audit and staging preflight.
+
+
+## 2026-12-26 source-verified division and workforce clarification
+
+This section supersedes earlier historical notes in this ledger that state all agents share one generic capability set, division-specific delegation is unfinished, or the workforce has no worker runtime. Those statements describe earlier checkpoints and are not current for the PR #14 integration candidate.
+
+- The current integrated branch has 12 versioned division workflows and deterministic specialist-routing policies for all 12 divisions.
+- Authenticated APIs create persistent approval-gated division jobs. The worker supports bounded child delegation, separate child approvals, leases, heartbeat renewal, retry/recovery, result receipts and append-only audit history.
+- The current model gateway uses versioned per-agent output contracts and is disabled by default; paid provider execution remains closed until separately approved.
+- Six registered tools exist. This is a bounded internal tool registry, not a general-purpose connector platform.
+- The current UI does not yet expose the complete agent-job lifecycle. AI Workforce primarily shows the registry/specification surface; Automation Engine's visible durable plan history is the older planning `workflow_runs` model, not the newer `agent_jobs` queue.
+- The current UI also makes several division limitations explicit: Marketing Studio is manual relationship records without campaigns/channels; People & Teams is a member/task directory without HR/payroll/time records; Venture Studio has no market/research feeds; Intelligence & Analytics is primarily record counts and manual pipeline stage counts. Financial Command is more advanced and uses the live finance dashboard API for ledger, billing and metered AI cost data.
+- The source-verified per-division status and no-duplicate implementation sequence are documented in `docs/VERIFIED_DIVISION_IMPLEMENTATION_MATRIX.md`.
+
+**Recommended next implementation wave:** surface the existing backend job lifecycle in AI Workforce and Automation Engine, correct stale UI messaging, and add browser regression. Only then build missing Marketing, People, Venture/Business Builder and cross-division Analytics workflows. Do not duplicate the job store, worker, approvals, ledger, or delegation runtime.
