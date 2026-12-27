@@ -35,9 +35,11 @@
 - valid implementation statuses and required notes;
 - core route/component/API/permission/test mapping for `tested_with_gaps`;
 - responsive, state/error, accessibility and security/privacy evidence for any future `accepted` row;
-- every acceptance test reference resolves to a real test function or the approved browser smoke script.
+- every acceptance test reference resolves to a real test function or the approved browser smoke script;
+- every route reference resolves to the 176-route API inventory;
+- every UI component token appears in the shipped frontend JS/HTML/CSS.
 
-This is an inventory-integrity control. It does not claim the screens are visually complete, responsive, accessible, secure or accepted.
+Current mapped-screen cross-check: 95 screen-to-API route references and 50 UI component references resolve; all 75 acceptance evidence references resolve. This is an inventory-integrity control. It does not claim the screens are visually complete, responsive, accessible, secure or accepted.
 
 ## Design governance gates still open
 
