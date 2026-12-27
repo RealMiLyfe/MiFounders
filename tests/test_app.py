@@ -3259,9 +3259,9 @@ def test_platform_ai_budget_requires_named_operator_and_is_audited(client, monke
     assert blocked.status_code == 503
     with connect() as conn:
         assert conn.execute(
-            "SELECT COUNT(*) FROM ai_cost_budgets WHERE scope_type='platform' "
+            "SELECT COUNT(*) AS n FROM ai_cost_budgets WHERE scope_type='platform' "
             "AND scope_id='global' AND period_type='monthly' AND period_start='2099-12-01'"
-        ).fetchone()[0] == 0
+        ).fetchone()["n"] == 0
 
     monkeypatch.setenv("MIFOUNDERS_FINANCE_ADMIN_USER_ID", operator_id)
     created = client.post("/api/admin/ai/platform-budgets", json=payload, headers=headers)
