@@ -3125,6 +3125,9 @@ def admin_approve_ai_model_privacy(model_id: str, body: dict, _operator=Depends(
     with connect() as conn:
         model=one(conn,"SELECT id,provider,model_name FROM model_catalog WHERE id=?",(model_id,))
         if not model: raise HTTPException(404,"Model not found")
+        superseded=conn.execute("UPDATE ai_model_privacy_approvals SET status='revoked',revoked_by=?,revoked_at=? WHERE model_id=? AND status='approved'",(_operator,stamp,model_id)).rowcount
+        if superseded:
+            finance_operator_audit(conn,_operator,"finance.ai_model_privacy_superseded",{"model_id":model_id,"superseded_approval_count":superseded})
         conn.execute("INSERT INTO ai_model_privacy_approvals(id,model_id,status,terms_url,terms_version,retention_policy,residency_region,training_use,subprocessors_reviewed,attribution_method,attribution_evidence_ref,approved_by,approved_at,created_at) VALUES(?,?,'approved',?,?,?,?,?,1,?,?,?, ?,?)",
             (approval_id,model_id,terms_url,terms_version,retention_policy,residency_region,training_use,attribution_method,attribution_evidence_ref,_operator,stamp,stamp))
         finance_operator_audit(conn,_operator,"finance.ai_model_privacy_approved",{"model_id":model_id,"approval_id":approval_id,"terms_version":terms_version,"residency_region":residency_region,"training_use":training_use,"attribution_method":attribution_method})
