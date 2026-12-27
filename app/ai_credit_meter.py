@@ -18,6 +18,39 @@ def _uid() -> str:
     return str(uuid.uuid4())
 
 
+def _parse_utc_timestamp(value: str, label: str) -> datetime:
+    if not isinstance(value, str) or not value:
+        raise CreditError(f"{label} must be an offset-aware ISO-8601 timestamp")
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            raise ValueError
+        return parsed.astimezone(timezone.utc)
+    except (TypeError, ValueError):
+        raise CreditError(f"{label} must be an offset-aware ISO-8601 timestamp")
+
+
+def _available_credit_lots(conn, *, workspace_id: str, user_id: str, at: str):
+    cutoff = _parse_utc_timestamp(at, "Credit expiry cutoff")
+    rows = conn.execute(
+        "SELECT * FROM ai_credit_lots WHERE workspace_id=? AND user_id=? "
+        "AND status='active' AND remaining_units>0 ORDER BY created_at,id",
+        (workspace_id, user_id),
+    ).fetchall()
+    available = []
+    for lot in rows:
+        expiry = _parse_utc_timestamp(lot["expires_at"], "Credit lot expiry") if lot["expires_at"] else None
+        if expiry is None or expiry > cutoff:
+            available.append(lot)
+    available.sort(key=lambda lot: (
+        lot["expires_at"] is None,
+        _parse_utc_timestamp(lot["expires_at"], "Credit lot expiry")
+        if lot["expires_at"] else datetime.max.replace(tzinfo=timezone.utc),
+        lot["created_at"], lot["id"],
+    ))
+    return available
+
+
 def _lot_event(conn, lot, event_type: str, units: int, idempotency_key: str, details=None):
     conn.execute(
         "INSERT INTO ai_credit_lot_events(id,lot_id,workspace_id,user_id,event_type,units,idempotency_key,details_json,created_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(idempotency_key) DO NOTHING",
@@ -29,16 +62,15 @@ def _lot_event(conn, lot, event_type: str, units: int, idempotency_key: str, det
 def expire_credit_lots(conn, *, workspace_id: str | None = None, user_id: str | None = None, at: str | None = None) -> int:
     """Expire only unreserved units; reserved units stay held and are never reissued after expiry."""
     stamp = at or _now()
-    clauses = ["status='active'", "expires_at IS NOT NULL", "expires_at<=?"]
-    params = [stamp]
+    cutoff = _parse_utc_timestamp(stamp, "Credit expiry cutoff")
+    clauses = ["status='active'", "expires_at IS NOT NULL"]
+    params = []
     if workspace_id:
         clauses.append("workspace_id=?"); params.append(workspace_id)
     if user_id:
         clauses.append("user_id=?"); params.append(user_id)
     if getattr(conn, "is_postgres", False):
-        # All credit mutations lock the aggregate account before touching its lots.
-        # Keep the same order here: otherwise a balance read/expiry can lock a lot
-        # while a reservation/capture holds the account and waits for that lot.
+        # Lock aggregate accounts before lots, matching every other credit mutation.
         account_clauses = []
         account_params = []
         if workspace_id:
@@ -59,10 +91,14 @@ def expire_credit_lots(conn, *, workspace_id: str | None = None, user_id: str | 
     lots = conn.execute(query, tuple(params)).fetchall()
     expired = 0
     for lot in lots:
+        expiry = _parse_utc_timestamp(lot["expires_at"], "Credit lot expiry")
+        if expiry > cutoff:
+            continue
         units = int(lot["remaining_units"])
         changed_lot = conn.execute(
-            "UPDATE ai_credit_lots SET remaining_units=0,status='expired',updated_at=? WHERE id=? AND status='active' AND expires_at IS NOT NULL AND expires_at<=?",
-            (stamp, lot["id"], stamp),
+            "UPDATE ai_credit_lots SET remaining_units=0,status='expired',updated_at=? "
+            "WHERE id=? AND status='active' AND expires_at=?",
+            (stamp, lot["id"], lot["expires_at"]),
         )
         if changed_lot.rowcount != 1:
             continue
@@ -77,7 +113,6 @@ def expire_credit_lots(conn, *, workspace_id: str | None = None, user_id: str | 
         _lot_event(conn, lot, "expire", units, "credit-lot-expire:" + lot["id"], {"expires_at": lot["expires_at"]})
     return expired
 
-
 def grant_credit_lot(conn, *, workspace_id: str, user_id: str, units: int, source_type: str,
                      source_id: str | None, idempotency_key: str, expires_at: str | None = None,
                      source_order_id: str | None = None, source_period_start: str | None = None) -> str:
@@ -90,8 +125,11 @@ def grant_credit_lot(conn, *, workspace_id: str, user_id: str, units: int, sourc
     stamp = _now()
     if source_type == "purchase" and source_order_id is None:
         source_order_id = source_id
-    if expires_at and expires_at <= stamp:
-        raise CreditError("AI credit grant expiry must be in the future")
+    if expires_at:
+        expiry = _parse_utc_timestamp(expires_at, "AI credit grant expiry")
+        if expiry <= _parse_utc_timestamp(stamp, "Current time"):
+            raise CreditError("AI credit grant expiry must be in the future")
+        expires_at = expiry.isoformat()
     existing = conn.execute("SELECT id,workspace_id,user_id,source_type,source_id,source_order_id,source_period_start,granted_units,expires_at FROM ai_credit_lots WHERE idempotency_key=?", (idempotency_key,)).fetchone()
     if existing:
         expected=(workspace_id,user_id,source_type,source_id,source_order_id,source_period_start,units,expires_at)
@@ -251,10 +289,7 @@ def reserve_credits(conn, *, request_id: str, workspace_id: str, user_id: str, a
     expire_credit_lots(conn, workspace_id=workspace_id, user_id=user_id)
     account = conn.execute("SELECT id,balance_units FROM ai_credit_accounts WHERE id=?", (account["id"],)).fetchone()
     stamp = _now()
-    lots = conn.execute(
-        "SELECT * FROM ai_credit_lots WHERE workspace_id=? AND user_id=? AND status='active' AND remaining_units>0 AND (expires_at IS NULL OR expires_at>?) ORDER BY CASE WHEN expires_at IS NULL THEN 1 ELSE 0 END,expires_at,created_at,id",
-        (workspace_id, user_id, stamp),
-    ).fetchall()
+    lots = _available_credit_lots(conn, workspace_id=workspace_id, user_id=user_id, at=stamp)
     available = sum(int(row["remaining_units"]) for row in lots)
     account_balance = int(account["balance_units"] or 0)
     if available < account_balance:
@@ -270,10 +305,7 @@ def reserve_credits(conn, *, request_id: str, workspace_id: str, user_id: str, a
         _lot_event(conn, {"id": legacy_id, "workspace_id": workspace_id, "user_id": user_id},
                    "grant", remainder, "credit-lot-grant:" + legacy_key,
                    {"source_type": "legacy", "source_id": account["id"]})
-        lots = conn.execute(
-            "SELECT * FROM ai_credit_lots WHERE workspace_id=? AND user_id=? AND status='active' AND remaining_units>0 AND (expires_at IS NULL OR expires_at>?) ORDER BY CASE WHEN expires_at IS NULL THEN 1 ELSE 0 END,expires_at,created_at,id",
-            (workspace_id, user_id, stamp),
-        ).fetchall()
+        lots = _available_credit_lots(conn, workspace_id=workspace_id, user_id=user_id, at=stamp)
         available = sum(int(row["remaining_units"]) for row in lots)
     if available < amount_micro_usd:
         raise CreditError("Insufficient prepaid AI credit balance")
@@ -349,7 +381,9 @@ def capture_credits(conn, *, request_id: str, actual_micro_usd: int) -> dict:
             release = int(allocation["reserved_units"]) - consumed
             remaining_usage -= consumed
             can_return = (allocation["lot_status"] == "active" and
-                          (not allocation["expires_at"] or allocation["expires_at"] > stamp))
+                          (not allocation["expires_at"] or
+                           _parse_utc_timestamp(allocation["expires_at"], "Credit lot expiry") >
+                           _parse_utc_timestamp(stamp, "Settlement time")))
             lot = {"id": allocation["lot_id"], "workspace_id": allocation["workspace_id"], "user_id": allocation["user_id"]}
             if consumed:
                 _lot_event(conn, lot, "capture", consumed, "credit-lot-capture:" + request_id + ":" + allocation["lot_id"])
