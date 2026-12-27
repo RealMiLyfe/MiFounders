@@ -69,3 +69,9 @@ This review does not authorize a staging deployment, beta invitation, production
 The four internal worker routes (API-046 through API-049) declare `Depends(require_worker)`. The helper fails closed with 503 when the worker token is missing/too short or the configured worker ID is absent, and returns 401 for a missing or non-matching presented token using constant-time comparison. The new `test_internal_worker_routes_fail_closed_without_valid_shared_token` exercises missing and incorrect tokens against delegate/claim/complete/fail, then checks unconfigured-token and missing-worker-ID failures. It verifies no parent job state or child relation is changed by rejected requests.
 
 This adds negative authentication evidence, not a complete worker security certification. Secret-manager storage, rotation/revocation, worker identity lifecycle, network isolation, token exposure in logs and operational access review remain open.
+
+## Finance operator budget audit coverage
+
+API-161 (`POST /api/admin/ai/platform-budgets`) now has an explicit negative/positive regression test. Without `MIFOUNDERS_FINANCE_ADMIN_USER_ID`, the handler returns 503 and the attempted budget upsert is rolled back; with a valid existing owner/admin actor, the budget is written and an actor-linked `finance.ai_platform_budget_updated` audit event is recorded. The route inventory now links this test to API-161.
+
+The inventory's previously blank test-evidence fields for authenticated verification request, logout/session rotation/revocation, invitation accept/decline, organization transfer/leave, workspace creation, model registration/pricing/enablement and payout reconciliation/allocation have also been backfilled to the corresponding existing regression tests. This is evidence mapping only; it does not replace handler/helper/SQL review or independent authorization testing.
