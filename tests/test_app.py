@@ -3273,3 +3273,55 @@ def test_platform_ai_budget_requires_named_operator_and_is_audited(client, monke
     assert event is not None
     assert event["actor_id"] == operator_id
     assert event["event_type"] == "finance.ai_platform_budget_updated"
+
+def test_finance_account_and_journal_api_is_owner_scoped_audited_and_reversible(client):
+    workspace_id = register(client, "finance-api-owner@example.com")["workspace_id"]
+    cash = client.post(
+        "/api/finance/accounts",
+        json={"workspace_id": workspace_id, "code": "1011", "name": "Operating Cash", "account_type": "asset"},
+    )
+    revenue = client.post(
+        "/api/finance/accounts",
+        json={"workspace_id": workspace_id, "code": "4011", "name": "Service Revenue", "account_type": "revenue"},
+    )
+    assert cash.status_code == 200, cash.text
+    assert revenue.status_code == 200, revenue.text
+
+    payload = {
+        "workspace_id": workspace_id,
+        "source_type": "manual",
+        "source_id": "finance-api-test-001",
+        "idempotency_key": "finance-api-entry-001",
+        "description": "Record a service payment",
+        "currency": "USD",
+        "lines": [
+            {"account_id": cash.json()["id"], "debit_minor": 1250, "credit_minor": 0},
+            {"account_id": revenue.json()["id"], "debit_minor": 0, "credit_minor": 1250},
+        ],
+    }
+    posted = client.post("/api/finance/journal-entries", json=payload)
+    assert posted.status_code == 200, posted.text
+    listing = client.get("/api/finance/journal-entries", params={"workspace_id": workspace_id})
+    assert listing.status_code == 200
+    assert any(row["id"] == posted.json()["id"] and row["status"] == "posted" for row in listing.json())
+
+    verified = client.get("/api/finance/audit/verify", params={"workspace_id": workspace_id})
+    assert verified.status_code == 200 and verified.json()["valid"] is True
+
+    reversed_entry = client.post(
+        f"/api/finance/journal-entries/{posted.json()['id']}/reverse",
+        json={
+            "workspace_id": workspace_id,
+            "idempotency_key": "finance-api-reversal-001",
+            "reason": "Reverse the test posting",
+        },
+    )
+    assert reversed_entry.status_code == 200, reversed_entry.text
+    assert reversed_entry.json()["reverses"] == posted.json()["id"]
+    final = client.get("/api/finance/journal-entries", params={"workspace_id": workspace_id})
+    assert any(row["id"] == posted.json()["id"] and row["status"] == "reversed" for row in final.json())
+    assert client.get("/api/finance/audit/verify", params={"workspace_id": workspace_id}).json()["valid"] is True
+
+    assert client.get("/api/finance/journal-entries", params={"workspace_id": "not-this-workspace"}).status_code == 404
+    foreign = dict(payload, workspace_id="not-this-workspace", idempotency_key="foreign-finance-api-entry")
+    assert client.post("/api/finance/journal-entries", json=foreign).status_code == 404
