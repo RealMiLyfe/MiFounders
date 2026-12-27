@@ -3402,3 +3402,46 @@ def test_agent_tool_job_api_requires_workspace_capability_and_stays_pending_appr
     )
     assert foreign.status_code == 404
     assert client.get("/api/tasks", params={"workspace_id": workspace_id}).json() == []
+
+def test_agent_job_review_api_requires_independent_workspace_admin(client):
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    workspace_id = register(client, "job-review-requester@example.com")["workspace_id"]
+    reviewer_client = TestClient(app)
+    reviewer = register(reviewer_client, "job-review-admin@example.com")
+    with connect() as conn:
+        organization_id = conn.execute(
+            "SELECT organization_id FROM workspaces WHERE id=?", (workspace_id,)
+        ).fetchone()["organization_id"]
+        conn.execute(
+            "INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,'admin')",
+            (reviewer["user_id"], organization_id),
+        )
+
+    created = client.post(
+        "/api/divisions/founder-hq/workflows",
+        json={
+            "workspace_id": workspace_id,
+            "objective": "Prepare an approval-gated founder workflow",
+            "inputs": {},
+        },
+    )
+    assert created.status_code == 201, created.text
+    job_id = created.json()["job"]["id"]
+    body = {"workspace_id": workspace_id, "decision": "approve", "notes": "Independent review"}
+    self_review = client.post(f"/api/agent-jobs/{job_id}/review", json=body)
+    assert self_review.status_code == 403
+    reviewed = reviewer_client.post(f"/api/agent-jobs/{job_id}/review", json=body)
+    assert reviewed.status_code == 200, reviewed.text
+    assert reviewed.json()["execution_enabled"] is False
+    assert reviewed.json()["job"]["status"] == "queued"
+    assert reviewed.json()["job"]["approval_decision"] == "approve"
+    with connect() as conn:
+        event = conn.execute(
+            "SELECT actor_id,event_type FROM audit_events "
+            "WHERE workspace_id=? AND event_type='agent_job.reviewed' ORDER BY created_at DESC LIMIT 1",
+            (workspace_id,),
+        ).fetchone()
+    assert event is not None
+    assert event["actor_id"] == reviewer["user_id"]
