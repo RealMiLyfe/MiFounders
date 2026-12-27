@@ -3620,3 +3620,205 @@ def test_postgres_dispatch_model_lock_serializes_against_privacy_revocation(clie
         ).fetchone()
     assert final_model["status"] == "disabled"
     assert final_approval["status"] == "revoked"
+
+def test_whop_resolution_case_merchant_win_restores_subscription_entitlement(client, monkeypatch):
+    from app import main as main_module
+    registered = register(client, "resolution-merchant-win@example.com")
+    workspace_id = registered["workspace_id"]
+    with connect() as conn:
+        user_id = conn.execute(
+            "SELECT id FROM users WHERE email='resolution-merchant-win@example.com'"
+        ).fetchone()["id"]
+    order_id = str(uuid.uuid4())
+    with connect() as conn:
+        conn.execute(
+            "INSERT INTO billing_orders(id,workspace_id,user_id,order_type,product_key,amount_minor,currency,credit_units,status,idempotency_key,metadata_json,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,0,'USD',0,'checkout_created',?,'{}','2026-12-10','2026-12-10')",
+            (order_id, workspace_id, user_id, "subscription", "founder_monthly", "resolution-merchant-order"),
+        )
+
+    def deliver(event):
+        monkeypatch.setattr(main_module, "verify_whop_webhook", lambda raw, headers: event)
+        response = client.post(
+            "/api/webhooks/whop", content=b"signed-test-event", headers={"webhook-id": event["id"]}
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["outcome"]
+
+    assert deliver({
+        "id": "msg_resolution_merchant_payment",
+        "type": "payment.succeeded",
+        "data": {
+            "id": "pay_resolution_merchant",
+            "amount": "20.00",
+            "currency": "usd",
+            "decimals": 2,
+            "membership_id": "mem_resolution_merchant",
+            "metadata": {"mifounders_order_id": order_id},
+        },
+    }) == "processed"
+    assert deliver({
+        "id": "msg_resolution_merchant_membership",
+        "type": "membership.activated",
+        "data": {
+            "id": "mem_resolution_merchant",
+            "status": "active",
+            "metadata": {"mifounders_order_id": order_id},
+            "created_at": "2026-12-10T00:00:00Z",
+        },
+    }) == "processed"
+    assert deliver({
+        "id": "msg_resolution_merchant_case_open",
+        "type": "resolution_center_case.created",
+        "data": {
+            "id": "reso_resolution_merchant",
+            "payment": {"id": "pay_resolution_merchant"},
+            "amount": 20,
+            "currency": "usd",
+            "status": "under_review",
+            "reason": "product_not_received",
+            "created_at": "2026-12-11T00:00:00Z",
+            "updated_at": "2026-12-11T00:00:00Z",
+        },
+    }) == "processed"
+    with connect() as conn:
+        assert conn.execute("SELECT status FROM billing_orders WHERE id=?", (order_id,)).fetchone()["status"] == "disputed"
+        assert conn.execute("SELECT status FROM billing_entitlements WHERE source_membership_id='mem_resolution_merchant'").fetchone()["status"] == "suspended"
+
+    assert deliver({
+        "id": "msg_resolution_merchant_case_decided",
+        "type": "resolution_center_case.decided",
+        "data": {
+            "id": "reso_resolution_merchant",
+            "payment": {"id": "pay_resolution_merchant"},
+            "amount": 20,
+            "currency": "usd",
+            "status": "closed",
+            "outcome": "merchant_won",
+            "refund": "none",
+            "reason": "product_not_received",
+            "created_at": "2026-12-11T00:00:00Z",
+            "closed_at": "2026-12-12T00:00:00Z",
+            "updated_at": "2026-12-12T00:00:00Z",
+        },
+    }) == "processed"
+    with connect() as conn:
+        order = conn.execute("SELECT status FROM billing_orders WHERE id=?", (order_id,)).fetchone()
+        entitlement = conn.execute(
+            "SELECT status FROM billing_entitlements WHERE source_membership_id='mem_resolution_merchant'"
+        ).fetchone()
+        case = conn.execute(
+            "SELECT outcome,refund,status FROM billing_resolution_cases WHERE id='reso_resolution_merchant'"
+        ).fetchone()
+    assert order["status"] == "paid"
+    assert entitlement["status"] == "active"
+    assert case["outcome"] == "merchant_won" and case["refund"] == "none" and case["status"] == "closed"
+
+
+def test_whop_customer_won_refund_is_processed_after_dispute_marked_order(client, monkeypatch):
+    from app import main as main_module
+    registered = register(client, "resolution-customer-win@example.com")
+    workspace_id = registered["workspace_id"]
+    with connect() as conn:
+        user_id = conn.execute(
+            "SELECT id FROM users WHERE email='resolution-customer-win@example.com'"
+        ).fetchone()["id"]
+    order_id = str(uuid.uuid4())
+    with connect() as conn:
+        conn.execute(
+            "INSERT INTO billing_orders(id,workspace_id,user_id,order_type,product_key,amount_minor,currency,credit_units,status,idempotency_key,metadata_json,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,0,'USD',0,'checkout_created',?,'{}','2026-12-10','2026-12-10')",
+            (order_id, workspace_id, user_id, "subscription", "founder_monthly", "resolution-customer-order"),
+        )
+
+    def deliver(event):
+        monkeypatch.setattr(main_module, "verify_whop_webhook", lambda raw, headers: event)
+        response = client.post(
+            "/api/webhooks/whop", content=b"signed-test-event", headers={"webhook-id": event["id"]}
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["outcome"]
+
+    assert deliver({
+        "id": "msg_resolution_customer_payment",
+        "type": "payment.succeeded",
+        "data": {
+            "id": "pay_resolution_customer",
+            "amount": "20.00",
+            "currency": "usd",
+            "decimals": 2,
+            "membership_id": "mem_resolution_customer",
+            "metadata": {"mifounders_order_id": order_id},
+        },
+    }) == "processed"
+    assert deliver({
+        "id": "msg_resolution_customer_membership",
+        "type": "membership.activated",
+        "data": {
+            "id": "mem_resolution_customer",
+            "status": "active",
+            "metadata": {"mifounders_order_id": order_id},
+            "created_at": "2026-12-10T00:00:00Z",
+        },
+    }) == "processed"
+    assert deliver({
+        "id": "msg_resolution_customer_case_open",
+        "type": "resolution_center_case.created",
+        "data": {
+            "id": "reso_resolution_customer",
+            "payment": {"id": "pay_resolution_customer"},
+            "amount": 20,
+            "currency": "usd",
+            "status": "under_review",
+            "reason": "product_not_received",
+            "created_at": "2026-12-11T00:00:00Z",
+            "updated_at": "2026-12-11T00:00:00Z",
+        },
+    }) == "processed"
+    assert deliver({
+        "id": "msg_resolution_customer_case_decided",
+        "type": "resolution_center_case.decided",
+        "data": {
+            "id": "reso_resolution_customer",
+            "payment": {"id": "pay_resolution_customer"},
+            "amount": 20,
+            "currency": "usd",
+            "status": "closed",
+            "outcome": "customer_won",
+            "refund": "merchant",
+            "reason": "product_not_received",
+            "created_at": "2026-12-11T00:00:00Z",
+            "closed_at": "2026-12-12T00:00:00Z",
+            "updated_at": "2026-12-12T00:00:00Z",
+        },
+    }) == "processed"
+    with connect() as conn:
+        assert conn.execute("SELECT status FROM billing_orders WHERE id=?", (order_id,)).fetchone()["status"] == "disputed"
+        assert conn.execute("SELECT status FROM billing_entitlements WHERE source_membership_id='mem_resolution_customer'").fetchone()["status"] == "suspended"
+
+    assert deliver({
+        "id": "msg_resolution_customer_refund",
+        "type": "refund.updated",
+        "data": {
+            "id": "ref_resolution_customer",
+            "payment_id": "pay_resolution_customer",
+            "amount": {"amount": "20.00", "currency": "usd", "decimals": 2},
+            "status": "succeeded",
+        },
+    }) == "processed"
+    with connect() as conn:
+        order = conn.execute("SELECT status FROM billing_orders WHERE id=?", (order_id,)).fetchone()
+        entitlement = conn.execute(
+            "SELECT status FROM billing_entitlements WHERE source_membership_id='mem_resolution_customer'"
+        ).fetchone()
+        entry = conn.execute(
+            "SELECT status FROM finance_journal_entries WHERE workspace_id=? AND source_type='whop_payment'",
+            (workspace_id,),
+        ).fetchone()
+        case = conn.execute(
+            "SELECT outcome,refund,status FROM billing_resolution_cases WHERE id='reso_resolution_customer'"
+        ).fetchone()
+    assert order["status"] == "refunded"
+    assert entitlement["status"] == "inactive"
+    assert entry["status"] == "reversed"
+    assert case["outcome"] == "customer_won" and case["refund"] == "merchant" and case["status"] == "closed"
