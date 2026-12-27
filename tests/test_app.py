@@ -2953,3 +2953,26 @@ def test_sales_growth_opportunity_pipeline_activity_and_stage_history_are_scoped
     with connect() as db:
         events={row["event_type"] for row in db.execute("SELECT event_type FROM audit_events WHERE workspace_id=?",(workspace_id,)).fetchall()}
     assert {"opportunity.created","opportunity.activity_created","opportunity.stage_changed","opportunity.updated"}<=events
+
+
+def test_workspace_creation_requires_explicit_admin_organization_when_multiple(client):
+    from app.db import connect, one
+    registered=register(client,"multi-org-owner@example.com")
+    user_id=registered["user"]["id"] if "user" in registered else None
+    with connect() as db:
+        if not user_id:
+            user_id=one(db,"SELECT id FROM users WHERE email=?",("multi-org-owner@example.com",))["id"]
+        second_org="org-"+uuid.uuid4().hex
+        db.execute("INSERT INTO organizations(id,name,created_at) VALUES(?,?,?)",(second_org,"Second Organization","2026-12-26T00:00:00+00:00"))
+        db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,'admin')",(user_id,second_org))
+        first_org=one(db,"SELECT organization_id FROM memberships WHERE user_id=? AND organization_id<>?",(user_id,second_org))["organization_id"]
+    ambiguous=client.post("/api/workspaces",json={"name":"Ambiguous Workspace"})
+    assert ambiguous.status_code==422 and "organization_id is required" in ambiguous.text
+    created=client.post("/api/workspaces",json={"name":"Second Org Workspace","organization_id":second_org})
+    assert created.status_code==200 and created.json()["organization_id"]==second_org
+    with TestClient(app) as outsider:
+        register(outsider,"unrelated-org@example.com")
+        denied=outsider.post("/api/workspaces",json={"name":"Foreign Workspace","organization_id":second_org})
+        assert denied.status_code==404
+    legacy_single_org=client.post("/api/workspaces",json={"name":"Explicit First Org Workspace","organization_id":first_org})
+    assert legacy_single_org.status_code==200 and legacy_single_org.json()["organization_id"]==first_org
