@@ -1,6 +1,6 @@
 # MiFounders API security review — wave 21 follow-up
 
-**Baseline:** current MiFounders source line through Wave 26 (f2d060e44225ba4e7d1e5f8dc5ac77fe5fda6c9d).  
+**Baseline:** current MiFounders source line through Wave 26 (9f30f3b801b00cabcda463a59a184798bd1601a3).  
 **Route inventory:** 176 routes, including the two model privacy approval routes registered as API-175 and API-176.  
 **Status:** source-level follow-up; partial route review, not a penetration test, independent security assessment or certification.
 
