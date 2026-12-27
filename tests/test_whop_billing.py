@@ -6,6 +6,7 @@ from app import whop_billing
 
 
 def test_whop_checkout_uses_sandbox_and_server_metadata(monkeypatch):
+    monkeypatch.delenv("WHOP_API_VERSION_DATE",raising=False)
     monkeypatch.setenv("WHOP_ENVIRONMENT","sandbox")
     monkeypatch.setenv("WHOP_API_KEY","sandbox-secret")
     monkeypatch.setenv("WHOP_ACCOUNT_ID","biz_test_account")
