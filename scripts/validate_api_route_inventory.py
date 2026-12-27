@@ -59,6 +59,11 @@ def main() -> int:
         row.get("route_id", "") for row in rows
         if not row.get("test_evidence", "").strip()
     ]
+    missing_alternative_boundary = [
+        row.get("route_id", "") for row in rows
+        if row.get("direct_member_workspace_check", "").strip().lower() == "no"
+        and not row.get("authorization_evidence", "").strip()
+    ]
     available_tests = set()
     for relative_path in TEST_FILES:
         test_source = (ROOT / relative_path).read_text(encoding="utf-8")
@@ -89,6 +94,8 @@ def main() -> int:
         errors.append("route IDs must be unique, contiguous, and ordered API-001 onward")
     if missing_test_evidence:
         errors.append(f"routes missing mapped test evidence: {missing_test_evidence}")
+    if missing_alternative_boundary:
+        errors.append(f"routes without direct workspace membership need explicit alternative authorization evidence: {missing_alternative_boundary}")
     if unknown_test_evidence:
         errors.append(f"test evidence references do not resolve to a test function or allowed smoke script: {unknown_test_evidence}")
 
@@ -98,7 +105,7 @@ def main() -> int:
             print(f"- {error}")
         return 1
 
-    print(f"API route inventory current: {len(source_routes)} routes; all route evidence references resolve.")
+    print(f"API route inventory current: {len(source_routes)} routes; test evidence and alternate authorization boundaries resolve.")
     return 0
 
 
