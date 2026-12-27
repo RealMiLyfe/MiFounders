@@ -83,3 +83,7 @@ The API inventory now maps the workspace financial account/journal lifecycle (AP
 ## Agent tool proposal API boundary
 
 API-042 (`POST /api/agent-tools/jobs`) now has a route-level integration test. An operations agent with the explicit task-creation capability can propose a job, but the response remains `awaiting_approval`, `approval_required=true` and `execution_enabled=false`; no task is created. A people agent without that capability receives 403, unlisted arguments receive 422, and a foreign workspace receives 404. The test maps to API-042. This confirms proposal-only behavior; actual approved execution remains governed by the separate worker/approval path.
+
+## Agent job approval API boundary
+
+API-045 (`POST /api/agent-jobs/{job_id}/review`) now has a route-level integration test with two users in one workspace organization. The requester is denied self-approval (403); a distinct organization admin can approve the queued job, but the response explicitly keeps execution disabled and records the reviewer identity in the audit event. This tests the human approval boundary independently from the worker execution endpoint.
