@@ -72,3 +72,56 @@ def test_whop_adapter_refuses_production_even_with_credentials(monkeypatch):
     with pytest.raises(whop_billing.WhopBillingError,match="sandbox-only"):
         whop_billing.create_checkout(variant_id="plan_production",order_id="o",user_id="u",
             redirect_url="https://app.example/return",idempotency_key="k")
+
+def test_whop_sandbox_preflight_ready_does_not_print_secrets(monkeypatch,capsys):
+    from scripts.whop_sandbox_preflight import main
+
+    monkeypatch.setenv("WHOP_ENVIRONMENT","sandbox")
+    monkeypatch.setenv("MIFOUNDERS_PUBLIC_BASE_URL","https://staging.mifounders.example")
+    monkeypatch.setenv("WHOP_API_KEY","sandbox-secret-marker")
+    monkeypatch.setenv("WHOP_WEBHOOK_SECRET","webhook-secret-marker")
+    monkeypatch.setenv("WHOP_ACCOUNT_ID","biz_test")
+    for name in (
+        "WHOP_VARIANT_FOUNDER_MONTHLY","WHOP_VARIANT_PROFESSIONAL_MONTHLY",
+        "WHOP_VARIANT_BUSINESS_MONTHLY","WHOP_VARIANT_AI_CREDITS_SMALL",
+        "WHOP_VARIANT_AI_CREDITS_MEDIUM","WHOP_VARIANT_AI_CREDITS_LARGE",
+        "WHOP_VARIANT_SERVICE",
+    ):
+        monkeypatch.setenv(name,"plan_test")
+    monkeypatch.setenv("WHOP_CREDITS_SMALL_UNITS","100")
+    monkeypatch.setenv("WHOP_CREDITS_MEDIUM_UNITS","500")
+    monkeypatch.setenv("WHOP_CREDITS_LARGE_UNITS","1000")
+    assert main()==0
+    output=capsys.readouterr().out
+    assert "READY" in output
+    assert "sandbox-secret-marker" not in output
+    assert "webhook-secret-marker" not in output
+
+
+def test_whop_sandbox_preflight_reports_missing_values_without_echoing_them(monkeypatch,capsys):
+    from scripts.whop_sandbox_preflight import main
+
+    for name in (
+        "WHOP_API_KEY","WHOP_WEBHOOK_SECRET","WHOP_ACCOUNT_ID",
+        "WHOP_VARIANT_FOUNDER_MONTHLY","WHOP_VARIANT_PROFESSIONAL_MONTHLY",
+        "WHOP_VARIANT_BUSINESS_MONTHLY","WHOP_VARIANT_AI_CREDITS_SMALL",
+        "WHOP_VARIANT_AI_CREDITS_MEDIUM","WHOP_VARIANT_AI_CREDITS_LARGE",
+        "WHOP_VARIANT_SERVICE","WHOP_CREDITS_SMALL_UNITS",
+        "WHOP_CREDITS_MEDIUM_UNITS","WHOP_CREDITS_LARGE_UNITS",
+    ):
+        monkeypatch.delenv(name,raising=False)
+    monkeypatch.setenv("WHOP_ENVIRONMENT","sandbox")
+    monkeypatch.setenv("WHOP_API_KEY","do-not-print-this-secret")
+    monkeypatch.setenv("MIFOUNDERS_PUBLIC_BASE_URL","https://staging.mifounders.example")
+    assert main()==1
+    output=capsys.readouterr().out
+    assert "WHOP_WEBHOOK_SECRET" in output
+    assert "do-not-print-this-secret" not in output
+
+
+def test_whop_sandbox_preflight_never_accepts_production(monkeypatch,capsys):
+    from scripts.whop_sandbox_preflight import main
+
+    monkeypatch.setenv("WHOP_ENVIRONMENT","production")
+    assert main()==1
+    assert "must be sandbox" in capsys.readouterr().out
