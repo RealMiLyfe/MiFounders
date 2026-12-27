@@ -77,7 +77,7 @@ def test_whop_sandbox_preflight_ready_does_not_print_secrets(monkeypatch,capsys)
     from scripts.whop_sandbox_preflight import main
 
     monkeypatch.setenv("WHOP_ENVIRONMENT","sandbox")
-    monkeypatch.setenv("MIFOUNDERS_PUBLIC_BASE_URL","https://staging.mifounders.example")
+    monkeypatch.setenv("MIFOUNDERS_PUBLIC_BASE_URL","https://staging.example.com")
     monkeypatch.setenv("WHOP_API_KEY","sandbox-secret-marker")
     monkeypatch.setenv("WHOP_WEBHOOK_SECRET","webhook-secret-marker")
     monkeypatch.setenv("WHOP_ACCOUNT_ID","biz_test")
@@ -112,7 +112,7 @@ def test_whop_sandbox_preflight_reports_missing_values_without_echoing_them(monk
         monkeypatch.delenv(name,raising=False)
     monkeypatch.setenv("WHOP_ENVIRONMENT","sandbox")
     monkeypatch.setenv("WHOP_API_KEY","do-not-print-this-secret")
-    monkeypatch.setenv("MIFOUNDERS_PUBLIC_BASE_URL","https://staging.mifounders.example")
+    monkeypatch.setenv("MIFOUNDERS_PUBLIC_BASE_URL","https://staging.example.com")
     assert main()==1
     output=capsys.readouterr().out
     assert "WHOP_WEBHOOK_SECRET" in output
