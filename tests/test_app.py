@@ -3496,3 +3496,25 @@ def test_planning_capabilities_are_authenticated_and_default_to_disabled(client)
     from app.main import app
     with TestClient(app) as anonymous:
         assert anonymous.get("/api/planning/capabilities").status_code == 401
+
+def test_agent_job_read_and_audit_routes_are_workspace_scoped(client):
+    workspace_id = register(client, "agent-job-read-owner@example.com")["workspace_id"]
+    parent, _, _ = _delegation_parent_and_target(client, workspace_id)
+    listing = client.get("/api/agent-jobs", params={"workspace_id": workspace_id})
+    assert listing.status_code == 200
+    assert any(job["id"] == parent["id"] for job in listing.json())
+    detail = client.get(f"/api/agent-jobs/{parent['id']}", params={"workspace_id": workspace_id})
+    assert detail.status_code == 200
+    events = client.get(f"/api/agent-jobs/{parent['id']}/events", params={"workspace_id": workspace_id})
+    assert events.status_code == 200 and len(events.json()) >= 1
+    children = client.get(f"/api/agent-jobs/{parent['id']}/children", params={"workspace_id": workspace_id})
+    assert children.status_code == 200 and children.json() == []
+    verified = client.get(f"/api/agent-jobs/{parent['id']}/verify-audit", params={"workspace_id": workspace_id})
+    assert verified.status_code == 200 and verified.json()["valid"] is True
+
+    register(client, "agent-job-read-outsider@example.com")
+    assert client.get("/api/agent-jobs", params={"workspace_id": workspace_id}).status_code == 404
+    assert client.get(f"/api/agent-jobs/{parent['id']}", params={"workspace_id": workspace_id}).status_code == 404
+    assert client.get(f"/api/agent-jobs/{parent['id']}/events", params={"workspace_id": workspace_id}).status_code == 404
+    assert client.get(f"/api/agent-jobs/{parent['id']}/children", params={"workspace_id": workspace_id}).status_code == 404
+    assert client.get(f"/api/agent-jobs/{parent['id']}/verify-audit", params={"workspace_id": workspace_id}).status_code == 404
