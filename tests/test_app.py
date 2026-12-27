@@ -3071,3 +3071,108 @@ def test_ai_model_privileged_mutation_lock_uses_postgres_row_lock():
     assert conn.statements == [
         "SELECT id,status FROM model_catalog WHERE id=? FOR UPDATE"
     ]
+
+def test_postgres_privacy_revocation_serializes_against_model_enable(client, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event, Lock
+    from app import main as main_module
+
+    if not app_db.DATABASE_URL.startswith(("postgresql://", "postgres://")):
+        pytest.skip("PostgreSQL row-lock race test runs in the PostgreSQL integration job")
+
+    register(client, "privacy-race-operator@example.com")
+    with connect() as conn:
+        operator_id = conn.execute(
+            "SELECT id FROM users WHERE email='privacy-race-operator@example.com'"
+        ).fetchone()["id"]
+    monkeypatch.setenv("MIFOUNDERS_FINANCE_ADMIN_KEY", "r" * 48)
+    monkeypatch.setenv("MIFOUNDERS_FINANCE_ADMIN_USER_ID", operator_id)
+    headers = {"X-Mifounders-Finance-Admin": "r" * 48}
+
+    model = client.post(
+        "/api/admin/ai/models",
+        headers=headers,
+        json={"provider": "race-provider", "model_name": "race-model"},
+    )
+    assert model.status_code == 200, model.text
+    model_id = model.json()["id"]
+    price = client.post(
+        f"/api/admin/ai/models/{model_id}/prices",
+        headers=headers,
+        json={
+            "input_micro_usd_per_million": 100,
+            "output_micro_usd_per_million": 200,
+            "cached_input_micro_usd_per_million": 10,
+            "source_url": "https://provider.example/pricing",
+        },
+    )
+    assert price.status_code == 200, price.text
+    approval = client.post(
+        f"/api/admin/ai/models/{model_id}/privacy-approvals",
+        headers=headers,
+        json={
+            "terms_url": "https://provider.example/terms",
+            "terms_version": "race-v1",
+            "retention_policy": "30 days maximum",
+            "residency_region": "US",
+            "training_use": "no_training",
+            "subprocessors_reviewed": True,
+            "attribution_method": "provider_usage",
+            "attribution_evidence_ref": "race-fixture-v1",
+        },
+    )
+    assert approval.status_code == 200, approval.text
+
+    enable_entered_audit = Event()
+    release_enable = Event()
+    revoke_attempted_lock = Event()
+    counter_lock = Lock()
+    lock_calls = 0
+    original_lock = main_module._lock_ai_model_row
+    original_audit = main_module.finance_operator_audit
+
+    def observed_lock(conn, requested_model_id):
+        nonlocal lock_calls
+        with counter_lock:
+            lock_calls += 1
+            call_number = lock_calls
+        if call_number == 2:
+            revoke_attempted_lock.set()
+        return original_lock(conn, requested_model_id)
+
+    def pause_enable_audit(conn, actor_id, event_type, details):
+        if event_type == "finance.ai_model_enabled":
+            enable_entered_audit.set()
+            if not release_enable.wait(8):
+                raise RuntimeError("Timed out waiting to release the enable transaction")
+        return original_audit(conn, actor_id, event_type, details)
+
+    monkeypatch.setattr(main_module, "_lock_ai_model_row", observed_lock)
+    monkeypatch.setattr(main_module, "finance_operator_audit", pause_enable_audit)
+
+    enable_url = f"/api/admin/ai/models/{model_id}/enable"
+    revoke_url = f"/api/admin/ai/models/{model_id}/privacy-approvals/{approval.json()['id']}/revoke"
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        enable_future = pool.submit(client.post, enable_url, headers=headers)
+        try:
+            assert enable_entered_audit.wait(5), "enable did not reach its in-transaction audit"
+            revoke_future = pool.submit(client.post, revoke_url, headers=headers)
+            assert revoke_attempted_lock.wait(5), "revoke did not attempt the model lock"
+            assert not revoke_future.done(), "revoke passed the model lock while enable held it"
+        finally:
+            release_enable.set()
+        enabled = enable_future.result(timeout=10)
+        revoked = revoke_future.result(timeout=10)
+
+    assert enabled.status_code == 200, enabled.text
+    assert revoked.status_code == 200, revoked.text
+    with connect() as conn:
+        final_model = conn.execute(
+            "SELECT status FROM model_catalog WHERE id=?", (model_id,)
+        ).fetchone()
+        final_approval = conn.execute(
+            "SELECT status FROM ai_model_privacy_approvals WHERE id=?",
+            (approval.json()["id"],),
+        ).fetchone()
+    assert final_model["status"] == "disabled"
+    assert final_approval["status"] == "revoked"
