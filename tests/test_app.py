@@ -3420,6 +3420,8 @@ def test_agent_job_review_api_requires_independent_workspace_admin(client):
             (reviewer_id, organization_id),
         )
 
+    chief = client.post("/api/agents", json={"workspace_id": workspace_id, "spec_id": "chief-strategy"})
+    assert chief.status_code == 200, chief.text
     created = client.post(
         "/api/divisions/founder-hq/workflows",
         json={
