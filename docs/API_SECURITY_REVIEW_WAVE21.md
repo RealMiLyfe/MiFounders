@@ -95,3 +95,9 @@ The 176-route inventory now has at least one named regression test mapped to eve
 The remaining 59 routes without a test-evidence mapping are read/list/summary/catalog/health/visibility endpoints. They still require mapping or an explicit rationale for why direct route tests are unnecessary. A mapped test name is not proof that every branch, tenant boundary, role denial, malformed payload, SQL predicate or race condition is covered. The route inventory status remains `tested_with_gaps`, not accepted/certified.
 
 Two previously unmapped mutation routes received additional evidence in this wave: API-072 milestone deletion is covered by the milestone lifecycle test (including cross-workspace denial), and API-116 SOP archive is now tested both while publication review is pending (409) and after independent publication (success).
+
+## Wave 33 complete route-to-test traceability
+
+The inventory now contains all 176 current FastAPI routes and every route has at least one mapped test or controlled browser-smoke reference. The map includes 109 state-changing routes and 67 read/list/health/catalog/summary routes. The references resolve to 181 named regression tests across the app, planning, finance, worker, tool, revenue, Whop and staging test modules, plus the controlled browser account-flow smoke script.
+
+All 176 rows remain classified `tested_with_gaps`. This milestone means every route has a traceable test reference; it does not mean each route has exhaustive positive/negative branch coverage, independently reviewed SQL predicates, concurrency proof, accessibility acceptance or security certification. The Wave 28 validator is strengthened to fail CI if any route lacks a mapped test-evidence field, in addition to route/method/ID drift.
