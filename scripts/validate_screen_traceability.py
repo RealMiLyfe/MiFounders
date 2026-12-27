@@ -91,6 +91,37 @@ def main() -> int:
     for relative_path in TEST_FILES:
         test_source = (ROOT / relative_path).read_text(encoding="utf-8")
         available_tests.update(TEST_NAME_PATTERN.findall(test_source))
+
+    api_register = ROOT / "docs" / "API_ROUTE_INVENTORY.csv"
+    with api_register.open("r", encoding="utf-8-sig", newline="") as handle:
+        api_rows = list(csv.DictReader(handle))
+    api_routes = {
+        f"{row.get('method', '').strip().upper()} {row.get('path', '').strip()}"
+        for row in api_rows
+    }
+    ui_sources = [
+        (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8"),
+        (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8"),
+        (ROOT / "app" / "static" / "styles.css").read_text(encoding="utf-8"),
+    ]
+    missing_api_routes = []
+    missing_ui_components = []
+    for row in rows:
+        if row.get("implementation_status") not in {"tested_with_gaps", "accepted"}:
+            continue
+        screen_id = row.get("screen_id", "")
+        for route in row.get("route", "").split(";"):
+            route = route.strip()
+            if route and route not in api_routes:
+                missing_api_routes.append((screen_id, route))
+        for component in row.get("ui_component", "").split(";"):
+            component = component.strip()
+            if component and not any(
+                re.search(rf"\\b{re.escape(component)}\\b", source)
+                for source in ui_sources
+            ):
+                missing_ui_components.append((screen_id, component))
+
     unknown_evidence = []
     for row in rows:
         screen_id = row.get("screen_id", "")
@@ -104,6 +135,10 @@ def main() -> int:
                 unknown_evidence.append((screen_id, reference))
     if unknown_evidence:
         errors.append(f"screen acceptance references do not resolve: {unknown_evidence}")
+    if missing_api_routes:
+        errors.append(f"screen route references do not resolve to API inventory entries: {missing_api_routes}")
+    if missing_ui_components:
+        errors.append(f"screen UI component references do not resolve to frontend code: {missing_ui_components}")
 
     if errors:
         print("Screen traceability validation failed:")
