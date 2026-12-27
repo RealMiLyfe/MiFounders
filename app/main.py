@@ -3349,7 +3349,7 @@ def _process_whop_event(conn, event):
             (order["id"],refund_id))
         prior_refunded=int(prior["amount_minor"] or 0)
         cumulative_refunded=prior_refunded+refund_minor
-        if refund_minor<=0 or cumulative_refunded>order["amount_minor"] or order["status"]!="paid":
+        if refund_minor<=0 or cumulative_refunded>order["amount_minor"] or order["status"] not in {"paid","disputed"}:
             conn.execute("UPDATE billing_orders SET status='reconciliation_required',updated_at=? WHERE id=?",(now(),order["id"]))
             if seen_refund:
                 conn.execute("UPDATE billing_refunds SET amount_minor=?,status='reconciliation_required' WHERE provider_refund_id=?",(refund_minor,refund_id))
@@ -3415,16 +3415,78 @@ def _process_whop_event(conn, event):
             conn.execute("UPDATE billing_entitlements SET status='inactive',updated_at=? WHERE source_membership_id=?",(now(),order["whop_membership_id"]))
             conn.execute("UPDATE billing_subscriptions SET status='cancelled',updated_at=? WHERE membership_id=?",(now(),order["whop_membership_id"]))
         return "reconciliation_required" if credit_reconciliation else "processed"
-    if event_type in {"dispute.created","dispute.updated","resolution_center_case.created","resolution_center_case.updated"}:
-        payment_id=data.get("payment_id") or data.get("payment",{}).get("id") if isinstance(data.get("payment"),dict) else data.get("payment_id")
-        if payment_id:
-            order=one(conn,"SELECT * FROM billing_orders WHERE whop_payment_id=?",(payment_id,))
-            if order:
-                conn.execute("UPDATE billing_orders SET status='disputed',updated_at=? WHERE id=?",(now(),order["id"]))
-                if order["whop_membership_id"]:
-                    conn.execute("UPDATE billing_entitlements SET status='suspended',updated_at=? WHERE source_membership_id=?",(now(),order["whop_membership_id"]))
-                return "processed"
-        return "ignored"
+    if event_type in {"dispute.created","dispute.updated","resolution_center_case.created","resolution_center_case.updated","resolution_center_case.decided"}:
+        payment_obj=data.get("payment") if isinstance(data.get("payment"),dict) else {}
+        payment_id=data.get("payment_id") or payment_obj.get("id")
+        if not isinstance(payment_id,str):
+            return "ignored"
+        order=one(conn,"SELECT * FROM billing_orders WHERE whop_payment_id=?",(payment_id,))
+        if not order:
+            return "ignored"
+        membership_id=data.get("membership_id") or order["whop_membership_id"]
+        if event_type.startswith("resolution_center_case."):
+            case_id=data.get("id")
+            if isinstance(case_id,str):
+                outcome=data.get("outcome") if data.get("outcome") in {"customer_won","merchant_won","withdrawn"} else None
+                refund=data.get("refund") if data.get("refund") in {"none","merchant","platform"} else None
+                case_status=data.get("status") if data.get("status") in {"awaiting_merchant","awaiting_customer","under_review","closed"} else "unknown"
+                try:
+                    amount_minor=_minor_units(data.get("amount"),data.get("currency",""),int(data.get("decimals",2)))
+                except (ValueError,InvalidOperation,TypeError):
+                    amount_minor=None
+                currency=str(data.get("currency","")).upper()[:3] or None
+                conn.execute(
+                    """INSERT INTO billing_resolution_cases(
+                        id,workspace_id,order_id,payment_id,membership_id,outcome,refund,status,
+                        reason,amount_minor,currency,opened_at,closed_at,last_event_id,created_at,updated_at
+                    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        workspace_id=excluded.workspace_id,order_id=excluded.order_id,
+                        payment_id=excluded.payment_id,membership_id=excluded.membership_id,
+                        outcome=COALESCE(excluded.outcome,billing_resolution_cases.outcome),
+                        refund=COALESCE(excluded.refund,billing_resolution_cases.refund),
+                        status=excluded.status,reason=excluded.reason,
+                        amount_minor=COALESCE(excluded.amount_minor,billing_resolution_cases.amount_minor),
+                        currency=COALESCE(excluded.currency,billing_resolution_cases.currency),
+                        opened_at=COALESCE(excluded.opened_at,billing_resolution_cases.opened_at),
+                        closed_at=COALESCE(excluded.closed_at,billing_resolution_cases.closed_at),
+                        last_event_id=excluded.last_event_id,updated_at=excluded.updated_at""",
+                    (
+                        case_id,order["workspace_id"],order["id"],payment_id,membership_id,
+                        outcome,refund,case_status,str(data.get("reason",""))[:120],
+                        amount_minor,currency,data.get("created_at"),data.get("closed_at"),
+                        str(event.get("id",""))[:255],now(),data.get("updated_at") or now(),
+                    ),
+                )
+        if event_type=="resolution_center_case.decided":
+            outcome=data.get("outcome")
+            refund=data.get("refund")
+            restore_entitlement=outcome in {"merchant_won","withdrawn"} and refund in {"none","platform"}
+            if restore_entitlement:
+                if order["status"]=="disputed":
+                    conn.execute("UPDATE billing_orders SET status='paid',updated_at=? WHERE id=? AND status='disputed'",(now(),order["id"]))
+                if membership_id and order["status"] in {"disputed","paid"}:
+                    subscription=one(conn,"SELECT status FROM billing_subscriptions WHERE membership_id=?",(membership_id,))
+                    entitlement_status="active" if subscription and subscription["status"] in {"active","trialing"} else "inactive"
+                    conn.execute(
+                        "UPDATE billing_entitlements SET status=?,updated_at=? WHERE source_membership_id=? AND status='suspended'",
+                        (entitlement_status,now(),membership_id),
+                    )
+            else:
+                conn.execute("UPDATE billing_orders SET status='disputed',updated_at=? WHERE id=? AND status='paid'",(now(),order["id"]))
+                if membership_id:
+                    conn.execute(
+                        "UPDATE billing_entitlements SET status='suspended',updated_at=? WHERE source_membership_id=? AND status='active'",
+                        (now(),membership_id),
+                    )
+            return "processed"
+        conn.execute("UPDATE billing_orders SET status='disputed',updated_at=? WHERE id=? AND status='paid'",(now(),order["id"]))
+        if membership_id:
+            conn.execute(
+                "UPDATE billing_entitlements SET status='suspended',updated_at=? WHERE source_membership_id=? AND status='active'",
+                (now(),membership_id),
+            )
+        return "processed"
     if event_type in {"payment.requires_action","payment.failed"}:
         order_id=metadata.get("mifounders_order_id")
         if isinstance(order_id,str):
