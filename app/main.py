@@ -330,7 +330,9 @@ class LoginIn(BaseModel): email: AccountEmail; password: str = Field(min_length=
 class PasswordResetRequestIn(BaseModel): email: AccountEmail
 class EmailActionTokenIn(BaseModel): token: str = Field(min_length=30, max_length=256)
 class PasswordResetIn(EmailActionTokenIn): password: str = Field(min_length=12, max_length=256)
-class WorkspaceIn(BaseModel):\n    name: str = Field(min_length=2, max_length=100)\n    organization_id: Optional[str] = Field(default=None, min_length=1, max_length=100)
+class WorkspaceIn(BaseModel):
+    name: str = Field(min_length=2, max_length=100)
+    organization_id: Optional[str] = Field(default=None, min_length=1, max_length=100)
 class WorkspaceRenameIn(BaseModel): name: str = Field(min_length=2, max_length=100)
 class MembershipRoleIn(BaseModel): role: Literal["admin", "member", "viewer"]
 class OwnershipTransferIn(BaseModel): new_owner_id: str = Field(min_length=1, max_length=100)
