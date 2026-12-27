@@ -113,3 +113,7 @@ The helper requires:
 - `provider_usage` attribution and a non-empty evidence reference.
 
 This prevents a stale/incorrectly enabled catalog row from being enough to dispatch when the active privacy approval is missing or revoked. New planning and agent gateway tests prove a revoked approval blocks both paths before reservation and before any HTTP client call. It does not independently verify the provider's terms or prove that the stored evidence reference is accurate; those remain manual release gates. The provider kill switch remains off.
+
+## PostgreSQL dispatch-claim versus privacy-revocation race
+
+Wave 38 adds a PostgreSQL-only deterministic concurrency test. A dispatch claim acquires the shared model/approval row locks and holds them; a concurrent privacy revocation is observed attempting the same model lock and is proven not to complete until the dispatch claim transaction releases it. The revocation then completes and leaves the model disabled and approval revoked. The test does not call a provider; it verifies the linearization point and lock order.
