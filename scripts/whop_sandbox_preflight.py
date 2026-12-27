@@ -43,20 +43,33 @@ def main() -> int:
 
     public_url = os.getenv("MIFOUNDERS_PUBLIC_BASE_URL", "").strip()
     parsed = urlsplit(public_url)
+    hostname = (parsed.hostname or "").lower()
     valid_public_url = bool(
         parsed.scheme == "https"
-        and parsed.hostname
+        and hostname
         and parsed.username is None
         and parsed.password is None
-        and parsed.hostname not in {"example.invalid", "localhost"}
+        and hostname != "localhost"
+        and not hostname.endswith((".invalid", ".example", ".test", ".localhost"))
     )
+    invalid_ids = []
+    account_id = os.getenv("WHOP_ACCOUNT_ID", "").strip()
+    if account_id and not account_id.startswith("biz_"):
+        invalid_ids.append("WHOP_ACCOUNT_ID")
+    for name in REQUIRED:
+        if name.startswith("WHOP_VARIANT_"):
+            value = os.getenv(name, "").strip()
+            if value and not value.startswith("plan_"):
+                invalid_ids.append(name)
 
-    if missing or invalid_units or not valid_public_url:
+    if missing or invalid_units or invalid_ids or not valid_public_url:
         print("Whop sandbox preflight: NOT READY")
         if missing:
             print("Missing required variables: " + ", ".join(missing))
         if invalid_units:
             print("Credit unit values must be positive integers: " + ", ".join(invalid_units))
+        if invalid_ids:
+            print("Account/variant identifiers have invalid prefixes: " + ", ".join(invalid_ids))
         if not valid_public_url:
             print("MIFOUNDERS_PUBLIC_BASE_URL must be a real HTTPS staging URL (not a placeholder).")
         print("No values or secrets were printed. No network request was made.")
