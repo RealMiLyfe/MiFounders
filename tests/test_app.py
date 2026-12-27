@@ -3046,3 +3046,28 @@ def test_global_ai_model_mutations_require_named_operator_and_emit_audit(client,
     assert privacy_event is not None and privacy_event["actor_id"]==operator_id
     reenable=client.post(f"/api/admin/ai/models/{model_id}/enable",headers=headers)
     assert reenable.status_code==409
+
+def test_ai_model_privileged_mutation_lock_uses_postgres_row_lock():
+    from app import main as main_module
+
+    class Cursor:
+        def fetchone(self):
+            return {"id": "model-1", "status": "disabled"}
+
+    class PostgresProbe:
+        is_postgres = True
+
+        def __init__(self):
+            self.statements = []
+
+        def execute(self, sql, params=()):
+            self.statements.append(" ".join(sql.split()))
+            return Cursor()
+
+    conn = PostgresProbe()
+    assert main_module._lock_ai_model_row(conn, "model-1") == {
+        "id": "model-1", "status": "disabled"
+    }
+    assert conn.statements == [
+        "SELECT id,status FROM model_catalog WHERE id=? FOR UPDATE"
+    ]
