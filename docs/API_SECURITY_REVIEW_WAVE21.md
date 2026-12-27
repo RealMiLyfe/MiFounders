@@ -87,3 +87,11 @@ API-042 (`POST /api/agent-tools/jobs`) now has a route-level integration test. A
 ## Agent job approval API boundary
 
 API-045 (`POST /api/agent-jobs/{job_id}/review`) now has a route-level integration test with two users in one workspace organization. The requester is denied self-approval (403); a distinct organization admin can approve the queued job, but the response explicitly keeps execution disabled and records the reviewer identity in the audit event. This tests the human approval boundary independently from the worker execution endpoint.
+
+## Wave 33 route test-evidence backfill
+
+The 176-route inventory now has at least one named regression test mapped to every one of the 109 state-changing routes (zero mutating routes with blank test evidence). The backfill covers the twelve-division workflow entry point, Automation Engine lifecycle, legal holds/retention, job cancellation/review, invitations and membership, business/venture/campaign/team/contact/opportunity/project/SOP/task lifecycles, agent-specification and approval workflows, finance and AI budgets, billing checkout, revenue events and payout reconciliation.
+
+The remaining 59 routes without a test-evidence mapping are read/list/summary/catalog/health/visibility endpoints. They still require mapping or an explicit rationale for why direct route tests are unnecessary. A mapped test name is not proof that every branch, tenant boundary, role denial, malformed payload, SQL predicate or race condition is covered. The route inventory status remains `tested_with_gaps`, not accepted/certified.
+
+Two previously unmapped mutation routes received additional evidence in this wave: API-072 milestone deletion is covered by the milestone lifecycle test (including cross-workspace denial), and API-116 SOP archive is now tested both while publication review is pending (409) and after independent publication (success).
