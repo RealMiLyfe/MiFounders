@@ -3325,3 +3325,30 @@ def test_finance_account_and_journal_api_is_owner_scoped_audited_and_reversible(
     assert client.get("/api/finance/journal-entries", params={"workspace_id": "not-this-workspace"}).status_code == 404
     foreign = dict(payload, workspace_id="not-this-workspace", idempotency_key="foreign-finance-api-entry")
     assert client.post("/api/finance/journal-entries", json=foreign).status_code == 404
+
+def test_workspace_ai_budget_and_usage_routes_are_owner_scoped_and_audited(client):
+    workspace_id = register(client, "workspace-ai-budget-owner@example.com")["workspace_id"]
+    payload = {
+        "workspace_id": workspace_id,
+        "limit_micro_usd": 750000,
+        "period_type": "monthly",
+        "period_start": "2099-11-01",
+    }
+    created = client.post("/api/ai/budgets", json=payload)
+    assert created.status_code == 200, created.text
+    assert created.json()["limit_micro_usd"] == 750000
+    budgets = client.get("/api/ai/budgets", params={"workspace_id": workspace_id})
+    assert budgets.status_code == 200
+    assert any(row["id"] == created.json()["id"] for row in budgets.json())
+    usage = client.get("/api/ai/usage", params={"workspace_id": workspace_id})
+    assert usage.status_code == 200 and usage.json() == []
+
+    assert client.get("/api/ai/budgets", params={"workspace_id": "not-this-workspace"}).status_code == 404
+    assert client.get("/api/ai/usage", params={"workspace_id": "not-this-workspace"}).status_code == 404
+    with connect() as conn:
+        event = conn.execute(
+            "SELECT event_type,workspace_id FROM audit_events "
+            "WHERE event_type='ai.cost_budget.updated' ORDER BY created_at DESC LIMIT 1"
+        ).fetchone()
+    assert event is not None
+    assert event["workspace_id"] == workspace_id
