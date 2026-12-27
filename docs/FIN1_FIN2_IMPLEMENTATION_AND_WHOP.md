@@ -131,3 +131,9 @@ No provider or Whop credentials were requested or committed. No live model call,
 ## Whop API version pin
 
 The sandbox adapter now defaults to Whop's current documented API version date, `2026-12-23`, while retaining the `WHOP_API_VERSION_DATE` environment override. The adapter remains sandbox-only for checkout; `WHOP_ENVIRONMENT=production` is rejected before any network call. This is a mocked contract update only, not a real sandbox acceptance or payment test.
+
+## Resolution-center case decisions and refund ordering
+
+The current Whop webhook contract includes `resolution_center_case.decided` with `outcome` (`customer_won`, `merchant_won`, `withdrawn`) and an independent `refund` value (`none`, `merchant`, `platform`). Wave 41 adds migration `0049_whop_resolution_cases.sql` to persist case state without storing buyer PII, restores a suspended subscription entitlement only when the merchant wins or the case is withdrawn and the refund is `none` or `platform`, and keeps customer-won/merchant-refund cases disputed until the refund event posts the ledger reversal. Refund processing now accepts an order in `disputed` status so a refund arriving after a case-open event is not incorrectly forced into reconciliation.
+
+Mocked regression tests cover merchant-win restoration and customer-win refund-after-dispute ordering. This is not a live Whop sandbox acceptance; webhook subscription configuration, real delivery ordering, provider secret rotation and settlement reconciliation remain open.
