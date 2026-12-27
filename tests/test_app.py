@@ -3409,14 +3409,15 @@ def test_agent_job_review_api_requires_independent_workspace_admin(client):
 
     workspace_id = register(client, "job-review-requester@example.com")["workspace_id"]
     reviewer_client = TestClient(app)
-    reviewer = register(reviewer_client, "job-review-admin@example.com")
+    register(reviewer_client, "job-review-admin@example.com")
+    reviewer_id = reviewer_client.get("/api/auth/me").json()["user"]["id"]
     with connect() as conn:
         organization_id = conn.execute(
             "SELECT organization_id FROM workspaces WHERE id=?", (workspace_id,)
         ).fetchone()["organization_id"]
         conn.execute(
             "INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,'admin')",
-            (reviewer["user_id"], organization_id),
+            (reviewer_id, organization_id),
         )
 
     created = client.post(
@@ -3444,4 +3445,4 @@ def test_agent_job_review_api_requires_independent_workspace_admin(client):
             (workspace_id,),
         ).fetchone()
     assert event is not None
-    assert event["actor_id"] == reviewer["user_id"]
+    assert event["actor_id"] == reviewer_id
