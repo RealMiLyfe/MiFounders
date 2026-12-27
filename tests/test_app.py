@@ -3237,3 +3237,39 @@ def test_internal_worker_routes_fail_closed_without_valid_shared_token(client, m
         ).fetchone()[0]
     assert parent_row["status"] == "running"
     assert children == 0
+
+def test_platform_ai_budget_requires_named_operator_and_is_audited(client, monkeypatch):
+    register(client, "platform-budget-operator@example.com")
+    with connect() as conn:
+        operator_id = conn.execute(
+            "SELECT id FROM users WHERE email='platform-budget-operator@example.com'"
+        ).fetchone()["id"]
+    monkeypatch.setenv("MIFOUNDERS_FINANCE_ADMIN_KEY", "p" * 48)
+    monkeypatch.delenv("MIFOUNDERS_FINANCE_ADMIN_USER_ID", raising=False)
+    headers = {"X-Mifounders-Finance-Admin": "p" * 48}
+    payload = {
+        "limit_micro_usd": 2500000,
+        "period_type": "monthly",
+        "period_start": "2099-12-01",
+    }
+
+    blocked = client.post("/api/admin/ai/platform-budgets", json=payload, headers=headers)
+    assert blocked.status_code == 503
+    with connect() as conn:
+        assert conn.execute(
+            "SELECT COUNT(*) FROM ai_cost_budgets WHERE scope_type='platform' "
+            "AND scope_id='global' AND period_type='monthly' AND period_start='2099-12-01'"
+        ).fetchone()[0] == 0
+
+    monkeypatch.setenv("MIFOUNDERS_FINANCE_ADMIN_USER_ID", operator_id)
+    created = client.post("/api/admin/ai/platform-budgets", json=payload, headers=headers)
+    assert created.status_code == 200, created.text
+    assert created.json()["limit_micro_usd"] == 2500000
+    with connect() as conn:
+        event = conn.execute(
+            "SELECT actor_id,event_type,details FROM audit_events "
+            "WHERE event_type='finance.ai_platform_budget_updated' ORDER BY created_at DESC LIMIT 1"
+        ).fetchone()
+    assert event is not None
+    assert event["actor_id"] == operator_id
+    assert event["event_type"] == "finance.ai_platform_budget_updated"
