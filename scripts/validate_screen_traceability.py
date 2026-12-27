@@ -117,7 +117,7 @@ def main() -> int:
         for component in row.get("ui_component", "").split(";"):
             component = component.strip()
             if component and not any(
-                re.search(rf"\\b{re.escape(component)}\\b", source)
+                re.search(rf"\b{re.escape(component)}\b", source)
                 for source in ui_sources
             ):
                 missing_ui_components.append((screen_id, component))
