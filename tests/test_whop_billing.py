@@ -125,3 +125,28 @@ def test_whop_sandbox_preflight_never_accepts_production(monkeypatch,capsys):
     monkeypatch.setenv("WHOP_ENVIRONMENT","production")
     assert main()==1
     assert "must be sandbox" in capsys.readouterr().out
+
+def test_whop_sandbox_preflight_rejects_placeholder_url_and_malformed_ids(monkeypatch,capsys):
+    from scripts.whop_sandbox_preflight import main
+
+    monkeypatch.setenv("WHOP_ENVIRONMENT","sandbox")
+    monkeypatch.setenv("MIFOUNDERS_PUBLIC_BASE_URL","https://staging.example.invalid")
+    monkeypatch.setenv("WHOP_API_KEY","sandbox-secret")
+    monkeypatch.setenv("WHOP_WEBHOOK_SECRET","webhook-secret")
+    monkeypatch.setenv("WHOP_ACCOUNT_ID","not-a-business-id")
+    for name in (
+        "WHOP_VARIANT_FOUNDER_MONTHLY","WHOP_VARIANT_PROFESSIONAL_MONTHLY",
+        "WHOP_VARIANT_BUSINESS_MONTHLY","WHOP_VARIANT_AI_CREDITS_SMALL",
+        "WHOP_VARIANT_AI_CREDITS_MEDIUM","WHOP_VARIANT_AI_CREDITS_LARGE",
+        "WHOP_VARIANT_SERVICE",
+    ):
+        monkeypatch.setenv(name,"not-a-plan-id")
+    monkeypatch.setenv("WHOP_CREDITS_SMALL_UNITS","100")
+    monkeypatch.setenv("WHOP_CREDITS_MEDIUM_UNITS","500")
+    monkeypatch.setenv("WHOP_CREDITS_LARGE_UNITS","1000")
+    assert main()==1
+    output=capsys.readouterr().out
+    assert "MIFOUNDERS_PUBLIC_BASE_URL" in output
+    assert "WHOP_ACCOUNT_ID" in output
+    assert "WHOP_VARIANT_FOUNDER_MONTHLY" in output
+    assert "sandbox-secret" not in output and "webhook-secret" not in output
