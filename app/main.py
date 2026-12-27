@@ -3301,6 +3301,21 @@ def _process_whop_event(conn, event):
                 units=int(order["credit_units"]),source_type="purchase",source_id=order["id"],
                 idempotency_key="whop-credit-grant:"+data["id"],expires_at=expires_at)
         return "processed"
+    if event_type=="membership.cancel_at_period_end_changed":
+        membership_id=data.get("id")
+        cancel_at_period_end=data.get("cancel_at_period_end")
+        if not isinstance(membership_id,str) or not isinstance(cancel_at_period_end,bool):
+            return "ignored"
+        subscription=one(conn,"SELECT membership_id FROM billing_subscriptions WHERE membership_id=?",(membership_id,))
+        if not subscription:
+            return "ignored"
+        conn.execute(
+            """INSERT INTO billing_subscription_cancellation_state(membership_id,cancel_at_period_end,cancels_at,updated_at)
+            VALUES(?,?,?,?) ON CONFLICT(membership_id) DO UPDATE SET
+            cancel_at_period_end=excluded.cancel_at_period_end,cancels_at=excluded.cancels_at,updated_at=excluded.updated_at""",
+            (membership_id,int(cancel_at_period_end),data.get("cancels_at"),now()),
+        )
+        return "processed"
     if event_type in {"membership.activated","membership.updated","membership.deactivated"}:
         membership_id=data.get("id")
         membership_metadata=data.get("metadata") if isinstance(data.get("metadata"),dict) else {}
@@ -3325,6 +3340,14 @@ def _process_whop_event(conn, event):
             period_start=data.get("current_period_start") or data.get("renewal_period_start")
             period_end=data.get("current_period_end") or data.get("renewal_period_end")
             _grant_subscription_ai_allowance(conn,order,membership_id,period_start,period_end)
+        cancellation_flag = False if event_type=="membership.deactivated" or status in {"cancelled","expired"} else data.get("cancel_at_period_end")
+        if isinstance(cancellation_flag,bool):
+            conn.execute(
+                """INSERT INTO billing_subscription_cancellation_state(membership_id,cancel_at_period_end,cancels_at,updated_at)
+                VALUES(?,?,?,?) ON CONFLICT(membership_id) DO UPDATE SET
+                cancel_at_period_end=excluded.cancel_at_period_end,cancels_at=excluded.cancels_at,updated_at=excluded.updated_at""",
+                (membership_id,int(cancellation_flag),None if not cancellation_flag else data.get("cancels_at"),now()),
+            )
         conn.execute("UPDATE billing_orders SET whop_membership_id=?,updated_at=? WHERE id=?",(membership_id,now(),order["id"]))
         return "processed"
     if event_type in {"refund.created","refund.updated"}:
@@ -3487,11 +3510,11 @@ def _process_whop_event(conn, event):
                 (now(),membership_id),
             )
         return "processed"
-    if event_type in {"payment.requires_action","payment.failed"}:
+    if event_type in {"payment.requires_action","payment.failed","payment.canceled"}:
         order_id=metadata.get("mifounders_order_id")
         if isinstance(order_id,str):
             status="requires_action" if event_type=="payment.requires_action" else "failed"
-            failure_code=str(data.get("decline_code") or data.get("failure_message") or event_type)[:160]
+            failure_code=("payment_canceled" if event_type=="payment.canceled" else str(data.get("decline_code") or data.get("failure_message") or event_type))[:160]
             conn.execute("UPDATE billing_orders SET status=?,failure_code=?,updated_at=? WHERE id=? AND status IN ('pending','checkout_created','requires_action')",
                 (status,failure_code,now(),order_id))
             return "processed"
@@ -3642,7 +3665,11 @@ def ai_credit_balance(workspace_id: str, user=Depends(get_user)):
 def billing_entitlements(workspace_id: str, user=Depends(get_user)):
     with connect() as conn:
         member_workspace(conn,user["id"],workspace_id)
-        return many(conn,"SELECT product_key,status,starts_at,ends_at,updated_at FROM billing_entitlements WHERE workspace_id=? AND user_id=? ORDER BY updated_at DESC",(workspace_id,user["id"]))
+        return many(conn,"""SELECT e.product_key,e.status,e.starts_at,e.ends_at,e.updated_at,
+            COALESCE(c.cancel_at_period_end,0) AS cancel_at_period_end,c.cancels_at
+            FROM billing_entitlements e
+            LEFT JOIN billing_subscription_cancellation_state c ON c.membership_id=e.source_membership_id
+            WHERE e.workspace_id=? AND e.user_id=? ORDER BY e.updated_at DESC""",(workspace_id,user["id"]))
 
 @app.post("/api/finance/revenue-events", status_code=201)
 def finance_create_revenue_event(body: dict, user=Depends(get_user)):
