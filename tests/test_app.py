@@ -3234,9 +3234,9 @@ def test_internal_worker_routes_fail_closed_without_valid_shared_token(client, m
             (workspace_id, parent["id"]),
         ).fetchone()
         children = conn.execute(
-            "SELECT COUNT(*) FROM agent_job_children WHERE workspace_id=? AND parent_job_id=?",
+            "SELECT COUNT(*) AS n FROM agent_job_children WHERE workspace_id=? AND parent_job_id=?",
             (workspace_id, parent["id"]),
-        ).fetchone()[0]
+        ).fetchone()["n"]
     assert parent_row["status"] == "running"
     assert children == 0
 
