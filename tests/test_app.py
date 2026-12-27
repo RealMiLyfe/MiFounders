@@ -3001,3 +3001,38 @@ def test_global_ai_model_mutations_require_named_operator_and_emit_audit(client,
     assert event is not None and event["actor_id"]==operator_id
     assert event["event_type"]=="finance.ai_model_registered"
     assert created.json()["status"]=="disabled"
+    model_id=created.json()["id"]
+    price=client.post(f"/api/admin/ai/models/{model_id}/prices",json={
+        "input_micro_usd_per_million":1000000,"output_micro_usd_per_million":2000000,
+        "cached_input_micro_usd_per_million":100000,"source_url":"https://provider.example/pricing"
+    },headers=headers)
+    assert price.status_code==200,price.text
+    blocked_enable=client.post(f"/api/admin/ai/models/{model_id}/enable",headers=headers)
+    assert blocked_enable.status_code==409 and "privacy" in blocked_enable.text.lower()
+    incomplete=client.post(f"/api/admin/ai/models/{model_id}/privacy-approvals",headers=headers,json={
+        "terms_url":"https://provider.example/terms","terms_version":"2026-12",
+        "retention_policy":"30 days","residency_region":"US",
+        "training_use":"no_training","subprocessors_reviewed":True,
+        "attribution_method":"estimated","attribution_evidence_ref":"test-evidence"
+    })
+    assert incomplete.status_code==422
+    approval=client.post(f"/api/admin/ai/models/{model_id}/privacy-approvals",headers=headers,json={
+        "terms_url":"https://provider.example/terms","terms_version":"2026-12",
+        "retention_policy":"Provider confirms 30-day abuse-monitoring retention; no prompt retention thereafter.",
+        "residency_region":"US-only processing and storage",
+        "training_use":"no_training","subprocessors_reviewed":True,
+        "attribution_method":"provider_usage","attribution_evidence_ref":"provider usage schema + test receipt fixture v1"
+    })
+    assert approval.status_code==200,approval.text
+    enabled=client.post(f"/api/admin/ai/models/{model_id}/enable",headers=headers)
+    assert enabled.status_code==200,enabled.text
+    assert enabled.json()["privacy_approval_id"]==approval.json()["id"]
+    revoked=client.post(f"/api/admin/ai/models/{model_id}/privacy-approvals/{approval.json()['id']}/revoke",headers=headers)
+    assert revoked.status_code==200 and revoked.json()["status"]=="revoked"
+    with connect() as conn:
+        model=conn.execute("SELECT status FROM model_catalog WHERE id=?",(model_id,)).fetchone()
+        privacy_event=conn.execute("SELECT actor_id FROM audit_events WHERE event_type='finance.ai_model_privacy_approved' ORDER BY created_at DESC LIMIT 1").fetchone()
+    assert model["status"]=="disabled"
+    assert privacy_event is not None and privacy_event["actor_id"]==operator_id
+    reenable=client.post(f"/api/admin/ai/models/{model_id}/enable",headers=headers)
+    assert reenable.status_code==409
