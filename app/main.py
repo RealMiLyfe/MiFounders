@@ -3703,7 +3703,6 @@ def admin_allocate_whop_payout(payout_id: str, body: dict, _operator=Depends(req
             conn.execute("SELECT whop_payout_id FROM billing_payouts WHERE whop_payout_id=? FOR UPDATE",(payout_id,)).fetchone()
         operator=one(conn,"SELECT id FROM users WHERE id=?",(_operator,))
         if not operator: raise HTTPException(503,"Configured finance operator user is unavailable.")
-        finance_operator_audit(conn,_operator,"finance.whop_payout_allocated",{"payout_id":payout_id,"allocation_count":len(normalized),"gross_amount_minor":sum(x["gross"] for x in normalized)})
         payout=one(conn,"SELECT * FROM billing_payouts WHERE whop_payout_id=?",(payout_id,))
         if not payout: raise HTTPException(404,"Whop payout not found.")
         if payout["reconciliation_status"]!="matched" or payout["bank_amount_minor"] is None:
@@ -3784,6 +3783,7 @@ def admin_allocate_whop_payout(payout_id: str, body: dict, _operator=Depends(req
             conn.execute("INSERT INTO billing_payout_allocations(id,whop_payout_id,order_id,workspace_id,gross_amount_minor,fee_minor,markup_fee_minor,net_amount_minor,journal_entry_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
                 (allocation_id,payout_id,order["id"],wid,item["gross"],item["fee"] if workspace_bears_fees else 0,item["markup"] if workspace_bears_fees else 0,net,entry,now()))
             posted.append({"order_id":order["id"],"workspace_id":wid,"gross_amount_minor":item["gross"],"net_amount_minor":net,"journal_entry_id":entry})
+        finance_operator_audit(conn,_operator,"finance.whop_payout_allocated",{"payout_id":payout_id,"allocation_count":len(normalized),"gross_amount_minor":sum(x["gross"] for x in normalized)})
         conn.execute("UPDATE billing_payouts SET allocated_at=?,allocated_gross_minor=?,updated_at=? WHERE whop_payout_id=?",
             (now(),sum(x["gross"] for x in normalized),now(),payout_id))
     return {"whop_payout_id":payout_id,"allocated":True,"idempotent_replay":False,"allocations":posted,
