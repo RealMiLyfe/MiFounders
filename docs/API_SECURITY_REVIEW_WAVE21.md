@@ -43,7 +43,7 @@ PR #42 serializes price changes, approval supersession, enablement and revocatio
 2. If revocation obtains the lock first, enablement waits, then sees no active approval and fails closed.
 3. Approval supersession and price updates also serialize on the same model row, preventing stale enablement from racing those mutations.
 
-A PostgreSQL row-lock regression test is added. Exact-head full CI is still required before treating the change as validated.
+A PostgreSQL row-lock regression test and a deterministic PostgreSQL concurrency test are added. The concurrency test holds the enable transaction after it acquires the model lock, starts a revoke request, verifies revoke cannot pass the lock, then verifies the final state is disabled with the approval revoked. Exact-head full CI is still required before treating the change as validated.
 
 ## Current route-level triage
 
@@ -55,7 +55,7 @@ The 174-route Wave 17 inventory is now extended with API-175 and API-176. Existi
 
 - Complete handler-by-handler review of all 176 routes, including helper call chains, SQL tenant predicates, object ownership, role/capability boundaries, audit transaction boundaries, idempotency and negative tests.
 - Review all global finance-operator endpoints and payout reconciliation for consistent named actor attribution, audit evidence and secret rotation/access review.
-- Add deterministic PostgreSQL concurrency tests for enable-versus-revoke and price-update-versus-enable, beyond the current row-lock assertion.
+- Add deterministic PostgreSQL concurrency coverage for price-update-versus-enable and approval-supersession-versus-enable, beyond the completed enable-versus-revoke race test.
 - Independently review actual provider terms, data processing, residency/retention, subprocessors and model-level raw usage attribution. A stored operator attestation is not that review.
 - Keep MIFOUNDERS_AI_ENABLED=false, model dispatch disabled, and Arena AI disabled until all user-approved privacy, cost and release gates are satisfied.
 
