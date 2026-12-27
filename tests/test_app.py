@@ -3518,3 +3518,105 @@ def test_agent_job_read_and_audit_routes_are_workspace_scoped(client):
     assert client.get(f"/api/agent-jobs/{parent['id']}/events", params={"workspace_id": workspace_id}).status_code == 404
     assert client.get(f"/api/agent-jobs/{parent['id']}/children", params={"workspace_id": workspace_id}).status_code == 404
     assert client.get(f"/api/agent-jobs/{parent['id']}/verify-audit", params={"workspace_id": workspace_id}).status_code == 404
+
+def test_postgres_dispatch_model_lock_serializes_against_privacy_revocation(client, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from app import main as main_module
+    from app import planning_gateway
+
+    if not app_db.DATABASE_URL.startswith(("postgresql://", "postgres://")):
+        pytest.skip("PostgreSQL dispatch/revocation lock test runs in the PostgreSQL integration job")
+
+    register(client, "dispatch-race-operator@example.com")
+    with connect() as conn:
+        operator_id = conn.execute(
+            "SELECT id FROM users WHERE email='dispatch-race-operator@example.com'"
+        ).fetchone()["id"]
+    monkeypatch.setenv("MIFOUNDERS_FINANCE_ADMIN_KEY", "d" * 48)
+    monkeypatch.setenv("MIFOUNDERS_FINANCE_ADMIN_USER_ID", operator_id)
+    headers = {"X-Mifounders-Finance-Admin": "d" * 48}
+
+    model = client.post(
+        "/api/admin/ai/models",
+        headers=headers,
+        json={"provider": "dispatch-race-provider", "model_name": "dispatch-race-model"},
+    )
+    assert model.status_code == 200, model.text
+    model_id = model.json()["id"]
+    price = client.post(
+        f"/api/admin/ai/models/{model_id}/prices",
+        headers=headers,
+        json={
+            "input_micro_usd_per_million": 100,
+            "output_micro_usd_per_million": 200,
+            "cached_input_micro_usd_per_million": 10,
+            "source_url": "https://provider.example/pricing",
+        },
+    )
+    assert price.status_code == 200, price.text
+    approval = client.post(
+        f"/api/admin/ai/models/{model_id}/privacy-approvals",
+        headers=headers,
+        json={
+            "terms_url": "https://provider.example/terms",
+            "terms_version": "dispatch-race-v1",
+            "retention_policy": "30 days maximum",
+            "residency_region": "US",
+            "training_use": "no_training",
+            "subprocessors_reviewed": True,
+            "attribution_method": "provider_usage",
+            "attribution_evidence_ref": "dispatch-race-evidence",
+        },
+    )
+    assert approval.status_code == 200, approval.text
+    enabled = client.post(f"/api/admin/ai/models/{model_id}/enable", headers=headers)
+    assert enabled.status_code == 200, enabled.text
+
+    dispatch_lock_acquired = Event()
+    release_dispatch = Event()
+    revoke_attempted_lock = Event()
+    original_lock = main_module._lock_ai_model_row
+
+    def observed_lock(conn, requested_model_id):
+        revoke_attempted_lock.set()
+        return original_lock(conn, requested_model_id)
+
+    monkeypatch.setattr(main_module, "_lock_ai_model_row", observed_lock)
+
+    def hold_dispatch_claim():
+        with connect() as conn:
+            approval_id = planning_gateway.lock_model_for_dispatch(
+                conn, model_id, "dispatch-race-model"
+            )
+            dispatch_lock_acquired.set()
+            if not release_dispatch.wait(8):
+                raise RuntimeError("Timed out waiting to release dispatch model lock")
+            return approval_id
+
+    revoke_url = (
+        f"/api/admin/ai/models/{model_id}/privacy-approvals/{approval.json()['id']}/revoke"
+    )
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        dispatch_future = pool.submit(hold_dispatch_claim)
+        try:
+            assert dispatch_lock_acquired.wait(5), "dispatch did not acquire model/approval locks"
+            revoke_future = pool.submit(client.post, revoke_url, headers=headers)
+            assert revoke_attempted_lock.wait(5), "revoke did not attempt the model lock"
+            assert not revoke_future.done(), "revoke passed the model lock while dispatch claim held it"
+        finally:
+            release_dispatch.set()
+        assert dispatch_future.result(timeout=10) == approval.json()["id"]
+        revoked = revoke_future.result(timeout=10)
+
+    assert revoked.status_code == 200, revoked.text
+    with connect() as conn:
+        final_model = conn.execute(
+            "SELECT status FROM model_catalog WHERE id=?", (model_id,)
+        ).fetchone()
+        final_approval = conn.execute(
+            "SELECT status FROM ai_model_privacy_approvals WHERE id=?",
+            (approval.json()["id"],),
+        ).fetchone()
+    assert final_model["status"] == "disabled"
+    assert final_approval["status"] == "revoked"
