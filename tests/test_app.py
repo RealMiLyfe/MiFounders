@@ -2781,6 +2781,8 @@ def test_sop_publication_requires_independent_review_of_immutable_version(client
         events={r["event_type"] for r in db.execute("SELECT event_type FROM audit_events WHERE workspace_id=?",(workspace_id,)).fetchall()}
     assert version["status"]=="published"
     assert {"sop.submitted_for_review","sop.published","approval.reviewed"}<=events
+    archived=client.post(f"/api/sops/{sop_id}/archive",json={})
+    assert archived.status_code==200 and archived.json()=={"id":sop_id,"status":"archived"}
 
 
 def test_sop_publication_rejection_keeps_draft_and_content_tampering_blocks_review(client):
