@@ -3027,7 +3027,17 @@ def test_global_ai_model_mutations_require_named_operator_and_emit_audit(client,
     enabled=client.post(f"/api/admin/ai/models/{model_id}/enable",headers=headers)
     assert enabled.status_code==200,enabled.text
     assert enabled.json()["privacy_approval_id"]==approval.json()["id"]
-    revoked=client.post(f"/api/admin/ai/models/{model_id}/privacy-approvals/{approval.json()['id']}/revoke",headers=headers)
+    replacement=client.post(f"/api/admin/ai/models/{model_id}/privacy-approvals",headers=headers,json={
+        "terms_url":"https://provider.example/terms","terms_version":"2026-12-rev2",
+        "retention_policy":"30 days maximum","residency_region":"US-only",
+        "training_use":"no_training","subprocessors_reviewed":True,
+        "attribution_method":"provider_usage","attribution_evidence_ref":"provider usage schema + second receipt fixture"
+    })
+    assert replacement.status_code==200,replacement.text
+    with connect() as conn:
+        prior=conn.execute("SELECT status FROM ai_model_privacy_approvals WHERE id=?",(approval.json()["id"],)).fetchone()
+    assert prior["status"]=="revoked"
+    revoked=client.post(f"/api/admin/ai/models/{model_id}/privacy-approvals/{replacement.json()['id']}/revoke",headers=headers)
     assert revoked.status_code==200 and revoked.json()["status"]=="revoked"
     with connect() as conn:
         model=conn.execute("SELECT status FROM model_catalog WHERE id=?",(model_id,)).fetchone()
