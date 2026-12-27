@@ -35,7 +35,7 @@ def create_checkout(*, variant_id: str, order_id: str, user_id: str, redirect_ur
     headers={
         "Authorization":"Bearer "+os.environ["WHOP_API_KEY"],
         "Content-Type":"application/json",
-        "Api-Version-Date":os.getenv("WHOP_API_VERSION_DATE","2026-12-09-1"),
+        "Api-Version-Date":os.getenv("WHOP_API_VERSION_DATE","2026-12-23"),
         "Idempotency-Key":idempotency_key[:255],
     }
     try:
