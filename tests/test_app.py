@@ -3352,3 +3352,53 @@ def test_workspace_ai_budget_and_usage_routes_are_owner_scoped_and_audited(clien
         ).fetchone()
     assert event is not None
     assert event["workspace_id"] == workspace_id
+
+def test_agent_tool_job_api_requires_workspace_capability_and_stays_pending_approval(client):
+    workspace_id = register(client, "agent-tool-owner@example.com")["workspace_id"]
+    operations = client.post(
+        "/api/agents", json={"workspace_id": workspace_id, "spec_id": "operations"}
+    )
+    people = client.post(
+        "/api/agents", json={"workspace_id": workspace_id, "spec_id": "people"}
+    )
+    assert operations.status_code == 200, operations.text
+    assert people.status_code == 200, people.text
+
+    payload = {
+        "workspace_id": workspace_id,
+        "agent_id": operations.json()["id"],
+        "tool_name": "workspace.task.create",
+        "arguments": {
+            "title": "Approved task proposal",
+            "division_id": "operations-center",
+        },
+    }
+    proposed = client.post(
+        "/api/agent-tools/jobs",
+        headers={"Idempotency-Key": "agent-tool-proposal-001"},
+        json=payload,
+    )
+    assert proposed.status_code == 201, proposed.text
+    assert proposed.json()["execution_enabled"] is False
+    assert proposed.json()["approval_required"] is True
+    assert proposed.json()["job"]["status"] == "awaiting_approval"
+    assert proposed.json()["job"]["capability_id"] == "workspace.task.create"
+    assert client.get("/api/tasks", params={"workspace_id": workspace_id}).json() == []
+
+    denied = client.post(
+        "/api/agent-tools/jobs",
+        headers={"Idempotency-Key": "agent-tool-proposal-people"},
+        json=dict(payload, agent_id=people.json()["id"]),
+    )
+    assert denied.status_code == 403
+    invalid = client.post(
+        "/api/agent-tools/jobs",
+        json=dict(payload, arguments={"title": "Invalid", "division_id": "operations-center", "external_url": "https://attacker.example"}),
+    )
+    assert invalid.status_code == 422
+    foreign = client.post(
+        "/api/agent-tools/jobs",
+        json=dict(payload, workspace_id="not-this-workspace"),
+    )
+    assert foreign.status_code == 404
+    assert client.get("/api/tasks", params={"workspace_id": workspace_id}).json() == []
