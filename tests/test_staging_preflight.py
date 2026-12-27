@@ -76,3 +76,17 @@ def test_staging_preflight_requires_explicit_ai_dispatch_approval(monkeypatch):
     monkeypatch.delenv("MIFOUNDERS_AI_STAGING_APPROVED",raising=False)
     with pytest.raises(SystemExit,match="MIFOUNDERS_AI_STAGING_APPROVED"):
         staging_preflight.validate()
+
+def test_enabled_ai_accepts_private_gateway_and_scoped_key_after_all_staging_approvals(monkeypatch):
+    configure_staging(monkeypatch)
+    monkeypatch.setenv("MIFOUNDERS_AI_ENABLED", "true")
+    monkeypatch.setenv("MIFOUNDERS_AI_STAGING_APPROVED", "true")
+    monkeypatch.setenv("MIFOUNDERS_MODEL_BASE_URL", "https://litellm.internal/v1")
+    monkeypatch.setenv("MIFOUNDERS_MODEL_API_KEY", "least-privilege-scoped-virtual-key")
+    monkeypatch.setenv("MIFOUNDERS_AI_PROVIDER_REVIEW_APPROVED", "true")
+    monkeypatch.setenv("MIFOUNDERS_AI_DATA_NOTICE_APPROVED", "true")
+    monkeypatch.setenv("MIFOUNDERS_AI_BUDGETS_CONFIGURED", "true")
+
+    assert staging_preflight.validate() == {
+        "database": "postgresql", "https": True, "worker": False
+    }
