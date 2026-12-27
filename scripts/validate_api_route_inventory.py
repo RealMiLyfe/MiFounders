@@ -19,7 +19,7 @@ TEST_FILES = (
     "tests/test_whop_billing.py",
     "tests/test_staging_preflight.py",
 )
-TEST_NAME_PATTERN = re.compile(r"^\\s*def\\s+(test_[A-Za-z0-9_]+)\\s*\\(", re.MULTILINE)
+TEST_NAME_PATTERN = re.compile(r"^\s*def\s+(test_[A-Za-z0-9_]+)\s*\(", re.MULTILINE)
 ALLOWED_EVIDENCE_FILES = {"scripts/controlled_account_flow_smoke.py"}
 ROUTE_PATTERN = re.compile(
     r"""@app\.(get|post|put|patch|delete)\(\s*["']([^"']+)["']""",
