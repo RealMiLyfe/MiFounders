@@ -3450,3 +3450,49 @@ def test_agent_job_review_api_requires_independent_workspace_admin(client):
         ).fetchone()
     assert event is not None
     assert event["actor_id"] == reviewer_id
+
+def test_workspace_workforce_registry_is_member_scoped_and_execution_disabled(client):
+    workspace_id = register(client, "workforce-registry-owner@example.com")["workspace_id"]
+    agent = client.post("/api/agents", json={"workspace_id": workspace_id, "spec_id": "chief-strategy"})
+    assert agent.status_code == 200, agent.text
+    registry = client.get(f"/api/workspaces/{workspace_id}/workforce/registry")
+    assert registry.status_code == 200, registry.text
+    body = registry.json()
+    assert len(body["agents"]) == 12
+    assert body["execution_enabled"] is False
+    assert body["runtime"] == "persistent-jobs-with-human-approval"
+    assert any(item["id"] == "chief-strategy" and item["registered"] for item in body["agents"])
+
+    outsider = register(client, "workforce-registry-outsider@example.com")
+    assert client.get(f"/api/workspaces/{workspace_id}/workforce/registry").status_code == 404
+
+
+def test_dashboard_is_workspace_scoped_and_does_not_invent_financial_metrics(client):
+    workspace_id = register(client, "dashboard-owner@example.com")["workspace_id"]
+    response = client.get("/api/dashboard", params={"workspace_id": workspace_id})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["workspace"]["id"] == workspace_id
+    assert body["stats"]["businesses"] == 0
+    assert body["stats"]["open_tasks"] == 0
+    assert body["stats"]["completed_tasks"] == 0
+    assert body["stats"]["active_agents"] == 0
+    assert body["stats"]["pending_approvals"] == 0
+    assert "unavailable" in body["financial_metrics"].lower()
+
+    register(client, "dashboard-outsider@example.com")
+    assert client.get("/api/dashboard", params={"workspace_id": workspace_id}).status_code == 404
+
+
+def test_planning_capabilities_are_authenticated_and_default_to_disabled(client):
+    register(client, "planning-capabilities-owner@example.com")
+    response = client.get("/api/planning/capabilities")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["ai_preview_enabled"] is False
+    assert "explicit per-request consent" in body["note"]
+
+    from fastapi.testclient import TestClient
+    from app.main import app
+    with TestClient(app) as anonymous:
+        assert anonymous.get("/api/planning/capabilities").status_code == 401
