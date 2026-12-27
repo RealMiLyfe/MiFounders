@@ -3929,7 +3929,7 @@ def test_whop_payment_canceled_marks_unpaid_checkout_failed(client, monkeypatch)
         conn.execute(
             "INSERT INTO billing_orders(id,workspace_id,user_id,order_type,product_key,amount_minor,currency,credit_units,status,idempotency_key,metadata_json,created_at,updated_at) "
             "VALUES(?,?,?,?,?,0,'USD',0,'checkout_created',?,'{}','2026-12-10','2026-12-10')",
-            (order_id, workspace_id, user_id, "one_time", "founder_match", "payment-canceled-order"),
+            (order_id, workspace_id, user_id, "service", "founder_match", "payment-canceled-order"),
         )
 
     event = {
