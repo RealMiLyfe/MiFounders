@@ -3952,8 +3952,8 @@ def test_whop_payment_canceled_marks_unpaid_checkout_failed(client, monkeypatch)
             "SELECT status,failure_code FROM billing_orders WHERE id=?", (order_id,)
         ).fetchone()
         journal_count = conn.execute(
-            "SELECT COUNT(*) FROM finance_journal_entries WHERE source_id=?", (order_id,)
-        ).fetchone()[0]
+            "SELECT COUNT(*) AS n FROM finance_journal_entries WHERE source_id=?", (order_id,)
+         ).fetchone()["n"]
     assert order["status"] == "failed"
     assert order["failure_code"] == "payment_canceled"
     assert journal_count == 0
