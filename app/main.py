@@ -3074,6 +3074,14 @@ def finance_operator_audit(conn, operator_id: Optional[str], event_type: str, de
     audit(conn,operator_id,membership["organization_id"],None,event_type,details)
 
 
+def _lock_ai_model_row(conn, model_id: str):
+    """Serialize price, approval, enable and revoke changes on one model row."""
+    query = "SELECT id,status FROM model_catalog WHERE id=?"
+    if getattr(conn, "is_postgres", False):
+        query += " FOR UPDATE"
+    return one(conn, query, (model_id,))
+
+
 @app.post("/api/admin/ai/models")
 def admin_register_ai_model(body: dict, _operator=Depends(require_finance_operator)):
     provider=str(body.get("provider","")).strip(); model_name=str(body.get("model_name","")).strip()
@@ -3098,7 +3106,7 @@ def admin_add_ai_model_price(model_id: str, body: dict, _operator=Depends(requir
     if min(input_rate,output_rate,cached_rate)<0: raise HTTPException(422,"Model prices cannot be negative")
     stamp=now(); price_id=uid()
     with connect() as conn:
-        model=one(conn,"SELECT id FROM model_catalog WHERE id=?",(model_id,))
+        model=_lock_ai_model_row(conn,model_id)
         if not model: raise HTTPException(404,"Model not found")
         conn.execute("UPDATE model_price_versions SET effective_to=? WHERE model_id=? AND effective_to IS NULL",(stamp,model_id))
         conn.execute("INSERT INTO model_price_versions(id,model_id,input_micro_usd_per_million,output_micro_usd_per_million,cached_input_micro_usd_per_million,effective_from,source_url,created_at) VALUES(?,?,?,?,?,?,?,?)",
@@ -3123,7 +3131,7 @@ def admin_approve_ai_model_privacy(model_id: str, body: dict, _operator=Depends(
         raise HTTPException(422,"Complete provider terms, retention, residency, training, subprocessor, and provider-usage attribution evidence is required")
     approval_id=uid(); stamp=now()
     with connect() as conn:
-        model=one(conn,"SELECT id,provider,model_name FROM model_catalog WHERE id=?",(model_id,))
+        model=_lock_ai_model_row(conn,model_id)
         if not model: raise HTTPException(404,"Model not found")
         superseded=conn.execute("UPDATE ai_model_privacy_approvals SET status='revoked',revoked_by=?,revoked_at=? WHERE model_id=? AND status='approved'",(_operator,stamp,model_id)).rowcount
         if superseded:
@@ -3137,7 +3145,11 @@ def admin_approve_ai_model_privacy(model_id: str, body: dict, _operator=Depends(
 def admin_revoke_ai_model_privacy(model_id: str, approval_id: str, _operator=Depends(require_finance_operator)):
     stamp=now()
     with connect() as conn:
-        approval=one(conn,"SELECT id FROM ai_model_privacy_approvals WHERE id=? AND model_id=? AND status='approved'",(approval_id,model_id))
+        model=_lock_ai_model_row(conn,model_id)
+        if not model: raise HTTPException(404,"Model not found")
+        approval_query="SELECT id FROM ai_model_privacy_approvals WHERE id=? AND model_id=? AND status='approved'"
+        if getattr(conn,"is_postgres",False): approval_query += " FOR UPDATE"
+        approval=one(conn,approval_query,(approval_id,model_id))
         if not approval: raise HTTPException(404,"Active privacy approval not found")
         conn.execute("UPDATE ai_model_privacy_approvals SET status='revoked',revoked_by=?,revoked_at=? WHERE id=? AND status='approved'",(_operator,stamp,approval_id))
         conn.execute("UPDATE model_catalog SET status='disabled' WHERE id=? AND status='enabled'",(model_id,))
@@ -3147,9 +3159,13 @@ def admin_revoke_ai_model_privacy(model_id: str, approval_id: str, _operator=Dep
 @app.post("/api/admin/ai/models/{model_id}/enable")
 def admin_enable_ai_model(model_id: str, _operator=Depends(require_finance_operator)):
     with connect() as conn:
+        model=_lock_ai_model_row(conn,model_id)
+        if not model: raise HTTPException(404,"Model not found")
         current=one(conn,"SELECT id FROM model_price_versions WHERE model_id=? AND effective_from<=? AND (effective_to IS NULL OR effective_to>?) ORDER BY effective_from DESC LIMIT 1",(model_id,now(),now()))
         if not current: raise HTTPException(409,"A current approved price version is required")
-        privacy=one(conn,"SELECT id,terms_version,residency_region,training_use,attribution_method FROM ai_model_privacy_approvals WHERE model_id=? AND status='approved' ORDER BY approved_at DESC LIMIT 1",(model_id,))
+        privacy_query="SELECT id,terms_version,residency_region,training_use,attribution_method FROM ai_model_privacy_approvals WHERE model_id=? AND status='approved' ORDER BY approved_at DESC LIMIT 1"
+        if getattr(conn,"is_postgres",False): privacy_query += " FOR UPDATE"
+        privacy=one(conn,privacy_query,(model_id,))
         if not privacy: raise HTTPException(409,"A current model-specific privacy and provider-usage attribution approval is required")
         finance_operator_audit(conn,_operator,"finance.ai_model_enabled",{"model_id":model_id,"price_version_id":current["id"],"privacy_approval_id":privacy["id"]})
         changed=conn.execute("UPDATE model_catalog SET status='enabled' WHERE id=? AND status='disabled'",(model_id,))
