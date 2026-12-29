@@ -397,7 +397,7 @@ def main():
             task_row.locator('[data-dependency-remove]').click()
             wait_for(lambda: page.locator('.task-item').filter(has_text='QA assigned follow-up').get_by_text('blocked by 1').count()==0, 'dependency removal')
             print("PASS: browser task notes, status/filter controls, and dependency add/remove flow")
-            page.locator('[data-action="new-project"]').click()
+            page.locator('[data-action="new-project"]').first.click()
             page.locator('#mf-name').fill('QA launch project')
             page.locator('#mf-description').fill('Coordinate readiness tasks')
             page.locator('#mf-owner_user_id').select_option(member_id)
