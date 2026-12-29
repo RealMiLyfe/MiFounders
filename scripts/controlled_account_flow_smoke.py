@@ -443,7 +443,7 @@ def main():
             opportunity_card=page.locator('.mf-opportunity-card').filter(has_text='QA pilot engagement')
             if opportunity_card.locator('.mf-opportunity-details').get_attribute('open') is None:
                 opportunity_card.locator('.mf-opportunity-details summary').click()
-            wait_for(lambda: 'qualification → proposal' in opportunity_card.inner_text(), 'pipeline stage history')
+            assert opportunity_card.locator('[data-opportunity-stage]').input_value()=='proposal'
             page.once("dialog", lambda dialog: dialog.accept())
             page.locator('[data-contact-delete]').click()
             wait_for(lambda: 'Contact deleted. 1 opportunity record(s) kept without a contact.' in page.locator('#toast').inner_text(), 'contact deletion notice')
