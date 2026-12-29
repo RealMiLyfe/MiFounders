@@ -9,6 +9,18 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+TEST_FILES = (
+    "tests/test_app.py",
+    "tests/test_planning_gateway.py",
+    "tests/test_financial_services.py",
+    "tests/test_agent_job_store.py",
+    "tests/test_tool_executor.py",
+    "tests/test_revenue_ledger.py",
+    "tests/test_whop_billing.py",
+    "tests/test_staging_preflight.py",
+)
+TEST_NAME_PATTERN = re.compile(r"^\s*def\s+(test_[A-Za-z0-9_]+)\s*\(", re.MULTILINE)
+ALLOWED_EVIDENCE_FILES = {"scripts/controlled_account_flow_smoke.py"}
 ROUTE_PATTERN = re.compile(
     r"""@app\.(get|post|put|patch|delete)\(\s*["']([^"']+)["']""",
     re.IGNORECASE,
@@ -47,6 +59,20 @@ def main() -> int:
         row.get("route_id", "") for row in rows
         if not row.get("test_evidence", "").strip()
     ]
+    available_tests = set()
+    for relative_path in TEST_FILES:
+        test_source = (ROOT / relative_path).read_text(encoding="utf-8")
+        available_tests.update(TEST_NAME_PATTERN.findall(test_source))
+    unknown_test_evidence = []
+    for row in rows:
+        for reference in row.get("test_evidence", "").split(";"):
+            reference = reference.strip()
+            if not reference:
+                continue
+            if reference.startswith("test_") and reference not in available_tests:
+                unknown_test_evidence.append((row.get("route_id", ""), reference))
+            elif not reference.startswith("test_") and reference not in ALLOWED_EVIDENCE_FILES:
+                unknown_test_evidence.append((row.get("route_id", ""), reference))
 
     errors = []
     if duplicate_source:
@@ -63,6 +89,8 @@ def main() -> int:
         errors.append("route IDs must be unique, contiguous, and ordered API-001 onward")
     if missing_test_evidence:
         errors.append(f"routes missing mapped test evidence: {missing_test_evidence}")
+    if unknown_test_evidence:
+        errors.append(f"test evidence references do not resolve to a test function or allowed smoke script: {unknown_test_evidence}")
 
     if errors:
         print("API route inventory validation failed:")
@@ -70,7 +98,7 @@ def main() -> int:
             print(f"- {error}")
         return 1
 
-    print(f"API route inventory current: {len(source_routes)} routes; all routes have mapped test evidence.")
+    print(f"API route inventory current: {len(source_routes)} routes; all route evidence references resolve.")
     return 0
 
 
