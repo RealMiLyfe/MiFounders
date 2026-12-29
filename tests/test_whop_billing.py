@@ -6,6 +6,7 @@ from app import whop_billing
 
 
 def test_whop_checkout_uses_sandbox_and_server_metadata(monkeypatch):
+    monkeypatch.delenv("WHOP_API_VERSION_DATE",raising=False)
     monkeypatch.setenv("WHOP_ENVIRONMENT","sandbox")
     monkeypatch.setenv("WHOP_API_KEY","sandbox-secret")
     monkeypatch.setenv("WHOP_ACCOUNT_ID","biz_test_account")
@@ -27,6 +28,7 @@ def test_whop_checkout_uses_sandbox_and_server_metadata(monkeypatch):
     assert result=={"checkout_id":"ch_test","purchase_url":"https://sandbox.whop.com/checkout/ch_test/"}
     assert captured["url"]=="https://sandbox-api.whop.com/api/v1/checkout_configurations"
     assert captured["headers"]["Idempotency-Key"]=="checkout-key"
+    assert captured["headers"]["Api-Version-Date"]=="2026-12-23"
     assert captured["payload"]["metadata"]=={"mifounders_order_id":"order-123","mifounders_user_id":"user-456"}
 
 

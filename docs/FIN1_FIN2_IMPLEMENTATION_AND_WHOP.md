@@ -127,3 +127,7 @@ Still not implemented or validated:
 - Automated CI result for migration 0025 and the new payout allocation suite at the final implementation head.
 
 No provider or Whop credentials were requested or committed. No live model call, sandbox checkout, production payment, or money movement was performed. Keep all models disabled and production billing locked until staging credentials, live sandbox drills, account-specific pricing, and formal acceptance gates pass.
+
+## Whop API version pin
+
+The sandbox adapter now defaults to Whop's current documented API version date, `2026-12-23`, while retaining the `WHOP_API_VERSION_DATE` environment override. The adapter remains sandbox-only for checkout; `WHOP_ENVIRONMENT=production` is rejected before any network call. This is a mocked contract update only, not a real sandbox acceptance or payment test.
