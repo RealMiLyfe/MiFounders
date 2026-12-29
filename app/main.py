@@ -3106,15 +3106,55 @@ def admin_add_ai_model_price(model_id: str, body: dict, _operator=Depends(requir
         finance_operator_audit(conn,_operator,"finance.ai_model_price_created",{"model_id":model_id,"price_version_id":price_id,"source_url_present":bool(str(body.get("source_url","")).strip())})
     return {"id":price_id,"model_id":model_id,"effective_from":stamp,"cached_input_micro_usd_per_million":cached_rate,"status":"configured_disabled"}
 
+@app.post("/api/admin/ai/models/{model_id}/privacy-approvals")
+def admin_approve_ai_model_privacy(model_id: str, body: dict, _operator=Depends(require_finance_operator)):
+    terms_url=str(body.get("terms_url","")).strip()
+    terms_version=str(body.get("terms_version","")).strip()
+    retention_policy=str(body.get("retention_policy","")).strip()
+    residency_region=str(body.get("residency_region","")).strip()
+    training_use=str(body.get("training_use","")).strip()
+    attribution_method=str(body.get("attribution_method","")).strip()
+    attribution_evidence_ref=str(body.get("attribution_evidence_ref","")).strip()
+    subprocessors_reviewed=body.get("subprocessors_reviewed") is True
+    if (not terms_url.startswith("https://") or len(terms_url)>1000 or not terms_version or len(terms_version)>120
+        or not retention_policy or len(retention_policy)>1000 or not residency_region or len(residency_region)>120
+        or training_use not in {"no_training","training_opt_in"} or not subprocessors_reviewed
+        or attribution_method!="provider_usage" or not attribution_evidence_ref or len(attribution_evidence_ref)>500):
+        raise HTTPException(422,"Complete provider terms, retention, residency, training, subprocessor, and provider-usage attribution evidence is required")
+    approval_id=uid(); stamp=now()
+    with connect() as conn:
+        model=one(conn,"SELECT id,provider,model_name FROM model_catalog WHERE id=?",(model_id,))
+        if not model: raise HTTPException(404,"Model not found")
+        superseded=conn.execute("UPDATE ai_model_privacy_approvals SET status='revoked',revoked_by=?,revoked_at=? WHERE model_id=? AND status='approved'",(_operator,stamp,model_id)).rowcount
+        if superseded:
+            finance_operator_audit(conn,_operator,"finance.ai_model_privacy_superseded",{"model_id":model_id,"superseded_approval_count":superseded})
+        conn.execute("INSERT INTO ai_model_privacy_approvals(id,model_id,status,terms_url,terms_version,retention_policy,residency_region,training_use,subprocessors_reviewed,attribution_method,attribution_evidence_ref,approved_by,approved_at,created_at) VALUES(?,?,'approved',?,?,?,?,?,1,?,?,?, ?,?)",
+            (approval_id,model_id,terms_url,terms_version,retention_policy,residency_region,training_use,attribution_method,attribution_evidence_ref,_operator,stamp,stamp))
+        finance_operator_audit(conn,_operator,"finance.ai_model_privacy_approved",{"model_id":model_id,"approval_id":approval_id,"terms_version":terms_version,"residency_region":residency_region,"training_use":training_use,"attribution_method":attribution_method})
+    return {"id":approval_id,"model_id":model_id,"status":"approved","approved_at":stamp,"attribution_method":attribution_method}
+
+@app.post("/api/admin/ai/models/{model_id}/privacy-approvals/{approval_id}/revoke")
+def admin_revoke_ai_model_privacy(model_id: str, approval_id: str, _operator=Depends(require_finance_operator)):
+    stamp=now()
+    with connect() as conn:
+        approval=one(conn,"SELECT id FROM ai_model_privacy_approvals WHERE id=? AND model_id=? AND status='approved'",(approval_id,model_id))
+        if not approval: raise HTTPException(404,"Active privacy approval not found")
+        conn.execute("UPDATE ai_model_privacy_approvals SET status='revoked',revoked_by=?,revoked_at=? WHERE id=? AND status='approved'",(_operator,stamp,approval_id))
+        conn.execute("UPDATE model_catalog SET status='disabled' WHERE id=? AND status='enabled'",(model_id,))
+        finance_operator_audit(conn,_operator,"finance.ai_model_privacy_revoked",{"model_id":model_id,"approval_id":approval_id})
+    return {"id":approval_id,"model_id":model_id,"status":"revoked","revoked_at":stamp}
+
 @app.post("/api/admin/ai/models/{model_id}/enable")
 def admin_enable_ai_model(model_id: str, _operator=Depends(require_finance_operator)):
     with connect() as conn:
         current=one(conn,"SELECT id FROM model_price_versions WHERE model_id=? AND effective_from<=? AND (effective_to IS NULL OR effective_to>?) ORDER BY effective_from DESC LIMIT 1",(model_id,now(),now()))
         if not current: raise HTTPException(409,"A current approved price version is required")
-        finance_operator_audit(conn,_operator,"finance.ai_model_enabled",{"model_id":model_id,"price_version_id":current["id"]})
+        privacy=one(conn,"SELECT id,terms_version,residency_region,training_use,attribution_method FROM ai_model_privacy_approvals WHERE model_id=? AND status='approved' ORDER BY approved_at DESC LIMIT 1",(model_id,))
+        if not privacy: raise HTTPException(409,"A current model-specific privacy and provider-usage attribution approval is required")
+        finance_operator_audit(conn,_operator,"finance.ai_model_enabled",{"model_id":model_id,"price_version_id":current["id"],"privacy_approval_id":privacy["id"]})
         changed=conn.execute("UPDATE model_catalog SET status='enabled' WHERE id=? AND status='disabled'",(model_id,))
         if changed.rowcount!=1: raise HTTPException(404,"Disabled model not found")
-    return {"id":model_id,"status":"enabled","price_version_id":current["id"]}
+    return {"id":model_id,"status":"enabled","price_version_id":current["id"],"privacy_approval_id":privacy["id"]}
 
 @app.post("/api/admin/ai/platform-budgets")
 def admin_create_platform_ai_budget(body: dict, _operator=Depends(require_finance_operator)):
