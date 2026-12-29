@@ -3052,6 +3052,17 @@ def require_finance_operator(x_mifounders_finance_admin: Optional[str] = Header(
         raise HTTPException(403,"Finance operator access is not configured or authorized")
     return os.getenv("MIFOUNDERS_FINANCE_ADMIN_USER_ID","").strip() or None
 
+def finance_operator_audit(conn, operator_id: Optional[str], event_type: str, details: dict):
+    """Require a real, attributable finance operator and append an organization audit event."""
+    if not operator_id:
+        raise HTTPException(503,"A named finance operator identity must be configured before this change can be made.")
+    actor=one(conn,"SELECT id FROM users WHERE id=?",(operator_id,))
+    membership=one(conn,"SELECT organization_id FROM memberships WHERE user_id=? AND role IN ('owner','admin') ORDER BY CASE role WHEN 'owner' THEN 0 ELSE 1 END,organization_id LIMIT 1",(operator_id,))
+    if not actor or not membership:
+        raise HTTPException(503,"The configured finance operator must be an existing organization owner or admin.")
+    audit(conn,operator_id,membership["organization_id"],None,event_type,details)
+
+
 @app.post("/api/admin/ai/models")
 def admin_register_ai_model(body: dict, _operator=Depends(require_finance_operator)):
     provider=str(body.get("provider","")).strip(); model_name=str(body.get("model_name","")).strip()
@@ -3064,6 +3075,7 @@ def admin_register_ai_model(body: dict, _operator=Depends(require_finance_operat
     with connect() as conn:
         conn.execute("INSERT INTO model_catalog(id,provider,model_name,model_tier,status,data_policy,max_input_tokens,created_at) VALUES(?,?,?,?, 'disabled',?,?,?)",
             (model_id,provider,model_name,tier,str(body.get("data_policy","standard"))[:80],max_input_tokens,now()))
+        finance_operator_audit(conn,_operator,"finance.ai_model_registered",{"model_id":model_id,"provider":provider,"model_name":model_name})
     return {"id":model_id,"provider":provider,"model_name":model_name,"max_input_tokens":max_input_tokens,"status":"disabled","note":"Model is disabled until a current price version is configured and separately enabled."}
 
 @app.post("/api/admin/ai/models/{model_id}/prices")
@@ -3080,6 +3092,7 @@ def admin_add_ai_model_price(model_id: str, body: dict, _operator=Depends(requir
         conn.execute("UPDATE model_price_versions SET effective_to=? WHERE model_id=? AND effective_to IS NULL",(stamp,model_id))
         conn.execute("INSERT INTO model_price_versions(id,model_id,input_micro_usd_per_million,output_micro_usd_per_million,cached_input_micro_usd_per_million,effective_from,source_url,created_at) VALUES(?,?,?,?,?,?,?,?)",
             (price_id,model_id,input_rate,output_rate,cached_rate,stamp,str(body.get("source_url",""))[:500],stamp))
+        finance_operator_audit(conn,_operator,"finance.ai_model_price_created",{"model_id":model_id,"price_version_id":price_id,"source_url_present":bool(str(body.get("source_url","")).strip())})
     return {"id":price_id,"model_id":model_id,"effective_from":stamp,"cached_input_micro_usd_per_million":cached_rate,"status":"configured_disabled"}
 
 @app.post("/api/admin/ai/models/{model_id}/enable")
@@ -3087,6 +3100,7 @@ def admin_enable_ai_model(model_id: str, _operator=Depends(require_finance_opera
     with connect() as conn:
         current=one(conn,"SELECT id FROM model_price_versions WHERE model_id=? AND effective_from<=? AND (effective_to IS NULL OR effective_to>?) ORDER BY effective_from DESC LIMIT 1",(model_id,now(),now()))
         if not current: raise HTTPException(409,"A current approved price version is required")
+        finance_operator_audit(conn,_operator,"finance.ai_model_enabled",{"model_id":model_id,"price_version_id":current["id"]})
         changed=conn.execute("UPDATE model_catalog SET status='enabled' WHERE id=? AND status='disabled'",(model_id,))
         if changed.rowcount!=1: raise HTTPException(404,"Disabled model not found")
     return {"id":model_id,"status":"enabled","price_version_id":current["id"]}
@@ -3102,6 +3116,7 @@ def admin_create_platform_ai_budget(body: dict, _operator=Depends(require_financ
         conn.execute("INSERT INTO ai_cost_budgets(id,scope_type,scope_id,period_type,period_start,limit_micro_usd,updated_at) VALUES(?,'platform','global',?,?,?,?) ON CONFLICT(scope_type,scope_id,period_type,period_start) DO UPDATE SET limit_micro_usd=excluded.limit_micro_usd,updated_at=excluded.updated_at,status='active'",
             (budget_id,period_type,period_start,limit,now()))
         row=one(conn,"SELECT * FROM ai_cost_budgets WHERE scope_type='platform' AND scope_id='global' AND period_type=? AND period_start=?",(period_type,period_start))
+        finance_operator_audit(conn,_operator,"finance.ai_platform_budget_updated",{"budget_id":row["id"],"limit_micro_usd":limit,"period_type":period_type,"period_start":period_start})
         return row
 
 # Whop billing — server-created checkout and verified, idempotent event processing.
@@ -3642,6 +3657,7 @@ def admin_reconcile_whop_payout(payout_id: str, body: dict, _operator=Depends(re
         if payout["net_amount_minor"] is None or payout["currency"]!="USD":
             raise HTTPException(409,"Payout net deposit/currency requires manual review; it cannot be auto-matched.")
         mismatch=payout["net_amount_minor"]!=bank_amount
+        finance_operator_audit(conn,_operator,"finance.whop_payout_reconciled",{"payout_id":payout_id,"reconciliation_status":"mismatch" if mismatch else "matched","bank_reference_present":True,"bank_amount_minor":bank_amount})
         conn.execute("UPDATE billing_payouts SET reconciliation_status=?,bank_reference=?,bank_amount_minor=?,bank_currency=?,reconciled_by='finance_operator',reconciled_at=?,updated_at=? WHERE whop_payout_id=?",
             ("mismatch" if mismatch else "matched",bank_reference,bank_amount,currency,now(),now(),payout_id))
     if mismatch: raise HTTPException(409,"Bank amount does not match Whop payout amount; exception recorded.")
@@ -3758,6 +3774,7 @@ def admin_allocate_whop_payout(payout_id: str, body: dict, _operator=Depends(req
             conn.execute("INSERT INTO billing_payout_allocations(id,whop_payout_id,order_id,workspace_id,gross_amount_minor,fee_minor,markup_fee_minor,net_amount_minor,journal_entry_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
                 (allocation_id,payout_id,order["id"],wid,item["gross"],item["fee"] if workspace_bears_fees else 0,item["markup"] if workspace_bears_fees else 0,net,entry,now()))
             posted.append({"order_id":order["id"],"workspace_id":wid,"gross_amount_minor":item["gross"],"net_amount_minor":net,"journal_entry_id":entry})
+        finance_operator_audit(conn,_operator,"finance.whop_payout_allocated",{"payout_id":payout_id,"allocation_count":len(normalized),"gross_amount_minor":sum(x["gross"] for x in normalized)})
         conn.execute("UPDATE billing_payouts SET allocated_at=?,allocated_gross_minor=?,updated_at=? WHERE whop_payout_id=?",
             (now(),sum(x["gross"] for x in normalized),now(),payout_id))
     return {"whop_payout_id":payout_id,"allocated":True,"idempotent_replay":False,"allocations":posted,
