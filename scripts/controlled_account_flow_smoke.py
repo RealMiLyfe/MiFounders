@@ -498,8 +498,10 @@ def main():
             page.locator("#agent-spec-form [name=instructions]").fill("State assumptions\nNever claim execution.")
             page.locator("#agent-spec-form [name=model_selection]").fill("unassigned")
             spec_workspace_id=page.locator("#workspace-select").input_value()
-            with page.expect_response(lambda response: response.url.endswith("/agent-specifications") and response.request.method=="POST") as spec_response_info:
-                page.locator("#agent-spec-form button[type=submit]").click()
+            spec_form_state=page.locator("#agent-spec-form").evaluate("(form)=>({valid:form.checkValidity(),hasSubmit:typeof form.onsubmit==='function',invalid:Array.from(form.elements).filter(element=>!element.checkValidity()).map(element=>({name:element.name,message:element.validationMessage}))})")
+            assert spec_form_state["valid"] and spec_form_state["hasSubmit"], spec_form_state
+            with page.expect_response(lambda response: "/agent-specifications" in response.url) as spec_response_info:
+                page.locator("#agent-spec-form").evaluate("(form)=>form.requestSubmit()")
             spec_response=spec_response_info.value
             assert spec_response.status==201, spec_response.text()
             spec_state=page.evaluate("fetch(`/api/workspaces/${document.querySelector('#workspace-select').value}/agent-specifications`).then(r => r.json())")
