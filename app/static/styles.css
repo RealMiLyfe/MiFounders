@@ -39,3 +39,18 @@
 #mf-division-workflow-form{display:grid;gap:12px}
 #mf-division-workflow-form .field{margin:0}
 #mf-ai-job-queue .stat-strip,#mf-automation-job-queue .stat-strip{grid-template-columns:repeat(auto-fit,minmax(110px,1fr));margin:12px 0}
+
+
+/* Marketing Studio campaign workspace */
+.mf-campaign-form,.mf-campaign-edit form{display:grid;gap:12px;margin:16px 0;padding:16px;border:1px solid var(--border,#dce4e9);border-radius:12px;background:var(--surface,#fff)}
+.mf-channel-options{display:flex;flex-wrap:wrap;gap:8px 16px}
+.mf-channel-options label{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:500}
+.mf-campaign-list{display:grid;gap:12px;margin-top:16px}
+.mf-campaign-card{padding:16px;border:1px solid var(--border,#dce4e9);border-radius:12px;background:var(--surface,#fff)}
+.mf-campaign-card .panel-head{align-items:flex-start}
+.mf-campaign-card .panel-head small{display:block;margin-top:4px}
+.mf-campaign-card details{margin:10px 0}
+.mf-campaign-card summary{cursor:pointer;font-weight:600;font-size:13px}
+.mf-campaign-content{white-space:pre-wrap;overflow-wrap:anywhere}
+.mf-campaign-edit{padding-top:10px;border-top:1px solid var(--border,#dce4e9)}
+.mf-campaign-card .record-actions{margin-top:12px}

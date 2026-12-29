@@ -418,7 +418,7 @@ def test_migrations_are_versioned(client):
     from app.db import connect, many, DATABASE_URL
     with connect() as db:
         versions=many(db,'SELECT version FROM schema_migrations ORDER BY version')
-        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps','0023_whop_payout_fee_and_net_fields','0024_whop_withdrawal_fee_type','0025_whop_payout_workspace_allocations','0026_ai_credit_usage_reservations','0027_verified_provider_model_ids_and_prices','0028_current_anthropic_model_aliases','0029_ai_agent_model_outputs','0030_ai_credit_lots_and_expiry','0031_agent_worker_heartbeats','0032_monetization_revenue_events','0033_current_provider_catalog_refresh','0034_correct_openai_standard_model_and_price','0035_agent_capability_matrix','0036_agent_job_delegation','0037_daily_retention_lease','0038_workspace_retention_holds']
+        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps','0023_whop_payout_fee_and_net_fields','0024_whop_withdrawal_fee_type','0025_whop_payout_workspace_allocations','0026_ai_credit_usage_reservations','0027_verified_provider_model_ids_and_prices','0028_current_anthropic_model_aliases','0029_ai_agent_model_outputs','0030_ai_credit_lots_and_expiry','0031_agent_worker_heartbeats','0032_monetization_revenue_events','0033_current_provider_catalog_refresh','0034_correct_openai_standard_model_and_price','0035_agent_capability_matrix','0036_agent_job_delegation','0037_daily_retention_lease','0038_workspace_retention_holds','0039_marketing_campaign_lifecycle']
         if DATABASE_URL.startswith(("postgresql://", "postgres://")):
             table= db.execute("SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='auth_rate_limits'").fetchone()
         else:
@@ -1126,7 +1126,7 @@ def test_migrations_are_idempotent_and_add_pending_invitation_index(client):
         else:
             index_row=db.execute("SELECT name FROM sqlite_master WHERE type='index' AND name='uq_org_invitations_pending_email'").fetchone()
         assert index_row is not None
-        assert len(versions)==len(set(versions)) and versions[-1]=='0038_workspace_retention_holds'
+        assert len(versions)==len(set(versions)) and versions[-1]=='0039_marketing_campaign_lifecycle'
         organization_id=db.execute('SELECT organization_id FROM workspaces WHERE id=?',(workspace_id,)).fetchone()['organization_id']
         owner_id=db.execute("SELECT id FROM users WHERE email='founder@example.com'").fetchone()['id']
         stamp='2026-12-09T00:00:00+00:00'
@@ -2142,3 +2142,77 @@ def test_admin_operations_summary_is_owner_only_and_payload_safe(client):
     outsider=register(client,"ops-outsider@example.com")
     denied=client.get("/api/admin/operations/summary",params={"workspace_id":wid})
     assert denied.status_code==404
+
+
+def test_marketing_campaign_lifecycle_requires_independent_review_and_is_audited(client):
+    from app.db import one
+    owner=register(client,"campaign-owner@example.com")
+    workspace_id=owner["workspace_id"]
+    owner_id=client.get("/api/auth/me").json()["user"]["id"]
+    created=client.post("/api/marketing/campaigns",json={
+        "workspace_id":workspace_id,"name":"Spring launch","objective":"Introduce the new service to local customers",
+        "audience":"Local small-business owners","channels":["website","social","social"],
+        "content_draft":"A draft announcement only","measurement_plan":"Track qualified inquiries"
+    })
+    assert created.status_code==201,created.text
+    campaign=created.json()
+    campaign_id=campaign["id"]
+    assert campaign["status"]=="draft" and campaign["channels"]==["website","social"]
+    assert client.get("/api/marketing/campaigns",params={"workspace_id":workspace_id}).json()[0]["id"]==campaign_id
+    export=client.get(f"/api/workspaces/{workspace_id}/export")
+    assert export.status_code==200 and export.json()["marketing_campaigns"][0]["id"]==campaign_id
+    assert export.json()["marketing_campaigns"][0]["channels_json"]=="[\"website\", \"social\"]"
+
+    submitted=client.post(f"/api/marketing/campaigns/{campaign_id}/submit",json={})
+    assert submitted.status_code==200 and submitted.json()["status"]=="in_review"
+    in_review=client.get("/api/marketing/campaigns",params={"workspace_id":workspace_id}).json()[0]
+    assert in_review["submitted_by"]==owner_id and in_review["submitted_at"]
+    self_review=client.post(f"/api/marketing/campaigns/{campaign_id}/review",json={"decision":"approve","notes":"Looks good"})
+    assert self_review.status_code==403
+
+    with TestClient(app) as reviewer_client:
+        register(reviewer_client,"campaign-reviewer@example.com")
+        reviewer_id=reviewer_client.get("/api/auth/me").json()["user"]["id"]
+        with connect() as db:
+            workspace=one(db,"SELECT organization_id FROM workspaces WHERE id=?",(workspace_id,))
+            db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,?)",
+                       (reviewer_id,workspace["organization_id"],"admin"))
+        requested=reviewer_client.post(f"/api/marketing/campaigns/{campaign_id}/review",
+            json={"decision":"request_changes","notes":"Clarify the offer and audience scope"})
+        assert requested.status_code==200 and requested.json()["status"]=="changes_requested"
+        edited=client.patch(f"/api/marketing/campaigns/{campaign_id}",json={
+            "objective":"Introduce the new service to local independent businesses",
+            "content_draft":"Revised draft announcement"
+        })
+        assert edited.status_code==200 and edited.json()["status"]=="changes_requested"
+        assert edited.json()["content_draft"]=="Revised draft announcement"
+        assert client.post(f"/api/marketing/campaigns/{campaign_id}/submit",json={}).json()["status"]=="in_review"
+        approved=reviewer_client.post(f"/api/marketing/campaigns/{campaign_id}/review",
+            json={"decision":"approve","notes":"Approved for internal use"})
+        assert approved.status_code==200 and approved.json()["status"]=="approved"
+        assert approved.json()["reviewed_by"]==reviewer_id
+
+    archived=client.post(f"/api/marketing/campaigns/{campaign_id}/archive",json={})
+    assert archived.status_code==200 and archived.json()["status"]=="archived"
+    locked=client.patch(f"/api/marketing/campaigns/{campaign_id}",json={"name":"Changed after archive"})
+    assert locked.status_code==409
+    with connect() as db:
+        row=one(db,"SELECT status,reviewed_by,review_notes FROM marketing_campaigns WHERE id=?",(campaign_id,))
+        events=[item["event_type"] for item in db.execute(
+            "SELECT event_type FROM audit_events WHERE workspace_id=? AND substr(event_type,1,10)='marketing.' ORDER BY created_at",
+            (workspace_id,)).fetchall()]
+    assert row["status"]=="archived" and row["reviewed_by"]==reviewer_id
+    assert {"marketing.campaign_created","marketing.campaign_submitted","marketing.campaign_reviewed","marketing.campaign_archived"}<=set(events)
+
+
+def test_marketing_campaigns_are_workspace_isolated_and_validate_channels(client):
+    owner=register(client,"campaign-isolation-owner@example.com")
+    workspace_id=owner["workspace_id"]
+    outsider=register(client,"campaign-isolation-outsider@example.com")
+    denied=client.get("/api/marketing/campaigns",params={"workspace_id":workspace_id})
+    assert denied.status_code==404
+    invalid=client.post("/api/marketing/campaigns",json={
+        "workspace_id":outsider["workspace_id"],"name":"Invalid channel","objective":"Test a channel outside the allowlist",
+        "channels":["private_message"]
+    })
+    assert invalid.status_code==422
