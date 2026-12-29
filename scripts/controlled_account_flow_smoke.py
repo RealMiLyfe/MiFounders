@@ -248,6 +248,8 @@ def main():
             page.locator('#modal-submit').click()
             page.get_by_text("Chief Strategy", exact=False).first.wait_for()
             page.locator('[data-division="automation-engine"]').click()
+            page.locator('#mf-automation-hero').get_by_text('Coordinate the work. Keep execution under control.').wait_for()
+            assert page.locator('.mf-phase3-metrics .stat').count()==4
             page.get_by_text("Founder planning records").wait_for()
             page.locator('#mf-automation-job-queue').get_by_text("Agent job queue").wait_for()
             page.locator('#mf-division-workflow-form select[name="workflow_id"]').select_option('founder-hq.weekly-priorities')
@@ -308,6 +310,8 @@ def main():
             assert "Workspace access: member" in page.locator("#mf-people-panel").inner_text(), "Team assignment must not change the member's workspace access role"
             print("PASS: People & Teams creates a functional team and assigns an existing workspace member without changing access roles")
             page.locator('[data-division="venture-studio"]').click()
+            page.locator('#mf-venture-hero').get_by_text('Build ventures on evidence, not assumptions.').wait_for()
+            assert page.locator('.mf-venture-metrics .stat').count()==4
             page.locator('[data-action="new-business"]').first.click()
             page.locator('#mf-name').fill('QA Service Venture')
             page.locator('#mf-stage').select_option('idea')
