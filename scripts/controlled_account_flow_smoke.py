@@ -340,6 +340,10 @@ def main():
             assert venture_assessment['stage_gate_requests'][0]['status']=='pending'
             print("PASS: Venture Studio assessment, experiment evidence, and independent stage-gate request work without duplicate venture records")
             page.locator('[data-division="operations-center"]').click()
+            page.locator('.mf-ops-hero').get_by_text('Make the work repeatable.').wait_for()
+            assert page.locator('.mf-ops-metrics .stat').count()==4
+            assert page.locator('.mf-ops-overview-grid').count()==1
+            assert page.locator('.mf-ops-sops').count()==1
             page.locator('[data-action="new-task"]').first.click()
             page.locator('#mf-title').fill('QA assigned follow-up')
             page.locator('#mf-due_date').fill('2027-02-15')
