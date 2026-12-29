@@ -485,3 +485,156 @@ def test_agent_gateway_rejects_unknown_or_changed_agent_spec_before_dispatch(mon
     with pytest.raises(agent_gateway.GatewayUnavailable,match="specification"):
         agent_gateway.generate_agent_output(job)
     assert FakeClient.calls == []
+
+
+
+# Regression coverage ported from the stabilization branch. These tests use
+# the current source-aware credit-lot schema and protect expiry-first FIFO
+# settlement without importing the superseded PR #7 migration or schema.
+
+def test_credit_lot_grants_are_idempotent_and_reject_changed_replay_terms(db):
+    db.execute("UPDATE ai_credit_accounts SET balance_units=0 WHERE id='credit'")
+    first = credit_meter.grant_credit_lot(
+        db, workspace_id="ws", user_id="u", units=2_000,
+        source_type="manual", source_id="manual-idempotent",
+        idempotency_key="credit-grant-idempotent",
+    )
+    replay = credit_meter.grant_credit_lot(
+        db, workspace_id="ws", user_id="u", units=2_000,
+        source_type="manual", source_id="manual-idempotent",
+        idempotency_key="credit-grant-idempotent",
+    )
+    assert replay == first
+    with pytest.raises(credit_meter.CreditError, match="different terms"):
+        credit_meter.grant_credit_lot(
+            db, workspace_id="ws", user_id="u", units=3_000,
+            source_type="manual", source_id="manual-idempotent",
+            idempotency_key="credit-grant-idempotent",
+        )
+    assert db.execute("SELECT balance_units FROM ai_credit_accounts WHERE id='credit'").fetchone()[0] == 2_000
+    assert db.execute("SELECT COUNT(*) FROM ai_credit_lots WHERE idempotency_key='credit-grant-idempotent'").fetchone()[0] == 1
+
+
+def test_credit_reservation_consumes_earliest_expiry_first_and_restores_source_lots(db):
+    expiry_soon = (datetime.now(timezone.utc) + timedelta(days=2)).isoformat()
+    db.execute("UPDATE ai_credit_accounts SET balance_units=0 WHERE id='credit'")
+    allowance_id = credit_meter.grant_credit_lot(
+        db, workspace_id="ws", user_id="u", units=500,
+        source_type="subscription_allowance", source_id="membership-period-1",
+        idempotency_key="allowance-expiring-first", expires_at=expiry_soon,
+    )
+    purchase_id = credit_meter.grant_credit_lot(
+        db, workspace_id="ws", user_id="u", units=1_000,
+        source_type="manual", source_id="manual-after-allowance",
+        idempotency_key="purchase-non-expiring",
+    )
+    _insert_credit_request(db, "credit-fifo-request", 700)
+    reservation_id = credit_meter.reserve_credits(
+        db, request_id="credit-fifo-request", workspace_id="ws", user_id="u",
+        amount_micro_usd=700,
+    )
+    allocations = db.execute(
+        "SELECT lot_id,reserved_units FROM ai_credit_reservation_lot_allocations "
+        "WHERE reservation_id=? ORDER BY created_at,id",
+        (reservation_id,),
+    ).fetchall()
+    allocations_by_lot = {row["lot_id"]: row["reserved_units"] for row in allocations}
+    assert allocations_by_lot == {allowance_id: 500, purchase_id: 200}
+    result = credit_meter.capture_credits(db, request_id="credit-fifo-request", actual_micro_usd=300)
+    assert result["captured_micro_usd"] == 300
+    assert result["released_micro_usd"] == 400
+    remaining = {
+        row["id"]: row["remaining_units"]
+        for row in db.execute("SELECT id,remaining_units FROM ai_credit_lots").fetchall()
+    }
+    assert remaining == {allowance_id: 200, purchase_id: 1_000}
+    assert db.execute("SELECT balance_units FROM ai_credit_accounts WHERE id='credit'").fetchone()[0] == 1_200
+
+
+def test_insufficient_credit_lots_do_not_leave_a_partial_reservation(db):
+    db.execute("UPDATE ai_credit_accounts SET balance_units=0 WHERE id='credit'")
+    lot_id = credit_meter.grant_credit_lot(
+        db, workspace_id="ws", user_id="u", units=100,
+        source_type="manual", source_id="small-grant",
+        idempotency_key="small-grant-idempotency",
+    )
+    _insert_credit_request(db, "credit-insufficient-request", 101)
+    with pytest.raises(credit_meter.CreditError, match="Insufficient prepaid AI credit balance"):
+        credit_meter.reserve_credits(
+            db, request_id="credit-insufficient-request", workspace_id="ws", user_id="u",
+            amount_micro_usd=101,
+        )
+    assert db.execute("SELECT balance_units FROM ai_credit_accounts WHERE id='credit'").fetchone()[0] == 100
+    assert db.execute("SELECT remaining_units FROM ai_credit_lots WHERE id=?", (lot_id,)).fetchone()[0] == 100
+    assert db.execute("SELECT COUNT(*) FROM ai_credit_reservations WHERE request_id='credit-insufficient-request'").fetchone()[0] == 0
+
+def test_postgres_credit_expiry_locks_accounts_before_lots():
+    class Cursor:
+        rowcount = 0
+
+        def fetchall(self):
+            return []
+
+    class PostgresLockOrderProbe:
+        is_postgres = True
+
+        def __init__(self):
+            self.statements = []
+
+        def execute(self, sql, params=()):
+            self.statements.append(" ".join(sql.split()))
+            return Cursor()
+
+    conn = PostgresLockOrderProbe()
+    assert credit_meter.expire_credit_lots(conn, workspace_id="ws", user_id="u") == 0
+    assert len(conn.statements) == 2
+    assert "FROM ai_credit_accounts" in conn.statements[0]
+    assert "ORDER BY workspace_id,user_id,id FOR UPDATE" in conn.statements[0]
+    assert "FROM ai_credit_lots" in conn.statements[1]
+    assert conn.statements[1].endswith("FOR UPDATE")
+
+def test_credit_lot_grant_compares_expiry_as_utc_and_normalizes_offsets(db):
+    db.execute("UPDATE ai_credit_accounts SET balance_units=0 WHERE id='credit'")
+    now_utc = datetime.now(timezone.utc)
+    expired_offset = (now_utc - timedelta(hours=1)).astimezone(
+        timezone(timedelta(hours=2))
+    ).isoformat()
+    with pytest.raises(credit_meter.CreditError, match="expiry must be in the future"):
+        credit_meter.grant_credit_lot(
+            db, workspace_id="ws", user_id="u", units=100,
+            source_type="manual", source_id="already-expired",
+            idempotency_key="already-expired-offset", expires_at=expired_offset,
+        )
+
+    future_utc = now_utc + timedelta(hours=1)
+    future_offset = future_utc.astimezone(timezone(timedelta(hours=2))).isoformat()
+    lot_id = credit_meter.grant_credit_lot(
+        db, workspace_id="ws", user_id="u", units=100,
+        source_type="manual", source_id="future-offset",
+        idempotency_key="future-offset", expires_at=future_offset,
+    )
+    stored = db.execute("SELECT expires_at FROM ai_credit_lots WHERE id=?", (lot_id,)).fetchone()["expires_at"]
+    assert datetime.fromisoformat(stored) == future_utc.replace(microsecond=future_utc.microsecond)
+
+
+def test_credit_expiry_recognizes_existing_offset_timestamp_before_reservation(db):
+    db.execute("UPDATE ai_credit_accounts SET balance_units=0 WHERE id='credit'")
+    lot_id = credit_meter.grant_credit_lot(
+        db, workspace_id="ws", user_id="u", units=100,
+        source_type="manual", source_id="legacy-offset-expiry",
+        idempotency_key="legacy-offset-expiry",
+    )
+    expired_offset = (datetime.now(timezone.utc) - timedelta(hours=1)).astimezone(
+        timezone(timedelta(hours=2))
+    ).isoformat()
+    db.execute("UPDATE ai_credit_lots SET expires_at=? WHERE id=?", (expired_offset, lot_id))
+    _insert_credit_request(db, "legacy-offset-expiry-request", 50)
+    with pytest.raises(credit_meter.CreditError, match="Insufficient prepaid AI credit balance"):
+        credit_meter.reserve_credits(
+            db, request_id="legacy-offset-expiry-request", workspace_id="ws",
+            user_id="u", amount_micro_usd=50,
+        )
+    lot = db.execute("SELECT remaining_units,status FROM ai_credit_lots WHERE id=?", (lot_id,)).fetchone()
+    assert (lot["remaining_units"], lot["status"]) == (0, "expired")
+    assert db.execute("SELECT balance_units FROM ai_credit_accounts WHERE id='credit'").fetchone()[0] == 0
+    assert db.execute("SELECT COUNT(*) FROM ai_credit_reservations WHERE request_id='legacy-offset-expiry-request'").fetchone()[0] == 0
