@@ -1233,3 +1233,34 @@ decorateDivision=function(){
  content.insertAdjacentHTML('afterbegin','<section class="mf-governance-hero" id="mf-governance-hero"><div><span class="eyebrow">TRUST · OVERSIGHT · ACCOUNTABILITY</span><h2>Make every important decision reviewable.</h2><p>Keep access, approvals, audit evidence and retention controls visible in one governance workspace.</p><div class="mf-governance-meta"><span>01 · Control access</span><span>02 · Review decisions</span><span>03 · Preserve evidence</span></div></div><div class="mf-governance-mark"><span>◇</span><small>LEGAL<br>& GOVERNANCE</small></div></section><section class="mf-governance-metrics">'+stat('Workspace members',members.length,'♧')+stat('Pending approvals',pending,'◷')+stat('Active holds',activeHolds,'⌑')+stat('Scheduled holds',scheduled,'↻')+'</section>');
 };
 
+/* Intelligence & Analytics and Automation Engine command headers. */
+const mfPhase3BaseDecorate=decorateDivision;
+decorateDivision=function(){
+ mfPhase3BaseDecorate();
+ const content=document.getElementById('content');if(!content)return;
+ if(state.division==='intelligence-analytics'&&!document.getElementById('mf-analytics-hero')){
+  const a=state.analytics||{},t=a.totals||{},attention=a.attention||{};
+  content.insertAdjacentHTML('afterbegin','<section class="mf-analytics-hero" id="mf-analytics-hero"><div><span class="eyebrow">INSIGHT · SIGNAL · DECISION</span><h2>See the operating picture without guessing.</h2><p>Bring workspace activity, workload pressure and portfolio movement into one source-grounded snapshot.</p><div class="mf-phase3-meta"><span>01 · Read activity</span><span>02 · Spot attention</span><span>03 · Choose the next move</span></div></div><div class="mf-phase3-mark"><span>◉</span><small>INTELLIGENCE<br>& ANALYTICS</small></div></section><section class="mf-phase3-metrics">'+stat('Businesses',t.businesses||0,'◇')+stat('Open tasks',t.open_tasks||0,'▦')+stat('Active projects',t.active_projects||0,'▤')+stat('Pending approvals',t.pending_approvals||0,'◷')+'</section><div class="mf-analytics-note">Attention indicators: '+Number(attention.overdue_tasks||0)+' overdue tasks · '+Number(attention.overdue_follow_ups||0)+' overdue follow-ups. Counts describe recorded activity, not financial performance.</div>');
+ }
+ if(state.division==='automation-engine'&&!document.getElementById('mf-automation-hero')){
+  const workflows=state.automationWorkflows||[],runs=state.automationRuns||[],events=state.automationEvents||[];
+  const awaiting=runs.filter(run=>run.status==='awaiting_approval').length;
+  const published=workflows.filter(workflow=>workflow.version_state==='published').length;
+  const dead=events.filter(event=>event.status==='dead_letter').length;
+  content.insertAdjacentHTML('afterbegin','<section class="mf-automation-hero" id="mf-automation-hero"><div><span class="eyebrow">TRIGGERS · WORKFLOWS · APPROVALS</span><h2>Coordinate the work. Keep execution under control.</h2><p>Define versioned workflows, inspect run requests, and manage the event outbox with explicit review boundaries.</p><div class="mf-phase3-meta"><span>01 · Define a workflow</span><span>02 · Review the run</span><span>03 · Inspect the outbox</span></div></div><div class="mf-phase3-mark"><span>↻</span><small>AUTOMATION<br>ENGINE</small></div></section><section class="mf-phase3-metrics">'+stat('Workflows',workflows.length,'⌘')+stat('Published versions',published,'✓')+stat('Awaiting approval',awaiting,'◷')+stat('Dead-letter events',dead,'!')+'</section>');
+ }
+};
+
+
+/* Venture Studio evidence and stage-gate overview. */
+const mfVenturePhase4BaseDecorate=decorateDivision;
+decorateDivision=function(){
+ mfVenturePhase4BaseDecorate();
+ if(state.division!=='venture-studio'||document.getElementById('mf-venture-hero'))return;
+ const content=document.getElementById('content');if(!content)return;
+ const businesses=state.businesses||[],assessments=state.ventureAssessments||[];
+ const experiments=assessments.reduce((total,item)=>total+(item.experiments||[]).length,0);
+ const pending=assessments.reduce((total,item)=>total+(item.stage_gate_requests||[]).filter(gate=>gate.status==='pending').length,0);
+ const evidence=assessments.filter(item=>String(item.evidence_summary||'').trim()).length;
+ content.insertAdjacentHTML('afterbegin','<section class="mf-venture-hero" id="mf-venture-hero"><div><span class="eyebrow">IDEAS · EVIDENCE · VALIDATION</span><h2>Build ventures on evidence, not assumptions.</h2><p>Capture the customer problem, test the hypothesis, preserve experiment results, and move stages through independent review.</p><div class="mf-venture-meta"><span>01 · Frame the problem</span><span>02 · Run an experiment</span><span>03 · Review the evidence</span></div></div><div class="mf-venture-mark"><span>✦</span><small>VENTURE<br>STUDIO</small></div></section><section class="mf-venture-metrics">'+stat('Business records',businesses.length,'◇')+stat('Validation briefs',assessments.length,'▤')+stat('Experiments',experiments,'⌁')+stat('Stage gates pending',pending,'◷')+'</section><div class="mf-venture-evidence-note">'+evidence+' validation brief(s) currently contain an evidence summary. Team-entered evidence is not independently verified by the platform.</div>');
+};
