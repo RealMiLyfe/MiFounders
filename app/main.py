@@ -1216,6 +1216,52 @@ def dashboard(workspace_id: str, user=Depends(get_user)):
         agents=many(conn,"SELECT id,name,spec_id,status,spec_version FROM agents WHERE workspace_id=? ORDER BY created_at DESC LIMIT 6",(workspace_id,))
         return {"workspace":{"id":ws["id"],"name":ws["name"]},"stats":stats,"tasks":tasks,"businesses":businesses,"agents":agents,"financial_metrics":"unavailable â no financial records connected"}
 
+@app.get("/api/analytics/overview")
+def analytics_overview(workspace_id: str, user=Depends(get_user)):
+    """Workspace-scoped operational snapshot; intentionally excludes financial estimates."""
+    with connect() as conn:
+        member_workspace(conn,user["id"],workspace_id)
+        today=datetime.now(timezone.utc).date()
+        today_text=today.isoformat()
+        week_end=(today+timedelta(days=7)).isoformat()
+        def count(sql,params=(workspace_id,)):
+            return one(conn,sql,params)["n"]
+        def grouped(sql):
+            return many(conn,sql,(workspace_id,))
+        businesses=count("SELECT COUNT(*) AS n FROM businesses WHERE workspace_id=?")
+        tasks=count("SELECT COUNT(*) AS n FROM tasks WHERE workspace_id=?")
+        open_tasks=count("SELECT COUNT(*) AS n FROM tasks WHERE workspace_id=? AND status NOT IN ('done','cancelled')")
+        overdue_tasks=count("SELECT COUNT(*) AS n FROM tasks WHERE workspace_id=? AND due_date IS NOT NULL AND due_date<? AND status NOT IN ('done','cancelled')",(workspace_id,today_text))
+        due_soon_tasks=count("SELECT COUNT(*) AS n FROM tasks WHERE workspace_id=? AND due_date BETWEEN ? AND ? AND status NOT IN ('done','cancelled')",(workspace_id,today_text,week_end))
+        contacts=count("SELECT COUNT(*) AS n FROM contacts WHERE workspace_id=?")
+        opportunities=count("SELECT COUNT(*) AS n FROM opportunities WHERE workspace_id=?")
+        overdue_followups=count("SELECT COUNT(*) AS n FROM opportunities WHERE workspace_id=? AND follow_up_date IS NOT NULL AND follow_up_date<? AND stage NOT IN ('won','lost')",(workspace_id,today_text))
+        followups_soon=count("SELECT COUNT(*) AS n FROM opportunities WHERE workspace_id=? AND follow_up_date BETWEEN ? AND ? AND stage NOT IN ('won','lost')",(workspace_id,today_text,week_end))
+        projects=count("SELECT COUNT(*) AS n FROM projects WHERE workspace_id=?")
+        active_projects=count("SELECT COUNT(*) AS n FROM projects WHERE workspace_id=? AND status='active'")
+        pending_approvals=count("SELECT COUNT(*) AS n FROM approvals WHERE workspace_id=? AND status='pending'")
+        published_sops=count("SELECT COUNT(*) AS n FROM sop_documents WHERE workspace_id=? AND status='published'")
+        return {
+            "workspace_id":workspace_id,
+            "generated_at":now(),
+            "as_of_date":today_text,
+            "totals":{"businesses":businesses,"tasks":tasks,"open_tasks":open_tasks,"contacts":contacts,
+                "opportunities":opportunities,"projects":projects,"active_projects":active_projects,
+                "pending_approvals":pending_approvals,"published_sops":published_sops},
+            "attention":{"overdue_tasks":overdue_tasks,"tasks_due_next_7_days":due_soon_tasks,
+                "overdue_follow_ups":overdue_followups,"follow_ups_next_7_days":followups_soon},
+            "breakdowns":{
+                "business_stages":grouped("SELECT stage AS label,COUNT(*) AS count FROM businesses WHERE workspace_id=? GROUP BY stage ORDER BY stage"),
+                "task_statuses":grouped("SELECT status AS label,COUNT(*) AS count FROM tasks WHERE workspace_id=? GROUP BY status ORDER BY status"),
+                "task_divisions":grouped("SELECT division_id AS label,COUNT(*) AS count FROM tasks WHERE workspace_id=? GROUP BY division_id ORDER BY division_id"),
+                "project_statuses":grouped("SELECT status AS label,COUNT(*) AS count FROM projects WHERE workspace_id=? GROUP BY status ORDER BY status"),
+                "opportunity_stages":grouped("SELECT stage AS label,COUNT(*) AS count FROM opportunities WHERE workspace_id=? GROUP BY stage ORDER BY stage")
+            },
+            "data_quality":{"scope":"workspace_records_only","opportunity_values":"excluded",
+                "external_sources_connected":False,"financial_performance":"not_provided"},
+            "notice":"Operational record counts only. No revenue, profitability, forecasts, external analytics, or independently verified outcomes are inferred."
+        }
+
 @app.get("/api/workspaces/{workspace_id}/export")
 def export_workspace(workspace_id:str,user=Depends(get_user)):
     with connect() as conn:
