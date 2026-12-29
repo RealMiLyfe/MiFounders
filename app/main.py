@@ -528,6 +528,15 @@ class AutomationWorkflowRunIn(BaseModel):
     workspace_id: str
     inputs: dict = Field(default_factory=dict)
 
+class RetentionHoldCreateIn(BaseModel):
+    reason: str = Field(min_length=5,max_length=1000)
+    reference: Optional[str] = Field(default=None,max_length=200)
+    starts_at: Optional[str] = Field(default=None,max_length=40)
+    ends_at: Optional[str] = Field(default=None,max_length=40)
+
+class RetentionHoldReleaseIn(BaseModel):
+    release_note: str = Field(default="",max_length=500)
+
 class AutomationWorkflowReviewIn(BaseModel):
     decision: Literal["approve","reject"]
     notes: str = Field(default="", max_length=2000)
@@ -1112,6 +1121,61 @@ def admin_worker_health(workspace_id: str, user=Depends(get_user)):
         return {"workers":rows,"note":"Worker status is global process telemetry; job payloads and tenant data are not exposed."}
 
 
+def _retention_timestamp(value,field_name):
+    if not value: return None
+    try:
+        parsed=datetime.fromisoformat(value.replace("Z","+00:00"))
+    except (TypeError,ValueError):
+        raise HTTPException(422,f"{field_name} must be an ISO-8601 timestamp")
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise HTTPException(422,f"{field_name} must include a timezone")
+    return parsed.astimezone(timezone.utc).isoformat()
+
+@app.get("/api/workspaces/{workspace_id}/retention-holds")
+def list_workspace_retention_holds(workspace_id:str,user=Depends(get_user)):
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id); owner_required(ws)
+        rows=many(conn,"SELECT id,reason,reference,created_by,starts_at,ends_at,released_at,released_by,created_at FROM workspace_retention_holds WHERE workspace_id=? ORDER BY starts_at DESC,created_at DESC",(workspace_id,))
+        stamp=now()
+        for row in rows:
+            row["status"]="released" if row["released_at"] else ("scheduled" if row["starts_at"]>stamp else ("expired" if row["ends_at"] and row["ends_at"]<=stamp else "active"))
+        lease=one(conn,"SELECT last_completed_at FROM maintenance_leases WHERE lease_key='ephemeral-retention-daily'")
+        return {"items":rows,"last_daily_cleanup_at":lease["last_completed_at"] if lease else None,
+            "policy":{"expired_sessions":"deleted after expiry","email_action_tokens":"deleted after expiry; consumed tokens after 30 days",
+                "uncommitted_planning_previews":"deleted 30 days after expiry","ai_planning_usage_counters":"retained 90 days",
+                "audit_events":"not deleted by ephemeral cleanup","financial_ledger":"not deleted by ephemeral cleanup",
+                "business_and_operational_records":"not deleted by ephemeral cleanup","agent_job_history":"not deleted by ephemeral cleanup",
+                "legal_hold_effect":"all ephemeral cleanup is suspended for the workspace while a hold is active"}}
+
+@app.post("/api/workspaces/{workspace_id}/retention-holds",status_code=201)
+def create_workspace_retention_hold(workspace_id:str,body:RetentionHoldCreateIn,user=Depends(get_user)):
+    reason=body.reason.strip()
+    if len(reason)<5: raise HTTPException(422,"reason must contain at least five non-whitespace characters")
+    starts_at=_retention_timestamp(body.starts_at,"starts_at") or now()
+    ends_at=_retention_timestamp(body.ends_at,"ends_at")
+    if ends_at and ends_at<=starts_at: raise HTTPException(422,"ends_at must be later than starts_at")
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id); owner_required(ws)
+        hold_id=uid(); stamp=now()
+        conn.execute("INSERT INTO workspace_retention_holds(id,workspace_id,reason,reference,created_by,starts_at,ends_at,released_at,released_by,created_at) VALUES(?,?,?,?,?,?,?,NULL,NULL,?)",
+            (hold_id,workspace_id,reason,body.reference.strip() if body.reference and body.reference.strip() else None,user["id"],starts_at,ends_at,stamp))
+        audit(conn,user["id"],ws["organization_id"],workspace_id,"workspace.retention_hold_created",{"hold_id":hold_id,"has_reference":bool(body.reference)})
+        status="scheduled" if starts_at>stamp else "active"
+        return {"id":hold_id,"workspace_id":workspace_id,"reason":reason,"reference":body.reference.strip() if body.reference and body.reference.strip() else None,"starts_at":starts_at,"ends_at":ends_at,"status":status,"created_at":stamp}
+
+@app.post("/api/workspaces/{workspace_id}/retention-holds/{hold_id}/release")
+def release_workspace_retention_hold(workspace_id:str,hold_id:str,body:RetentionHoldReleaseIn,user=Depends(get_user)):
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id); owner_required(ws)
+        hold=one(conn,"SELECT id,released_at FROM workspace_retention_holds WHERE id=? AND workspace_id=?",(hold_id,workspace_id))
+        if not hold: raise HTTPException(404,"Retention hold not found")
+        if hold["released_at"]: raise HTTPException(409,"Retention hold has already been released")
+        stamp=now()
+        changed=one(conn,"UPDATE workspace_retention_holds SET released_at=?,released_by=? WHERE id=? AND workspace_id=? AND released_at IS NULL RETURNING id",(stamp,user["id"],hold_id,workspace_id))
+        if not changed: raise HTTPException(409,"Retention hold state changed concurrently")
+        audit(conn,user["id"],ws["organization_id"],workspace_id,"workspace.retention_hold_released",{"hold_id":hold_id,"has_release_note":bool(body.release_note.strip())})
+        return {"id":hold_id,"status":"released","released_at":stamp,"execution_enabled":False}
+
 @app.post("/api/admin/data-retention/run")
 def admin_run_data_retention(workspace_id: str, user=Depends(get_user)):
     """Owner-only trigger for bounded cleanup of expired ephemeral records."""
@@ -1588,6 +1652,7 @@ def export_workspace(workspace_id:str,user=Depends(get_user)):
             "automation_workflow_versions":many(conn,"SELECT v.id,v.workflow_id,v.version,v.trigger_type,v.trigger_config_json,v.conditions_json,v.actions_json,v.approval_policy,v.content_sha256,v.state,v.author_id,v.published_at,v.created_at,v.updated_at FROM automation_workflow_versions v JOIN automation_workflows w ON w.id=v.workflow_id WHERE w.workspace_id=? ORDER BY v.workflow_id,v.version",(workspace_id,)),
             "automation_workflow_runs":many(conn,"SELECT id,workflow_id,workflow_version_id,requested_by,status,inputs_json,snapshot_json,payload_sha256,idempotency_key,reviewer_id,review_notes,reviewed_at,created_at,updated_at FROM automation_workflow_runs WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "automation_event_outbox":many(conn,"SELECT id,audit_event_id,workflow_version_id,workflow_name,event_type,status,attempts,available_at,last_error,created_at,processed_at FROM automation_event_outbox WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "workspace_retention_holds":many(conn,"SELECT id,reason,reference,created_by,starts_at,ends_at,released_at,released_by,created_at FROM workspace_retention_holds WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "audit_events":many(conn,"SELECT id,actor_id,event_type,details,created_at FROM audit_events WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
         }
         audit(conn,user["id"],ws["organization_id"],workspace_id,"workspace.exported",{"format":bundle["format"]})
