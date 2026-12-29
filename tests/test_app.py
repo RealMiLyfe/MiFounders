@@ -2974,6 +2974,8 @@ def test_workspace_creation_requires_explicit_admin_organization_when_multiple(c
         db.execute("INSERT INTO organizations(id,name,created_at) VALUES(?,?,?)",(second_org,"Second Organization","2026-12-26T00:00:00+00:00"))
         db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,'admin')",(user_id,second_org))
         first_org=one(db,"SELECT organization_id FROM memberships WHERE user_id=? AND organization_id<>?",(user_id,second_org))["organization_id"]
+    organizations=client.get("/api/organizations")
+    assert organizations.status_code==200 and {item["id"] for item in organizations.json()}=={first_org,second_org}
     ambiguous=client.post("/api/workspaces",json={"name":"Ambiguous Workspace"})
     assert ambiguous.status_code==422 and "organization_id is required" in ambiguous.text
     created=client.post("/api/workspaces",json={"name":"Second Org Workspace","organization_id":second_org})
