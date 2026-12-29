@@ -430,7 +430,7 @@ def test_migrations_are_versioned(client):
     from app.db import connect, many, DATABASE_URL
     with connect() as db:
         versions=many(db,'SELECT version FROM schema_migrations ORDER BY version')
-        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps','0023_whop_payout_fee_and_net_fields','0024_whop_withdrawal_fee_type','0025_whop_payout_workspace_allocations','0026_ai_credit_usage_reservations','0027_verified_provider_model_ids_and_prices','0028_current_anthropic_model_aliases','0029_ai_agent_model_outputs','0030_ai_credit_lots_and_expiry','0031_agent_worker_heartbeats','0032_monetization_revenue_events','0033_current_provider_catalog_refresh','0034_correct_openai_standard_model_and_price','0035_agent_capability_matrix','0036_agent_job_delegation','0037_daily_retention_lease','0038_workspace_retention_holds','0039_marketing_campaign_lifecycle','0040_workspace_teams','0041_venture_validation_assessments','0042_business_operating_blueprints','0043_sop_publication_approvals','0044_sales_growth_pipeline_activity','0045_automation_workflow_builder','0046_automation_trigger_outbox']
+        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps','0023_whop_payout_fee_and_net_fields','0024_whop_withdrawal_fee_type','0025_whop_payout_workspace_allocations','0026_ai_credit_usage_reservations','0027_verified_provider_model_ids_and_prices','0028_current_anthropic_model_aliases','0029_ai_agent_model_outputs','0030_ai_credit_lots_and_expiry','0031_agent_worker_heartbeats','0032_monetization_revenue_events','0033_current_provider_catalog_refresh','0034_correct_openai_standard_model_and_price','0035_agent_capability_matrix','0036_agent_job_delegation','0037_daily_retention_lease','0038_workspace_retention_holds','0039_marketing_campaign_lifecycle','0040_workspace_teams','0041_venture_validation_assessments','0042_business_operating_blueprints','0043_sop_publication_approvals','0044_sales_growth_pipeline_activity','0045_automation_workflow_builder','0046_automation_trigger_outbox','0047_ai_model_privacy_approvals']
         if DATABASE_URL.startswith(("postgresql://", "postgres://")):
             table= db.execute("SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='auth_rate_limits'").fetchone()
         else:
@@ -1138,7 +1138,7 @@ def test_migrations_are_idempotent_and_add_pending_invitation_index(client):
         else:
             index_row=db.execute("SELECT name FROM sqlite_master WHERE type='index' AND name='uq_org_invitations_pending_email'").fetchone()
         assert index_row is not None
-        assert len(versions)==len(set(versions)) and versions[-1]=='0046_automation_trigger_outbox'
+        assert len(versions)==len(set(versions)) and versions[-1]=='0047_ai_model_privacy_approvals'
         organization_id=db.execute('SELECT organization_id FROM workspaces WHERE id=?',(workspace_id,)).fetchone()['organization_id']
         owner_id=db.execute("SELECT id FROM users WHERE email='founder@example.com'").fetchone()['id']
         stamp='2026-12-09T00:00:00+00:00'
@@ -3005,3 +3005,48 @@ def test_global_ai_model_mutations_require_named_operator_and_emit_audit(client,
     assert event is not None and event["actor_id"]==operator_id
     assert event["event_type"]=="finance.ai_model_registered"
     assert created.json()["status"]=="disabled"
+    model_id=created.json()["id"]
+    price=client.post(f"/api/admin/ai/models/{model_id}/prices",json={
+        "input_micro_usd_per_million":1000000,"output_micro_usd_per_million":2000000,
+        "cached_input_micro_usd_per_million":100000,"source_url":"https://provider.example/pricing"
+    },headers=headers)
+    assert price.status_code==200,price.text
+    blocked_enable=client.post(f"/api/admin/ai/models/{model_id}/enable",headers=headers)
+    assert blocked_enable.status_code==409 and "privacy" in blocked_enable.text.lower()
+    incomplete=client.post(f"/api/admin/ai/models/{model_id}/privacy-approvals",headers=headers,json={
+        "terms_url":"https://provider.example/terms","terms_version":"2026-12",
+        "retention_policy":"30 days","residency_region":"US",
+        "training_use":"no_training","subprocessors_reviewed":True,
+        "attribution_method":"estimated","attribution_evidence_ref":"test-evidence"
+    })
+    assert incomplete.status_code==422
+    approval=client.post(f"/api/admin/ai/models/{model_id}/privacy-approvals",headers=headers,json={
+        "terms_url":"https://provider.example/terms","terms_version":"2026-12",
+        "retention_policy":"Provider confirms 30-day abuse-monitoring retention; no prompt retention thereafter.",
+        "residency_region":"US-only processing and storage",
+        "training_use":"no_training","subprocessors_reviewed":True,
+        "attribution_method":"provider_usage","attribution_evidence_ref":"provider usage schema + test receipt fixture v1"
+    })
+    assert approval.status_code==200,approval.text
+    enabled=client.post(f"/api/admin/ai/models/{model_id}/enable",headers=headers)
+    assert enabled.status_code==200,enabled.text
+    assert enabled.json()["privacy_approval_id"]==approval.json()["id"]
+    replacement=client.post(f"/api/admin/ai/models/{model_id}/privacy-approvals",headers=headers,json={
+        "terms_url":"https://provider.example/terms","terms_version":"2026-12-rev2",
+        "retention_policy":"30 days maximum","residency_region":"US-only",
+        "training_use":"no_training","subprocessors_reviewed":True,
+        "attribution_method":"provider_usage","attribution_evidence_ref":"provider usage schema + second receipt fixture"
+    })
+    assert replacement.status_code==200,replacement.text
+    with connect() as conn:
+        prior=conn.execute("SELECT status FROM ai_model_privacy_approvals WHERE id=?",(approval.json()["id"],)).fetchone()
+    assert prior["status"]=="revoked"
+    revoked=client.post(f"/api/admin/ai/models/{model_id}/privacy-approvals/{replacement.json()['id']}/revoke",headers=headers)
+    assert revoked.status_code==200 and revoked.json()["status"]=="revoked"
+    with connect() as conn:
+        model=conn.execute("SELECT status FROM model_catalog WHERE id=?",(model_id,)).fetchone()
+        privacy_event=conn.execute("SELECT actor_id FROM audit_events WHERE event_type='finance.ai_model_privacy_approved' ORDER BY created_at DESC LIMIT 1").fetchone()
+    assert model["status"]=="disabled"
+    assert privacy_event is not None and privacy_event["actor_id"]==operator_id
+    reenable=client.post(f"/api/admin/ai/models/{model_id}/enable",headers=headers)
+    assert reenable.status_code==409
