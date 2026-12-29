@@ -436,12 +436,12 @@ def main():
             activity_form.locator('button[type="submit"]').click()
             page.get_by_text('Opportunity activity logged and audited.').wait_for()
             opportunity_card=page.locator('.mf-opportunity-card').filter(has_text='QA pilot engagement')
-            if not opportunity_card.locator('.mf-opportunity-details').get_attribute('open'):
+            if opportunity_card.locator('.mf-opportunity-details').get_attribute('open') is None:
                 opportunity_card.locator('.mf-opportunity-details summary').click()
             assert 'QA discovery call' in opportunity_card.inner_text()
             opportunity_card.locator('[data-opportunity-stage]').select_option('proposal')
             opportunity_card=page.locator('.mf-opportunity-card').filter(has_text='QA pilot engagement')
-            if not opportunity_card.locator('.mf-opportunity-details').get_attribute('open'):
+            if opportunity_card.locator('.mf-opportunity-details').get_attribute('open') is None:
                 opportunity_card.locator('.mf-opportunity-details summary').click()
             wait_for(lambda: 'qualification → proposal' in opportunity_card.inner_text(), 'pipeline stage history')
             page.once("dialog", lambda dialog: dialog.accept())
