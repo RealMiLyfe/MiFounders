@@ -688,6 +688,14 @@ def me(user=Depends(get_user)):
         workspaces = many(conn, "SELECT w.id,w.name,w.organization_id,m.role FROM workspaces w JOIN memberships m ON m.organization_id=w.organization_id WHERE m.user_id=? ORDER BY w.created_at", (user["id"],))
     return {"user":{k:user[k] for k in ("id","email","name","email_verified_at")},"csrf_token":user.get("_csrf_token"),"workspaces":workspaces,"email_delivery_configured":email_delivery_configured(),"require_email_verification":os.getenv("MIFOUNDERS_REQUIRE_VERIFIED_EMAIL","false").lower()=="true"}
 
+@app.get("/api/organizations")
+def list_my_organizations(user=Depends(get_user)):
+    """Return only organizations where the signed-in user can administer workspaces."""
+    with connect() as conn:
+        return many(conn,"""SELECT o.id,o.name,m.role FROM organizations o
+            JOIN memberships m ON m.organization_id=o.id
+            WHERE m.user_id=? AND m.role IN ('owner','admin') ORDER BY o.name,o.id""",(user["id"],))
+
 @app.post("/api/auth/verification/request", status_code=202)
 def request_verification(request: Request, background_tasks: BackgroundTasks, user=Depends(get_user)):
     queued = False
