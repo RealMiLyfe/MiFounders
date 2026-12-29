@@ -497,6 +497,7 @@ def main():
             page.locator("#agent-spec-form [name=mission]").fill("Organize selected workspace context into an honest plan.")
             page.locator("#agent-spec-form [name=instructions]").fill("State assumptions\nNever claim execution.")
             page.locator("#agent-spec-form [name=model_selection]").fill("unassigned")
+            spec_workspace_id=page.locator("#workspace-select").input_value()
             with page.expect_response(lambda response: response.url.endswith("/agent-specifications") and response.request.method=="POST") as spec_response_info:
                 page.locator("#agent-spec-form button[type=submit]").click()
             spec_response=spec_response_info.value
@@ -504,6 +505,8 @@ def main():
             spec_state=page.evaluate("fetch(`/api/workspaces/${document.querySelector('#workspace-select').value}/agent-specifications`).then(r => r.json())")
             qa_spec=next(x for x in spec_state if x["name"]=="QA Planning Role")
             page.reload()
+            page.locator("#workspace-select").wait_for()
+            page.locator("#workspace-select").select_option(spec_workspace_id)
             page.locator(f'[data-spec-submit="{qa_spec["id"]}"]').wait_for()
             page.locator(f'[data-spec-submit="{qa_spec["id"]}"]').click()
             page.get_by_text("in_review", exact=True).wait_for()
