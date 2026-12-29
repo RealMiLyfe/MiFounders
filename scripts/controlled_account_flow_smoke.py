@@ -238,6 +238,8 @@ def main():
             print("PASS: browser planning-linked approval shows payload binding, blocks self-review, and approval/plan search finds both record types")
             print("PASS: browser planning preview stays unsaved until explicit confirmation; durable plan record created without execution")
             page.locator('[data-division="ai-workforce"]').click()
+            page.locator('#mf-ai-workforce-hero').get_by_text('Put every agent to work with clear boundaries.').wait_for()
+            assert page.locator('.mf-ai-workforce-metrics .stat').count()==4
             page.get_by_text("Agent job queue").wait_for()
             page.get_by_role("button", name="＋ Add founding role").click()
             page.locator('#mf-spec').select_option('chief-strategy')
