@@ -277,6 +277,11 @@ def main():
             assert page.locator('[data-mf-campaign-review]').count()==0, "Campaign creator/requester must not review their own campaign"
             page.locator('#mf-marketing-panel .badge.in_review').wait_for()
             print("PASS: Marketing Studio campaign draft creation and submission work; creator/requester self-review is hidden")
+            page.locator('[data-division="financial-command"]').click()
+            page.locator('.mf-finance-hero').get_by_text('Know what moved, what is owed, and what is verified.').wait_for()
+            page.locator('#finance-refresh').wait_for()
+            page.locator('#finance-dashboard-root').wait_for()
+            print("PASS: Financial Command renders the branded verified-ledger workspace and refresh control")
             page.locator('[data-division="people-teams"]').click()
             team_form=page.locator('#mf-team-create-form')
             try:
