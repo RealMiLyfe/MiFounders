@@ -507,6 +507,7 @@ def main():
             page.reload()
             page.locator("#workspace-select").wait_for()
             page.locator("#workspace-select").select_option(spec_workspace_id)
+            page.locator('[data-division="ai-workforce"]').click()
             page.locator(f'[data-spec-submit="{qa_spec["id"]}"]').wait_for()
             page.locator(f'[data-spec-submit="{qa_spec["id"]}"]').click()
             page.get_by_text("in_review", exact=True).wait_for()
