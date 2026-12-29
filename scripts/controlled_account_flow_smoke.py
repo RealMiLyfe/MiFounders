@@ -216,6 +216,8 @@ def main():
             after=page.evaluate("fetch(`/api/tasks?workspace_id=${document.querySelector('#workspace-select').value}`).then(r => r.json())")
             assert len(after)==5
             page.locator('[data-division="legal-governance"]').click()
+            page.locator('#mf-governance-hero').get_by_text('Make every important decision reviewable.').wait_for()
+            assert page.locator('.mf-governance-metrics .stat').count()==4
             page.get_by_text("Bound to a planned workflow payload · approval never executes it.").wait_for()
             page.get_by_text("A different owner/admin must review this request.").wait_for()
             page.get_by_text("Legal holds & data retention").wait_for()
@@ -238,6 +240,8 @@ def main():
             print("PASS: browser planning-linked approval shows payload binding, blocks self-review, and approval/plan search finds both record types")
             print("PASS: browser planning preview stays unsaved until explicit confirmation; durable plan record created without execution")
             page.locator('[data-division="ai-workforce"]').click()
+            page.locator('#mf-ai-workforce-hero').get_by_text('Put every agent to work with clear boundaries.').wait_for()
+            assert page.locator('.mf-ai-workforce-metrics .stat').count()==4
             page.get_by_text("Agent job queue").wait_for()
             page.get_by_role("button", name="＋ Add founding role").click()
             page.locator('#mf-spec').select_option('chief-strategy')
@@ -275,7 +279,14 @@ def main():
             assert page.locator('[data-mf-campaign-review]').count()==0, "Campaign creator/requester must not review their own campaign"
             page.locator('#mf-marketing-panel .badge.in_review').wait_for()
             print("PASS: Marketing Studio campaign draft creation and submission work; creator/requester self-review is hidden")
+            page.locator('[data-division="financial-command"]').click()
+            page.locator('.mf-finance-hero').get_by_text('Know what moved, what is owed, and what is verified.').wait_for()
+            page.locator('#finance-refresh').wait_for()
+            page.locator('#finance-dashboard-root').wait_for()
+            print("PASS: Financial Command renders the branded verified-ledger workspace and refresh control")
             page.locator('[data-division="people-teams"]').click()
+            page.locator('#mf-people-teams-hero').get_by_text('Give every team a clear place in the plan.').wait_for()
+            assert page.locator('.mf-people-metrics .stat').count()==4
             team_form=page.locator('#mf-team-create-form')
             try:
                 team_form.wait_for(timeout=10000)
@@ -340,6 +351,10 @@ def main():
             assert venture_assessment['stage_gate_requests'][0]['status']=='pending'
             print("PASS: Venture Studio assessment, experiment evidence, and independent stage-gate request work without duplicate venture records")
             page.locator('[data-division="operations-center"]').click()
+            page.locator('.mf-ops-hero').get_by_text('Make the work repeatable.').wait_for()
+            assert page.locator('.mf-ops-metrics .stat').count()==4
+            assert page.locator('.mf-ops-overview-grid').count()==1
+            assert page.locator('.mf-ops-sops').count()==1
             page.locator('[data-action="new-task"]').first.click()
             page.locator('#mf-title').fill('QA assigned follow-up')
             page.locator('#mf-due_date').fill('2027-02-15')
