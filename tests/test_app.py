@@ -1375,7 +1375,11 @@ def test_whop_subscription_renewal_creates_a_distinct_receipt_and_journal(client
 
 def test_whop_payout_event_is_tracked_and_reconciled_against_bank_evidence(client,monkeypatch):
     from app import main as main_module
+    register(client,"payout-reconcile-operator@example.com")
+    with connect() as conn:
+        operator_id=conn.execute("SELECT id FROM users WHERE email='payout-reconcile-operator@example.com'").fetchone()["id"]
     monkeypatch.setenv("MIFOUNDERS_FINANCE_ADMIN_KEY","a"*48)
+    monkeypatch.setenv("MIFOUNDERS_FINANCE_ADMIN_USER_ID",operator_id)
     pending={"id":"msg_payout_pending","type":"payout.created","data":{"id":"po_sandbox_pending","status":"requested","amount":"10.00","currency":"usd","fee_amount":"0.00","markup_fee":"0.00","fee_type":"inclusive"}}
     monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers:pending)
     assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":"msg_payout_pending"}).status_code==200
@@ -2980,3 +2984,24 @@ def test_workspace_creation_requires_explicit_admin_organization_when_multiple(c
         assert denied.status_code==404
     legacy_single_org=client.post("/api/workspaces",json={"name":"Explicit First Org Workspace","organization_id":first_org})
     assert legacy_single_org.status_code==200 and legacy_single_org.json()["organization_id"]==first_org
+
+
+def test_global_ai_model_mutations_require_named_operator_and_emit_audit(client,monkeypatch):
+    register(client,"finance-control-operator@example.com")
+    with connect() as conn:
+        operator_id=conn.execute("SELECT id FROM users WHERE email='finance-control-operator@example.com'").fetchone()["id"]
+    monkeypatch.setenv("MIFOUNDERS_FINANCE_ADMIN_KEY","z"*48)
+    monkeypatch.delenv("MIFOUNDERS_FINANCE_ADMIN_USER_ID",raising=False)
+    headers={"X-Mifounders-Finance-Admin":"z"*48}
+    blocked=client.post("/api/admin/ai/models",json={"provider":"test-provider","model_name":"test-model"},headers=headers)
+    assert blocked.status_code==503
+    with connect() as conn:
+        assert conn.execute("SELECT COUNT(*) AS n FROM model_catalog WHERE provider='test-provider' AND model_name='test-model'").fetchone()["n"]==0
+    monkeypatch.setenv("MIFOUNDERS_FINANCE_ADMIN_USER_ID",operator_id)
+    created=client.post("/api/admin/ai/models",json={"provider":"test-provider","model_name":"test-model"},headers=headers)
+    assert created.status_code==200,created.text
+    with connect() as conn:
+        event=conn.execute("SELECT actor_id,event_type,details FROM audit_events WHERE event_type='finance.ai_model_registered' ORDER BY created_at DESC LIMIT 1").fetchone()
+    assert event is not None and event["actor_id"]==operator_id
+    assert event["event_type"]=="finance.ai_model_registered"
+    assert created.json()["status"]=="disabled"
