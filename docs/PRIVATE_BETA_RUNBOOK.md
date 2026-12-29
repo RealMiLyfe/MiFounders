@@ -7,7 +7,7 @@
 Do not invite participants until all applicable gates have named owners, test evidence, and approval:
 
 - [ ] PostgreSQL 0001–0012 clean install and supported upgrade (0012 adds a partial unique expression index and is SQLite-verified only), least-privilege app role, transaction/rollback/concurrency tests.
-- [ ] CI run on the actual repository; reproducible build/deploy/rollback on an isolated staging environment.
+- [x] GitHub Actions validation on the actual repository: SQLite, controlled Chromium/local-SMTP, PostgreSQL 17, staging Compose contract, application/worker Docker build, staging preflight, and pinned dependency audit passed on the reconciled integration candidate. Re-run against every exact release candidate. Reproducible deployment/rollback on an isolated staging environment remains open.
 - [ ] HTTPS, trusted proxy/header configuration, secure cookies, CSP, same-origin checks, SMTP sandbox, recovery and invitation links validated in staging.
 - [ ] Independent security/privacy review. No open critical/high findings. Document data classes, retention/deletion, incident response, support contact, and vulnerability disclosure.
 - [ ] Backup/PITR configured and a restore drill passed. Metrics/alerts, redacted logs, access review, and an operator kill/rollback path are in place.
@@ -24,11 +24,15 @@ Do not invite participants until all applicable gates have named owners, test ev
 5. On a suspected security incident: disable beta access/affected features, preserve restricted evidence, notify the named incident owner, follow the approved response procedure, and do not improvise public communications.
 6. Stop/go decision must be recorded with evidence. No public links, broad invitations, or marketing claims are authorized by this runbook.
 
-## Current local evidence and limitations
+## Current evidence and limitations
 
-- 58 SQLite API tests pass locally (one upstream deprecation warning), including concurrent invitation create/accept/revoke races, expired-invite reissue, the viewer read-only matrix, audited workspace rename, migration idempotency with the pending-invitation unique index, export secret/tenant scanning, and the generic 500 body. SQLite upgrade smoke passes through 0012. The scripted Chromium/local-SMTP smoke could not run here because the `playwright` Python module is absent. Manual checks in a real Chromium browser covered the new detail views, task/project edit, project status history, 390 px layout and Escape handling with zero console errors; that is not a substitute for the scripted suite or an accessibility review.
-- Controlled Chromium/local-SMTP smoke covers account flows, planning, workflow approvals, business/task, project/SOP, sales, workspace search/export, session controls, governance, invitation, and self-leave flows. SMTP is a local capture sink only.
-- Workspace JSON export exists; complete account/workspace deletion, retention schedules, and the operational data-subject request process remain open.
-- PostgreSQL migration/test validation for 0005–0012, actual CI, staging deployment, production SMTP, accessibility audit, security review, operations drills, and cohort support are not completed. No browser was available for this run, so the accessibility and keyboard changes were reviewed by reading the markup and scripts, not by observation.
+- The reconciled application integration candidate passed the full GitHub Actions matrix: SQLite suite, controlled Chromium browser journey with local SMTP capture, PostgreSQL 17 integration suite, staging Compose contract, and application/worker Docker build.
+- The staging security workflow passed fail-closed preflight tests and the pinned dependency audit.
+- The integration PR was merged into `main`. The CI evidence applies to the tested integration candidate; rerun the full matrix on the exact commit selected for any staging release.
+- No staging service has been deployed. There is no verified public HTTPS origin, production SMTP delivery, managed secrets configuration, backup/PITR configuration, or rollback rehearsal.
+- No independent security/privacy review, specialist accessibility sign-off, load/resilience test, or restore drill has been completed.
+- Complete account/workspace deletion and end-to-end retention/deletion propagation remain open. Legal hold and retention visibility controls do not establish that all deletion obligations are met.
+- Paid AI provider execution, Arena AI, live Whop checkout/payout/refund actions, external publishing, and CRM outreach remain disabled. CI does not authorize external side effects.
+- No beta cohort, named support rotation, incident contact, beta terms/privacy notice approval, or founder go decision exists.
 
 **Go/no-go: NO-GO** until required gates are closed by an authorized operator and the exact candidate artifact has been validated.
