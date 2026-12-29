@@ -1633,7 +1633,7 @@ def test_subscription_ai_allowance_is_period_expiring_and_idempotent(client,monk
         balance=conn.execute("SELECT balance_units FROM ai_credit_accounts WHERE workspace_id=? AND user_id=?",(workspace_id,user_id)).fetchone()["balance_units"]
     assert balance==7500 and len(lots)==1
     assert lots[0]["source_type"]=="subscription_allowance" and lots[0]["source_id"]=="mem_allowance"
-    assert lots[0]["granted_units"]==7500 and lots[0]["remaining_units"]==7500 and lots[0]["expires_at"]==period_end
+    assert lots[0]["granted_units"]==7500 and lots[0]["remaining_units"]==7500 and lots[0]["expires_at"]==period_end.replace("Z","+00:00")
     assert lots[0]["source_order_id"]==order_id and lots[0]["source_period_start"]==period_start
     main_module.verify_whop_webhook=lambda raw,headers: {"id":"msg_allowance_membership_update","type":"membership.updated","data":membership}
     assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":"msg_allowance_membership_update"}).json()["outcome"]=="processed"
