@@ -488,6 +488,7 @@ def main():
             page.locator("#agent-spec-form [name=instructions]").fill("State assumptions\nNever claim execution.")
             page.locator("#agent-spec-form [name=model_selection]").fill("unassigned")
             page.locator("#agent-spec-form button[type=submit]").click()
+            page.reload()
             page.get_by_role("heading", name="QA Planning Role").wait_for()
             spec_state=page.evaluate("fetch(`/api/workspaces/${document.querySelector('#workspace-select').value}/agent-specifications`).then(r => r.json())")
             qa_spec=next(x for x in spec_state if x["name"]=="QA Planning Role")
