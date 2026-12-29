@@ -451,7 +451,7 @@ def test_migrations_are_versioned(client):
     from app.db import connect, many, DATABASE_URL
     with connect() as db:
         versions=many(db,'SELECT version FROM schema_migrations ORDER BY version')
-        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps','0023_whop_payout_fee_and_net_fields','0024_whop_withdrawal_fee_type','0025_whop_payout_workspace_allocations','0026_ai_credit_usage_reservations','0027_verified_provider_model_ids_and_prices','0028_current_anthropic_model_aliases','0029_ai_agent_model_outputs','0030_ai_credit_lots_and_expiry','0031_agent_worker_heartbeats','0032_monetization_revenue_events','0033_current_provider_catalog_refresh','0034_correct_openai_standard_model_and_price','0035_agent_capability_matrix','0036_agent_job_delegation','0037_daily_retention_lease','0038_workspace_retention_holds','0039_marketing_campaign_lifecycle','0040_workspace_teams','0041_venture_validation_assessments','0042_business_operating_blueprints','0043_sop_publication_approvals','0044_venture_experiments_and_stage_gates','0045_sales_growth_pipeline_activity','0046_automation_workflow_builder','0047_automation_trigger_outbox','0048_ai_model_privacy_approvals','0049_whop_resolution_cases']
+        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps','0023_whop_payout_fee_and_net_fields','0024_whop_withdrawal_fee_type','0025_whop_payout_workspace_allocations','0026_ai_credit_usage_reservations','0027_verified_provider_model_ids_and_prices','0028_current_anthropic_model_aliases','0029_ai_agent_model_outputs','0030_ai_credit_lots_and_expiry','0031_agent_worker_heartbeats','0032_monetization_revenue_events','0033_current_provider_catalog_refresh','0034_correct_openai_standard_model_and_price','0035_agent_capability_matrix','0036_agent_job_delegation','0037_daily_retention_lease','0038_workspace_retention_holds','0039_marketing_campaign_lifecycle','0040_workspace_teams','0041_venture_validation_assessments','0042_business_operating_blueprints','0043_sop_publication_approvals','0044_venture_experiments_and_stage_gates','0045_sales_growth_pipeline_activity','0046_automation_workflow_builder','0047_automation_trigger_outbox','0048_ai_model_privacy_approvals','0049_whop_resolution_cases','0050_whop_subscription_cancellation_state']
         if DATABASE_URL.startswith(("postgresql://", "postgres://")):
             table= db.execute("SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='auth_rate_limits'").fetchone()
         else:
@@ -1159,7 +1159,7 @@ def test_migrations_are_idempotent_and_add_pending_invitation_index(client):
         else:
             index_row=db.execute("SELECT name FROM sqlite_master WHERE type='index' AND name='uq_org_invitations_pending_email'").fetchone()
         assert index_row is not None
-        assert len(versions)==len(set(versions)) and versions[-1]=='0049_whop_resolution_cases'
+        assert len(versions)==len(set(versions)) and versions[-1]=='0050_whop_subscription_cancellation_state'
         organization_id=db.execute('SELECT organization_id FROM workspaces WHERE id=?',(workspace_id,)).fetchone()['organization_id']
         owner_id=db.execute("SELECT id FROM users WHERE email='founder@example.com'").fetchone()['id']
         stamp='2026-12-09T00:00:00+00:00'
@@ -3822,3 +3822,138 @@ def test_whop_customer_won_refund_is_processed_after_dispute_marked_order(client
     assert entitlement["status"] == "inactive"
     assert entry["status"] == "reversed"
     assert case["outcome"] == "customer_won" and case["refund"] == "merchant" and case["status"] == "closed"
+
+def test_whop_membership_cancel_at_period_end_event_preserves_access_until_deactivated(client, monkeypatch):
+    from app import main as main_module
+    registered = register(client, "membership-cancel-schedule@example.com")
+    workspace_id = registered["workspace_id"]
+    with connect() as conn:
+        user_id = conn.execute(
+            "SELECT id FROM users WHERE email='membership-cancel-schedule@example.com'"
+        ).fetchone()["id"]
+    order_id = str(uuid.uuid4())
+    with connect() as conn:
+        conn.execute(
+            "INSERT INTO billing_orders(id,workspace_id,user_id,order_type,product_key,amount_minor,currency,credit_units,status,idempotency_key,metadata_json,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,0,'USD',0,'checkout_created',?,'{}','2026-12-10','2026-12-10')",
+            (order_id, workspace_id, user_id, "subscription", "founder_monthly", "membership-cancel-schedule-order"),
+        )
+
+    def deliver(event):
+        monkeypatch.setattr(main_module, "verify_whop_webhook", lambda raw, headers: event)
+        response = client.post(
+            "/api/webhooks/whop", content=b"signed-test-event", headers={"webhook-id": event["id"]}
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["outcome"]
+
+    assert deliver({
+        "id": "msg_cancel_schedule_payment",
+        "type": "payment.succeeded",
+        "data": {
+            "id": "pay_cancel_schedule",
+            "amount": "20.00",
+            "currency": "usd",
+            "decimals": 2,
+            "membership_id": "mem_cancel_schedule",
+            "metadata": {"mifounders_order_id": order_id},
+        },
+    }) == "processed"
+    assert deliver({
+        "id": "msg_cancel_schedule_membership",
+        "type": "membership.activated",
+        "data": {
+            "id": "mem_cancel_schedule",
+            "status": "active",
+            "cancel_at_period_end": False,
+            "metadata": {"mifounders_order_id": order_id},
+            "created_at": "2026-12-10T00:00:00Z",
+        },
+    }) == "processed"
+    assert deliver({
+        "id": "msg_cancel_schedule_true",
+        "type": "membership.cancel_at_period_end_changed",
+        "data": {
+            "id": "mem_cancel_schedule",
+            "cancel_at_period_end": True,
+            "cancels_at": "2027-01-10T00:00:00Z",
+            "updated_at": "2026-12-12T00:00:00Z",
+        },
+    }) == "processed"
+    entitlement = client.get("/api/billing/entitlements", params={"workspace_id": workspace_id})
+    assert entitlement.status_code == 200
+    assert entitlement.json()[0]["status"] == "active"
+    assert entitlement.json()[0]["cancel_at_period_end"] in (1, True)
+    assert entitlement.json()[0]["cancels_at"] == "2027-01-10T00:00:00Z"
+
+    assert deliver({
+        "id": "msg_cancel_schedule_false",
+        "type": "membership.cancel_at_period_end_changed",
+        "data": {
+            "id": "mem_cancel_schedule",
+            "cancel_at_period_end": False,
+            "cancels_at": None,
+            "updated_at": "2026-12-13T00:00:00Z",
+        },
+    }) == "processed"
+    entitlement = client.get("/api/billing/entitlements", params={"workspace_id": workspace_id})
+    assert entitlement.json()[0]["status"] == "active"
+    assert entitlement.json()[0]["cancel_at_period_end"] in (0, False)
+    assert entitlement.json()[0]["cancels_at"] is None
+
+    assert deliver({
+        "id": "msg_cancel_schedule_deactivated",
+        "type": "membership.deactivated",
+        "data": {
+            "id": "mem_cancel_schedule",
+            "status": "cancelled",
+            "metadata": {"mifounders_order_id": order_id},
+            "updated_at": "2026-12-14T00:00:00Z",
+        },
+    }) == "processed"
+    entitlement = client.get("/api/billing/entitlements", params={"workspace_id": workspace_id})
+    assert entitlement.json()[0]["status"] == "inactive"
+    assert entitlement.json()[0]["cancel_at_period_end"] in (0, False)
+
+
+def test_whop_payment_canceled_marks_unpaid_checkout_failed(client, monkeypatch):
+    from app import main as main_module
+    registered = register(client, "payment-canceled@example.com")
+    workspace_id = registered["workspace_id"]
+    with connect() as conn:
+        user_id = conn.execute(
+            "SELECT id FROM users WHERE email='payment-canceled@example.com'"
+        ).fetchone()["id"]
+    order_id = str(uuid.uuid4())
+    with connect() as conn:
+        conn.execute(
+            "INSERT INTO billing_orders(id,workspace_id,user_id,order_type,product_key,amount_minor,currency,credit_units,status,idempotency_key,metadata_json,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,0,'USD',0,'checkout_created',?,'{}','2026-12-10','2026-12-10')",
+            (order_id, workspace_id, user_id, "service", "founder_match", "payment-canceled-order"),
+        )
+
+    event = {
+        "id": "msg_payment_canceled",
+        "type": "payment.canceled",
+        "data": {
+            "id": "pay_canceled",
+            "status": "canceled",
+            "metadata": {"mifounders_order_id": order_id},
+        },
+    }
+    monkeypatch.setattr(main_module, "verify_whop_webhook", lambda raw, headers: event)
+    response = client.post(
+        "/api/webhooks/whop", content=b"signed-test-event", headers={"webhook-id": event["id"]}
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["outcome"] == "processed"
+    with connect() as conn:
+        order = conn.execute(
+            "SELECT status,failure_code FROM billing_orders WHERE id=?", (order_id,)
+        ).fetchone()
+        journal_count = conn.execute(
+            "SELECT COUNT(*) AS n FROM finance_journal_entries WHERE source_id=?", (order_id,)
+        ).fetchone()["n"]
+    assert order["status"] == "failed"
+    assert order["failure_code"] == "payment_canceled"
+    assert journal_count == 0

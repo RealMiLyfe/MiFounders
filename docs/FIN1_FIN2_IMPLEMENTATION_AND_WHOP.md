@@ -137,3 +137,9 @@ The sandbox adapter now defaults to Whop's current documented API version date, 
 The current Whop webhook contract includes `resolution_center_case.decided` with `outcome` (`customer_won`, `merchant_won`, `withdrawn`) and an independent `refund` value (`none`, `merchant`, `platform`). Wave 41 adds migration `0049_whop_resolution_cases.sql` to persist case state without storing buyer PII, restores a suspended subscription entitlement only when the merchant wins or the case is withdrawn and the refund is `none` or `platform`, and keeps customer-won/merchant-refund cases disputed until the refund event posts the ledger reversal. Refund processing now accepts an order in `disputed` status so a refund arriving after a case-open event is not incorrectly forced into reconciliation.
 
 Mocked regression tests cover merchant-win restoration and customer-win refund-after-dispute ordering. This is not a live Whop sandbox acceptance; webhook subscription configuration, real delivery ordering, provider secret rotation and settlement reconciliation remain open.
+
+## Scheduled subscription cancellation and canceled payment events
+
+Wave 42 adds migration `0050_whop_subscription_cancellation_state.sql` and handles Whop's `membership.cancel_at_period_end_changed` event. The scheduled-cancellation flag and `cancels_at` date are exposed with workspace-scoped entitlement reads; a scheduled cancellation does **not** revoke access early. Entitlements remain active until the membership is actually deactivated or otherwise becomes ineligible. The flag is cleared on deactivation/cancellation.
+
+The `payment.canceled` event now marks only unpaid checkout orders as failed with a stable `payment_canceled` reason; it does not create revenue or a ledger entry. Mocked tests cover schedule-on/schedule-off/deactivation and canceled checkout behavior. No Whop network call or live payment is made.
