@@ -216,6 +216,8 @@ def main():
             after=page.evaluate("fetch(`/api/tasks?workspace_id=${document.querySelector('#workspace-select').value}`).then(r => r.json())")
             assert len(after)==5
             page.locator('[data-division="legal-governance"]').click()
+            page.locator('#mf-governance-hero').get_by_text('Make every important decision reviewable.').wait_for()
+            assert page.locator('.mf-governance-metrics .stat').count()==4
             page.get_by_text("Bound to a planned workflow payload · approval never executes it.").wait_for()
             page.get_by_text("A different owner/admin must review this request.").wait_for()
             page.get_by_text("Legal holds & data retention").wait_for()
