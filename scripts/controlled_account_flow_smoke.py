@@ -283,6 +283,8 @@ def main():
             page.locator('#finance-dashboard-root').wait_for()
             print("PASS: Financial Command renders the branded verified-ledger workspace and refresh control")
             page.locator('[data-division="people-teams"]').click()
+            page.locator('#mf-people-teams-hero').get_by_text('Give every team a clear place in the plan.').wait_for()
+            assert page.locator('.mf-people-metrics .stat').count()==4
             team_form=page.locator('#mf-team-create-form')
             try:
                 team_form.wait_for(timeout=10000)
