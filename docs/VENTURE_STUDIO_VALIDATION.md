@@ -1,26 +1,29 @@
-# Venture Studio — Structured Opportunity Validation
+# Venture Studio — Validation, Experiments and Stage Gates
 
-## Scope
-Venture Studio now provides a structured validation brief attached to the existing workspace business record. It does not create a second venture registry or replace Business Builder, Sales & Growth, Operations Center, or the division workflow catalog.
+## Workspace flow
+Venture Studio extends the existing business record and validation assessment. It does not create a second venture registry.
 
-## Assessment fields
-- Customer problem and target customer
-- Proposed solution and value proposition
-- Alternatives and competitors
-- Evidence collected by the workspace team
-- Assumptions and risks
-- Next validation experiment and success metric
-- Current planning decision: explore, validate, build, hold, or stop
+1. Record the customer problem, target customer, proposed solution, value proposition, alternatives, evidence summary, assumptions and risks.
+2. Design experiments with a hypothesis, method, success criteria, owner and due date.
+3. Record the result and outcome after the team performs the experiment.
+4. Request an internal business-stage transition with a written rationale.
+5. A separate workspace owner/admin reviews the linked approval. The requester cannot approve their own request.
 
-The decision is a planning label, not an approval, funding authorization, launch command, or investment recommendation.
+## Stage transitions
+- Idea → Validating or Paused
+- Validating → Building or Paused
+- Building → Launched or Paused
+- Paused → Validating or Building
+- Launched → no further transition in this workflow
 
-## Data and controls
-- Migration 0041 adds one workspace-scoped assessment per existing business record.
-- Existing workspace membership checks protect reads; owner/admin checks protect writes.
-- Create/update operations append audit events.
-- Assessment records are included in workspace exports.
-- No external research feed, web scraping, market-data claim, AI execution, or third-party integration is connected.
-- No sensitive personal data should be entered into the free-text fields.
+The transition updates only the internal business stage after approval. It does not authorize spending, public launch, external outreach, hiring, or operational execution.
 
-## Explicit non-goals
-This wave does not implement market sizing, verified competitor intelligence, legal review, financial forecasts, investor readiness certification, customer outreach, payments, or experiment execution. The existing opportunity-validation agent workflow remains a planning scaffold; agent execution stays disabled.
+## Evidence and controls
+- Evidence is entered by the workspace team and is not independently verified.
+- Pending stage-gate review locks the associated assessment and experiments.
+- Experiment updates and stage-gate requests are audited.
+- Experiments and stage-gate history are included in workspace exports.
+- Owner/admin access is required to create and update experiment records.
+
+## Boundaries
+This is a planning and evidence workspace, not market research, a financial forecast, investment advice, legal certification, or an automated launch decision. Do not put sensitive personal information in free-text fields.
