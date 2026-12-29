@@ -79,12 +79,17 @@ def db(monkeypatch):
     conn.executescript((ROOT / "migrations/0030_ai_credit_lots_and_expiry.sql").read_text())
     conn.executescript((ROOT / "migrations/0033_current_provider_catalog_refresh.sql").read_text())
     conn.executescript((ROOT / "migrations/0034_correct_openai_standard_model_and_price.sql").read_text())
+    conn.executescript((ROOT / "migrations/0048_ai_model_privacy_approvals.sql").read_text())
     conn.execute("INSERT INTO organizations(id,name,created_at) VALUES('org','Org','2026-01-01')")
     conn.execute("INSERT INTO users(id,email,name,password_hash,created_at) VALUES('u','u@example.com','U','x','2026-01-01')")
     conn.execute("INSERT INTO workspaces(id,organization_id,name,created_at) VALUES('ws','org','Workspace','2026-01-01')")
     conn.execute("INSERT INTO ai_credit_accounts(id,workspace_id,user_id,balance_units,updated_at) VALUES('credit','ws','u',10000000,'2026-01-01')")
     conn.execute("INSERT INTO model_catalog(id,provider,model_name,model_tier,status,created_at) VALUES('m','litellm','planning-model','economy','enabled','2026-01-01')")
     conn.execute("INSERT INTO model_price_versions(id,model_id,input_micro_usd_per_million,output_micro_usd_per_million,cached_input_micro_usd_per_million,effective_from,created_at) VALUES('p','m',1000000,1000000,100000,'2020-01-01','2020-01-01')")
+    conn.execute(
+        "INSERT INTO ai_model_privacy_approvals(id,model_id,status,terms_url,terms_version,retention_policy,residency_region,training_use,subprocessors_reviewed,attribution_method,attribution_evidence_ref,approved_by,approved_at,created_at) "
+        "VALUES('privacy','m','approved','https://provider.example/terms','v1','30 days maximum','US','no_training',1,'provider_usage','provider-usage-evidence','u','2026-01-01','2026-01-01')"
+    )
     today = datetime.now(timezone.utc).date()
     conn.execute("INSERT INTO ai_cost_budgets(id,scope_type,scope_id,period_type,period_start,limit_micro_usd,updated_at) VALUES('w','workspace','ws','monthly',?,10000000,?)",(today.replace(day=1).isoformat(),today.isoformat()))
     conn.execute("INSERT INTO ai_cost_budgets(id,scope_type,scope_id,period_type,period_start,limit_micro_usd,updated_at) VALUES('g','platform','global','monthly',?,20000000,?)",(today.replace(day=1).isoformat(),today.isoformat()))
@@ -637,3 +642,41 @@ def test_credit_expiry_recognizes_existing_offset_timestamp_before_reservation(d
     assert (lot["remaining_units"], lot["status"]) == (0, "expired")
     assert db.execute("SELECT balance_units FROM ai_credit_accounts WHERE id='credit'").fetchone()[0] == 0
     assert db.execute("SELECT COUNT(*) FROM ai_credit_reservations WHERE request_id='legacy-offset-expiry-request'").fetchone()[0] == 0
+
+def test_planning_dispatch_requires_active_model_privacy_approval(monkeypatch, db):
+    configured(monkeypatch)
+    db.execute(
+        "UPDATE ai_model_privacy_approvals SET status='revoked',revoked_by='u',revoked_at='2026-01-02' WHERE id='privacy'"
+    )
+    db.commit()
+    with pytest.raises(gateway.GatewayUnavailable, match="privacy approval"):
+        gateway.generate_plan(
+            "Plan a local cleaning service", workspace_id="ws", user_id="u", idempotency_key="privacy-revoked-plan"
+        )
+    assert FakeClient.calls == []
+    assert db.execute(
+        "SELECT COUNT(*) FROM ai_model_requests WHERE idempotency_key='privacy-revoked-plan'"
+    ).fetchone()[0] == 0
+
+
+def test_agent_dispatch_requires_active_model_privacy_approval(monkeypatch, db):
+    configured(monkeypatch)
+    monkeypatch.setattr(agent_gateway, "connect", lambda: db)
+    db.execute(
+        "UPDATE ai_model_privacy_approvals SET status='revoked',revoked_by='u',revoked_at='2026-01-02' WHERE id='privacy'"
+    )
+    db.commit()
+    job = {
+        "id": "privacy-revoked-agent-job",
+        "workspace_id": "ws",
+        "requested_by": "u",
+        "agent_id": "chief-strategy",
+        "agent_version": "1.1.0",
+        "payload": {"arguments": {"objective": "Assess the customer segment and recommend validation steps.", "context": ""}},
+    }
+    with pytest.raises(gateway.GatewayUnavailable, match="privacy approval"):
+        agent_gateway.generate_agent_output(job)
+    assert FakeClient.calls == []
+    assert db.execute(
+        "SELECT COUNT(*) FROM ai_model_requests WHERE idempotency_key='agent-job:privacy-revoked-agent-job'"
+    ).fetchone()[0] == 0

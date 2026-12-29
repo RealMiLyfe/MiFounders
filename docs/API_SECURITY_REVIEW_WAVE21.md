@@ -101,3 +101,15 @@ Two previously unmapped mutation routes received additional evidence in this wav
 The inventory now contains all 176 current FastAPI routes and every route has at least one mapped test or controlled browser-smoke reference. The map includes 109 state-changing routes and 67 read/list/health/catalog/summary routes. The references resolve to 181 named regression tests across the app, planning, finance, worker, tool, revenue, Whop and staging test modules, plus the controlled browser account-flow smoke script.
 
 All 176 rows remain classified `tested_with_gaps`. This milestone means every route has a traceable test reference; it does not mean each route has exhaustive positive/negative branch coverage, independently reviewed SQL predicates, concurrency proof, accessibility acceptance or security certification. The Wave 28 validator is strengthened to fail CI if any route lacks a mapped test-evidence field, in addition to route/method/ID drift.
+
+## Runtime privacy approval enforcement for both provider dispatch paths
+
+Wave 37 adds defense-in-depth at the dispatch boundary. Both planning-preview dispatch and approved-agent model execution now call the shared `lock_model_for_dispatch` helper inside the same transaction that reserves budgets/credits and claims the idempotent dispatch. On PostgreSQL it locks the model catalog row first and the active approval row second, matching the model-first order used by price updates, approval supersession, enablement and revocation.
+
+The helper requires:
+- the configured model alias to match an enabled model-catalog entry;
+- a current model-specific approval with an HTTPS terms URL, terms version, retention policy, residency region and explicit training-use choice;
+- a positive subprocessor-review attestation;
+- `provider_usage` attribution and a non-empty evidence reference.
+
+This prevents a stale/incorrectly enabled catalog row from being enough to dispatch when the active privacy approval is missing or revoked. New planning and agent gateway tests prove a revoked approval blocks both paths before reservation and before any HTTP client call. It does not independently verify the provider's terms or prove that the stored evidence reference is accurate; those remain manual release gates. The provider kill switch remains off.

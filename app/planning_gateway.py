@@ -62,6 +62,40 @@ def _mark_unreconciled(request_id: str, code: str) -> None:
         hold_credits(conn, request_id=request_id, reason=code)
 
 
+def lock_model_for_dispatch(conn, model_id: str, expected_model_name: str) -> str:
+    """Lock and verify the model's active privacy/usage approval before any reservation."""
+    model_query = "SELECT id,model_name,status FROM model_catalog WHERE id=?"
+    if getattr(conn, "is_postgres", False):
+        model_query += " FOR UPDATE"
+    catalog = one(conn, model_query, (model_id,))
+    if not catalog or catalog["status"] != "enabled" or catalog["model_name"] != expected_model_name:
+        raise GatewayUnavailable("Configured LiteLLM alias must match an enabled MiFounders model catalog entry")
+
+    approval_query = """SELECT id,terms_url,terms_version,retention_policy,residency_region,
+        training_use,subprocessors_reviewed,attribution_method,attribution_evidence_ref
+        FROM ai_model_privacy_approvals
+        WHERE model_id=? AND status='approved'
+        ORDER BY approved_at DESC LIMIT 1"""
+    if getattr(conn, "is_postgres", False):
+        approval_query += " FOR UPDATE"
+    approval = one(conn, approval_query, (model_id,))
+    terms = urlsplit(approval["terms_url"]) if approval and approval["terms_url"] else None
+    valid_terms = bool(
+        terms and terms.scheme == "https" and terms.netloc
+        and not terms.username and not terms.password
+    )
+    if not approval or not valid_terms or not all((
+        approval["terms_version"].strip(),
+        approval["retention_policy"].strip(),
+        approval["residency_region"].strip(),
+        approval["attribution_evidence_ref"].strip(),
+    )) or approval["training_use"] not in {"no_training", "training_opt_in"} \
+       or approval["subprocessors_reviewed"] not in (1, True) \
+       or approval["attribution_method"] != "provider_usage":
+        raise GatewayUnavailable("An active model-specific privacy approval with provider-usage attribution is required")
+    return approval["id"]
+
+
 def _budget_ids(conn, workspace_id: str) -> list[str]:
     today = datetime.now(timezone.utc).date()
     daily = today.isoformat()
@@ -122,9 +156,7 @@ def generate_plan(objective: str, *, workspace_id: str, user_id: str, idempotenc
     request_id = None
     try:
         with connect() as conn:
-            catalog = one(conn, "SELECT id,model_name,status FROM model_catalog WHERE id=?", (config["model_id"],))
-            if not catalog or catalog["status"] != "enabled" or catalog["model_name"] != config["model"]:
-                raise GatewayUnavailable("Configured LiteLLM alias must match an enabled MiFounders model catalog entry")
+            lock_model_for_dispatch(conn, config["model_id"], config["model"])
             budget_ids = _budget_ids(conn, workspace_id)
             request_id = reserve_request(
                 conn, idempotency_key=idempotency_key, workspace_id=workspace_id, user_id=user_id,
