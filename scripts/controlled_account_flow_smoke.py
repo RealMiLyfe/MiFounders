@@ -320,8 +320,14 @@ def main():
             result_form.locator('button[type="submit"]').click()
             page.get_by_text('Experiment outcome and evidence saved.').wait_for()
             page.locator('[data-mf-venture-stage-gate]').locator('textarea[name="rationale"]').fill('Founder-entered evidence supports a structured validation phase.')
+            stage_gate_responses=[]
+            page.on("response",lambda response:stage_gate_responses.append({"url":response.url,"status":response.status}) if "/api/venture-assessments/" in response.url and "/stage-gates" in response.url else None)
             page.locator('[data-mf-venture-stage-gate] button[type="submit"]').click()
-            page.get_by_text('Stage gate submitted for independent review.').wait_for()
+            try:
+                page.get_by_text('Stage gate submitted for independent review.').wait_for(timeout=10000)
+            except Exception as exc:
+                diagnostic={"toast":page.locator("#toast").inner_text(),"stage_gate_form_count":page.locator("[data-mf-venture-stage-gate]").count(),"stage_gate_responses":stage_gate_responses,"venture_panel":page.locator("#mf-venture-studio-panel").inner_text()[:3500] if page.locator("#mf-venture-studio-panel").count() else None}
+                raise AssertionError(f"Venture stage-gate submission failed: {diagnostic}; page_errors={page_errors}; console={console_messages}") from exc
             venture_bundle=page.evaluate("fetch('/api/venture/assessments?workspace_id='+document.querySelector('#workspace-select').value).then(r=>r.json())")
             venture_assessment=next(x for x in venture_bundle if x['business_name']=='QA Service Venture')
             venture_stage_gate_approval_id=venture_assessment['stage_gate_requests'][0]['approval_id']
@@ -329,6 +335,41 @@ def main():
             assert venture_assessment['experiments'][0]['outcome']=='validated'
             assert venture_assessment['stage_gate_requests'][0]['status']=='pending'
             print("PASS: Venture Studio assessment, experiment evidence, and independent stage-gate request work without duplicate venture records")
+            page.locator('[data-division="sales-growth"]').click()
+            page.locator('[data-action="new-contact"]').click()
+            page.locator('#mf-name').fill('QA Sales Contact')
+            page.locator('#mf-email').fill('sales-contact@example.test')
+            page.locator('#mf-company').fill('QA Services')
+            page.locator('#mf-relationship').select_option('lead')
+            page.locator('#mf-notes').fill('Browser smoke contact; no message is sent.')
+            page.locator('#modal-submit').click()
+            page.get_by_text('QA Sales Contact',exact=True).first.wait_for()
+            page.locator('[data-action="new-opportunity"]').click()
+            page.locator('#mf-name').fill('QA Sales Opportunity')
+            page.locator('#mf-contact').select_option(label='QA Sales Contact')
+            page.locator('#mf-opp-stage').select_option('qualification')
+            page.locator('#mf-follow-up-date').fill('2027-02-20')
+            page.locator('#mf-next-step').fill('Send a written proposal')
+            page.locator('#mf-opp-notes').fill('Manual pipeline smoke; not a forecast.')
+            page.locator('#modal-submit').click()
+            page.get_by_text('QA Sales Opportunity',exact=True).first.wait_for()
+            page.locator('.mf-opportunity-details summary').first.click()
+            activity_form=page.locator('[data-opportunity-activity]').first
+            activity_form.locator('select[name="activity_type"]').select_option('call')
+            activity_form.locator('input[name="subject"]').fill('Discovery call')
+            activity_form.locator('textarea[name="body"]').fill('Recorded a discovery conversation; no call was placed by the application.')
+            activity_form.locator('button[type="submit"]').click()
+            page.get_by_text('Opportunity activity logged and audited.').wait_for()
+            page.locator('[data-opportunity-stage]').first.select_option('proposal')
+            wait_for(lambda: page.evaluate("(name)=>fetch('/api/opportunities?workspace_id='+document.querySelector('#workspace-select').value).then(r=>r.json()).then(rows=>rows.some(x=>x.name===name&&x.stage==='proposal'))",'QA Sales Opportunity'),"Sales & Growth opportunity stage update")
+            sales_pipeline=page.evaluate("fetch('/api/opportunities?workspace_id='+document.querySelector('#workspace-select').value).then(r=>r.json())")
+            sales_opportunity=next(x for x in sales_pipeline if x['name']=='QA Sales Opportunity')
+            assert sales_opportunity['follow_up_date']=='2027-02-20'
+            assert sales_opportunity['next_step']=='Send a written proposal'
+            assert sales_opportunity['activities'][0]['subject']=='Discovery call'
+            assert sales_opportunity['stage_history'][0]['to_stage']=='proposal'
+            assert sales_opportunity['stage_history'][1]['to_stage']=='qualification'
+            print("PASS: Sales & Growth records opportunity owner/follow-up context, activity history and pipeline stage changes without sending external messages")
             page.locator('[data-division="operations-center"]').click()
             page.locator('[data-action="new-task"]').first.click()
             page.locator('#mf-title').fill('QA assigned follow-up')
@@ -423,14 +464,15 @@ def main():
             page.locator('#mf-value').fill('1250.00')
             page.locator('#modal-submit').click()
             page.get_by_text('QA pilot engagement', exact=True).wait_for()
-            page.locator('[data-opportunity-stage]').select_option('proposal')
-            wait_for(lambda: page.locator('[data-opportunity-stage]').input_value()=='proposal', 'pipeline stage update')
+            pilot_card=page.locator('.mf-opportunity-card').filter(has_text='QA pilot engagement')
+            pilot_card.locator('[data-opportunity-stage]').select_option('proposal')
+            wait_for(lambda: pilot_card.locator('[data-opportunity-stage]').input_value()=='proposal', 'pipeline stage update')
             page.once("dialog", lambda dialog: dialog.accept())
-            page.locator('[data-contact-delete]').click()
+            page.locator('.record').filter(has_text='Casey QA Contact').locator('[data-contact-delete]').click()
             wait_for(lambda: 'Contact deleted. 1 opportunity record(s) kept without a contact.' in page.locator('#toast').inner_text(), 'contact deletion notice')
-            page.locator('.record').filter(has_text='QA pilot engagement').get_by_text('No linked contact').wait_for()
+            pilot_card.get_by_text('No linked contact').wait_for()
             page.once("dialog", lambda dialog: dialog.accept())
-            page.locator('[data-opportunity-delete]').click()
+            pilot_card.locator('[data-opportunity-delete]').click()
             wait_for(lambda: page.locator('.record').filter(has_text='QA pilot engagement').count()==0, 'opportunity record deletion')
             print("PASS: browser audited CRM delete controls; opportunity survives contact deletion unlinked and can be deleted separately")
             page.locator('[data-division="intelligence-analytics"]').click()
@@ -508,6 +550,7 @@ def main():
             page.locator(f'[data-invite-accept="{invitation[0]["id"]}"]').click()
             page.locator(".panel-title").filter(has_text="Team & access").wait_for()
             page.locator('[data-division="legal-governance"]').click()
+            wait_for(lambda: page.evaluate("fetch('/api/approvals?workspace_id='+document.querySelector('#workspace-select').value).then(r=>r.json()).then(rows=>rows.some(x=>x.action==='sop.publish'&&x.status==='pending')&&rows.some(x=>x.action==='venture.stage_gate'&&x.status==='pending'))"),"both pending SOP and Venture approvals visible to invited admin")
             approvals=page.evaluate("fetch('/api/approvals?workspace_id='+document.querySelector('#workspace-select').value).then(r=>r.json())")
             sop_approval=next((item for item in approvals if item.get('action')=='sop.publish' and item.get('status')=='pending'),None)
             assert sop_approval, approvals
