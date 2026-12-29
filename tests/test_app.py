@@ -2956,3 +2956,27 @@ def test_workspace_legal_hold_controls_are_audited_and_suspend_retention(client)
     audit_events=client.get('/api/audit',params={'workspace_id':owner['workspace_id']}).json()
     assert {'workspace.retention_hold_created','workspace.retention_hold_released'} <= {item['event_type'] for item in audit_events}
 
+
+
+
+def test_workspace_creation_requires_explicit_admin_organization_when_multiple(client):
+    from app.db import connect, one
+    registered=register(client,"multi-org-owner@example.com")
+    user_id=registered["user"]["id"] if "user" in registered else None
+    with connect() as db:
+        if not user_id:
+            user_id=one(db,"SELECT id FROM users WHERE email=?",("multi-org-owner@example.com",))["id"]
+        second_org="org-"+uuid.uuid4().hex
+        db.execute("INSERT INTO organizations(id,name,created_at) VALUES(?,?,?)",(second_org,"Second Organization","2026-12-26T00:00:00+00:00"))
+        db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,'admin')",(user_id,second_org))
+        first_org=one(db,"SELECT organization_id FROM memberships WHERE user_id=? AND organization_id<>?",(user_id,second_org))["organization_id"]
+    ambiguous=client.post("/api/workspaces",json={"name":"Ambiguous Workspace"})
+    assert ambiguous.status_code==422 and "organization_id is required" in ambiguous.text
+    created=client.post("/api/workspaces",json={"name":"Second Org Workspace","organization_id":second_org})
+    assert created.status_code==200 and created.json()["organization_id"]==second_org
+    with TestClient(app) as outsider:
+        register(outsider,"unrelated-org@example.com")
+        denied=outsider.post("/api/workspaces",json={"name":"Foreign Workspace","organization_id":second_org})
+        assert denied.status_code==404
+    legacy_single_org=client.post("/api/workspaces",json={"name":"Explicit First Org Workspace","organization_id":first_org})
+    assert legacy_single_org.status_code==200 and legacy_single_org.json()["organization_id"]==first_org
