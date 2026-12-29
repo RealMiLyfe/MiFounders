@@ -43,6 +43,10 @@ def main() -> int:
         if not route_id or count > 1
     ]
     expected_ids = [f"API-{index:03d}" for index in range(1, len(rows) + 1)]
+    missing_test_evidence = [
+        row.get("route_id", "") for row in rows
+        if not row.get("test_evidence", "").strip()
+    ]
 
     errors = []
     if duplicate_source:
@@ -57,6 +61,8 @@ def main() -> int:
         errors.append(f"empty or duplicate route IDs: {duplicate_ids}")
     if route_ids != expected_ids:
         errors.append("route IDs must be unique, contiguous, and ordered API-001 onward")
+    if missing_test_evidence:
+        errors.append(f"routes missing mapped test evidence: {missing_test_evidence}")
 
     if errors:
         print("API route inventory validation failed:")
@@ -64,7 +70,7 @@ def main() -> int:
             print(f"- {error}")
         return 1
 
-    print(f"API route inventory current: {len(source_routes)} routes, no duplicates or drift.")
+    print(f"API route inventory current: {len(source_routes)} routes; all routes have mapped test evidence.")
     return 0
 
 
