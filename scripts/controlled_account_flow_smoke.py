@@ -487,11 +487,12 @@ def main():
                 remaining_members=page.evaluate("fetch('/api/workspaces/' + document.querySelector('#workspace-select').value + '/members').then(r => r.json())")
                 return all(member["id"] != member_id for member in remaining_members)
             wait_for(member_absent_from_api,"removed member disappears from authoritative membership API")
+            wait_for(lambda: "Member access removed and audited." in page.locator("#toast").inner_text(), "member removal page refresh")
             page.remove_listener("dialog", accept_dialog)
             print("PASS: browser governance roster, audited role change/removal, workspace JSON export, and session rotation/revocation controls")
 
             page.locator('[data-division="ai-workforce"]').click()
-            page.wait_for_response(lambda response: response.url.endswith("/agent-specifications") and response.request.method=="GET")
+            page.locator("[data-spec-create]").wait_for()
             page.locator("[data-spec-create]").click()
             page.locator("#agent-spec-form").wait_for()
             page.locator("#agent-spec-form [name=name]").fill("QA Planning Role")
