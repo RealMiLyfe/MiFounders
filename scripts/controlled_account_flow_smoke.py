@@ -310,6 +310,8 @@ def main():
             assert "Workspace access: member" in page.locator("#mf-people-panel").inner_text(), "Team assignment must not change the member's workspace access role"
             print("PASS: People & Teams creates a functional team and assigns an existing workspace member without changing access roles")
             page.locator('[data-division="venture-studio"]').click()
+            page.locator('#mf-venture-hero').get_by_text('Build ventures on evidence, not assumptions.').wait_for()
+            assert page.locator('.mf-venture-metrics .stat').count()==4
             page.locator('[data-action="new-business"]').first.click()
             page.locator('#mf-name').fill('QA Service Venture')
             page.locator('#mf-stage').select_option('idea')
