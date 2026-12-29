@@ -497,11 +497,14 @@ def main():
             page.locator("#agent-spec-form [name=mission]").fill("Organize selected workspace context into an honest plan.")
             page.locator("#agent-spec-form [name=instructions]").fill("State assumptions\nNever claim execution.")
             page.locator("#agent-spec-form [name=model_selection]").fill("unassigned")
-            page.locator("#agent-spec-form button[type=submit]").click()
-            page.reload()
-            page.get_by_role("heading", name="QA Planning Role").wait_for()
+            with page.expect_response(lambda response: response.url.endswith("/agent-specifications") and response.request.method=="POST") as spec_response_info:
+                page.locator("#agent-spec-form button[type=submit]").click()
+            spec_response=spec_response_info.value
+            assert spec_response.status==201, spec_response.text()
             spec_state=page.evaluate("fetch(`/api/workspaces/${document.querySelector('#workspace-select').value}/agent-specifications`).then(r => r.json())")
             qa_spec=next(x for x in spec_state if x["name"]=="QA Planning Role")
+            page.reload()
+            page.locator(f'[data-spec-submit="{qa_spec["id"]}"]').wait_for()
             page.locator(f'[data-spec-submit="{qa_spec["id"]}"]').click()
             page.get_by_text("in_review", exact=True).wait_for()
             print("PASS: browser AI workforce creates and submits a versioned role draft; no model execution")
