@@ -330,7 +330,9 @@ class LoginIn(BaseModel): email: AccountEmail; password: str = Field(min_length=
 class PasswordResetRequestIn(BaseModel): email: AccountEmail
 class EmailActionTokenIn(BaseModel): token: str = Field(min_length=30, max_length=256)
 class PasswordResetIn(EmailActionTokenIn): password: str = Field(min_length=12, max_length=256)
-class WorkspaceIn(BaseModel): name: str = Field(min_length=2, max_length=100)
+class WorkspaceIn(BaseModel):
+    name: str = Field(min_length=2, max_length=100)
+    organization_id: Optional[str] = Field(default=None, min_length=1, max_length=100)
 class WorkspaceRenameIn(BaseModel): name: str = Field(min_length=2, max_length=100)
 class MembershipRoleIn(BaseModel): role: Literal["admin", "member", "viewer"]
 class OwnershipTransferIn(BaseModel): new_owner_id: str = Field(min_length=1, max_length=100)
@@ -1556,8 +1558,15 @@ def rename_workspace(workspace_id: str, body: WorkspaceRenameIn, user=Depends(ge
 @app.post("/api/workspaces")
 def create_workspace(body: WorkspaceIn, user=Depends(get_user)):
     with connect() as conn:
-        org = one(conn, "SELECT organization_id FROM memberships WHERE user_id=? AND role IN ('owner','admin') ORDER BY organization_id LIMIT 1", (user["id"],))
-        if not org: raise HTTPException(403, "An organization administrator is required")
+        if body.organization_id:
+            org = one(conn, "SELECT organization_id FROM memberships WHERE user_id=? AND organization_id=? AND role IN ('owner','admin')", (user["id"],body.organization_id))
+            if not org: raise HTTPException(404, "Organization not found")
+        else:
+            eligible = many(conn, "SELECT organization_id FROM memberships WHERE user_id=? AND role IN ('owner','admin') ORDER BY organization_id", (user["id"],))
+            if not eligible: raise HTTPException(403, "An organization administrator is required")
+            if len(eligible) != 1:
+                raise HTTPException(422, "organization_id is required when you administer more than one organization")
+            org = eligible[0]
         wid=uid(); conn.execute("INSERT INTO workspaces VALUES(?,?,?,?)", (wid,org["organization_id"],body.name.strip(),now()))
         audit(conn,user["id"],org["organization_id"],wid,"workspace.created",{"name":body.name})
         return {"id":wid,"name":body.name,"organization_id":org["organization_id"]}
