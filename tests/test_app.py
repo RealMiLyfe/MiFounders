@@ -2536,23 +2536,23 @@ def test_venture_experiments_are_scoped_audited_and_exported(client):
     })
     assert assessment.status_code==200, assessment.text
     assessment_id=assessment.json()["id"]
-    experiment=client.post(f"/api/venture-assessments/{assessment_id}/experiments",json={
+    experiment=client.post(f"/api/venture/assessments/{assessment_id}/experiments",json={
         "title":"Customer discovery interviews","hypothesis":"Owners identify coordination as a recurring pain.",
         "method":"Conduct five structured interviews.","success_criteria":"At least three owners independently confirm the problem.",
         "due_date":"2027-01-20"
     })
     assert experiment.status_code==201, experiment.text
     experiment_id=experiment.json()["id"]
-    updated=client.patch(f"/api/venture-experiments/{experiment_id}",json={"outcome":"validated","result_notes":"Four of five interviewees confirmed the problem."})
+    updated=client.patch(f"/api/venture/experiments/{experiment_id}",json={"outcome":"validated","result_notes":"Four of five interviewees confirmed the problem."})
     assert updated.status_code==200 and updated.json()["completed_at"]
-    assert client.post(f"/api/venture-assessments/{assessment_id}/experiments",json={"title":"Bad date","due_date":"20-01-2027"}).status_code==422
+    assert client.post(f"/api/venture/assessments/{assessment_id}/experiments",json={"title":"Bad date","due_date":"20-01-2027"}).status_code==422
     listed=client.get("/api/venture/assessments",params={"workspace_id":workspace_id})
     assert listed.status_code==200 and listed.json()[0]["business_name"]=="Northstar Product"
     assert listed.json()[0]["experiments"][0]["outcome"]=="validated"
     outsider=TestClient(app)
     try:
         register(outsider,"venture-outsider@example.com")
-        assert outsider.patch(f"/api/venture-experiments/{experiment_id}",json={"outcome":"invalidated"}).status_code==404
+        assert outsider.patch(f"/api/venture/experiments/{experiment_id}",json={"outcome":"invalidated"}).status_code==404
     finally:
         outsider.close()
     exported=client.get(f"/api/workspaces/{workspace_id}/export")
@@ -2575,14 +2575,14 @@ def test_venture_stage_gate_uses_existing_approval_and_requires_independent_revi
         "value_proposition":"A unified founder workspace.","evidence_summary":"Evidence notes supplied by the founder."
     }).json()
     assessment_id=assessment["id"]
-    assert client.post(f"/api/venture-assessments/{assessment_id}/stage-gates",json={"proposed_business_stage":"launched","rationale":"Skip validation"}).status_code==409
-    gate=client.post(f"/api/venture-assessments/{assessment_id}/stage-gates",json={"proposed_business_stage":"validating","rationale":"Discovery evidence supports a structured validation phase."})
+    assert client.post(f"/api/venture/assessments/{assessment_id}/stage-gates",json={"proposed_business_stage":"launched","rationale":"Skip validation"}).status_code==409
+    gate=client.post(f"/api/venture/assessments/{assessment_id}/stage-gates",json={"proposed_business_stage":"validating","rationale":"Discovery evidence supports a structured validation phase."})
     assert gate.status_code==201,gate.text
     approval_id=gate.json()["approval_id"]
     assert client.patch(f"/api/businesses/{business['id']}",json={"stage":"paused"}).status_code==409
     assert client.patch(f"/api/approvals/{approval_id}",json={"status":"approved"}).status_code==403
     assert client.put(f"/api/businesses/{business['id']}/venture-assessment",json={"evidence_summary":"Changed while pending"}).status_code==409
-    assert client.post(f"/api/venture-assessments/{assessment_id}/experiments",json={"title":"Blocked while pending"}).status_code==409
+    assert client.post(f"/api/venture/assessments/{assessment_id}/experiments",json={"title":"Blocked while pending"}).status_code==409
     with TestClient(app) as reviewer:
         register(reviewer,"venture-reviewer@example.com")
         reviewer_id=reviewer.get("/api/auth/me").json()["user"]["id"]
@@ -2606,7 +2606,7 @@ def test_rejected_venture_stage_gate_does_not_advance_business(client):
     organization_id=client.get("/api/auth/me").json()["workspaces"][0]["organization_id"]
     business=client.post("/api/businesses",json={"workspace_id":workspace_id,"name":"Rejected Gate Venture","stage":"idea"}).json()
     assessment=client.put(f"/api/businesses/{business['id']}/venture-assessment",json={"customer_problem":"Founder-entered problem hypothesis."}).json()
-    gate=client.post(f"/api/venture-assessments/{assessment['id']}/stage-gates",json={"proposed_business_stage":"validating","rationale":"Request validation review."}).json()
+    gate=client.post(f"/api/venture/assessments/{assessment['id']}/stage-gates",json={"proposed_business_stage":"validating","rationale":"Request validation review."}).json()
     with TestClient(app) as reviewer:
         register(reviewer,"venture-rejector@example.com")
         reviewer_id=reviewer.get("/api/auth/me").json()["user"]["id"]
