@@ -434,8 +434,8 @@ def main():
             page.locator('#mf-follow-up-date').fill('2027-03-10')
             page.locator('#mf-next-step').fill('Send a written pilot scope summary.')
             page.locator('#modal-submit').click()
-            page.get_by_text('QA pilot engagement', exact=True).wait_for()
-            opportunity_card=page.locator('.mf-opportunity-card').filter(has_text='QA pilot engagement')
+            opportunity_card=page.locator('.mf-opportunity-card').filter(has_text='QA pilot engagement').first
+            opportunity_card.wait_for()
             assert 'Follow-up: 2027-03-10' in opportunity_card.inner_text()
             assert 'Send a written pilot scope summary.' in opportunity_card.inner_text()
             opportunity_card.locator('.mf-opportunity-details summary').click()
