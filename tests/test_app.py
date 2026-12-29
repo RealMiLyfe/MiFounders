@@ -3176,3 +3176,64 @@ def test_postgres_privacy_revocation_serializes_against_model_enable(client, mon
         ).fetchone()
     assert final_model["status"] == "disabled"
     assert final_approval["status"] == "revoked"
+
+def test_internal_worker_routes_fail_closed_without_valid_shared_token(client, monkeypatch):
+    workspace_id = register(client)["workspace_id"]
+    parent, parent_agent, target_agent = _delegation_parent_and_target(client, workspace_id)
+    monkeypatch.setenv("MIFOUNDERS_WORKER_TOKEN", "w" * 48)
+    monkeypatch.setenv("MIFOUNDERS_WORKER_ID", "worker-auth-test")
+
+    routes = [
+        (
+            f"/internal/agent-jobs/{parent['id']}/delegate",
+            {
+                "workspace_id": workspace_id,
+                "target_agent_id": target_agent["id"],
+                "capability_id": "division.workflow.draft",
+                "action": "draft_division_workflow",
+                "data_scope": "workspace_summary",
+                "payload": {"objective": "Authentication negative test"},
+            },
+        ),
+        (f"/internal/agent-jobs/{parent['id']}/claim", {"workspace_id": workspace_id}),
+        (f"/internal/agent-jobs/{parent['id']}/complete", {"workspace_id": workspace_id, "result": {}}),
+        (f"/internal/agent-jobs/{parent['id']}/fail", {"workspace_id": workspace_id, "error_code": "test_failure"}),
+    ]
+    for path, payload in routes:
+        missing = client.post(path, json=payload)
+        assert missing.status_code == 401, (path, missing.text)
+        wrong = client.post(
+            path,
+            headers={"X-MiFounders-Worker-Token": "x" * 48},
+            json=payload,
+        )
+        assert wrong.status_code == 401, (path, wrong.text)
+
+    monkeypatch.delenv("MIFOUNDERS_WORKER_TOKEN")
+    unconfigured = client.post(
+        f"/internal/agent-jobs/{parent['id']}/claim",
+        headers={"X-MiFounders-Worker-Token": "w" * 48},
+        json={"workspace_id": workspace_id},
+    )
+    assert unconfigured.status_code == 503
+
+    monkeypatch.setenv("MIFOUNDERS_WORKER_TOKEN", "w" * 48)
+    monkeypatch.delenv("MIFOUNDERS_WORKER_ID")
+    missing_worker_id = client.post(
+        f"/internal/agent-jobs/{parent['id']}/claim",
+        headers={"X-MiFounders-Worker-Token": "w" * 48},
+        json={"workspace_id": workspace_id},
+    )
+    assert missing_worker_id.status_code == 503
+
+    with connect() as conn:
+        parent_row = conn.execute(
+            "SELECT status FROM agent_jobs WHERE workspace_id=? AND id=?",
+            (workspace_id, parent["id"]),
+        ).fetchone()
+        children = conn.execute(
+            "SELECT COUNT(*) AS n FROM agent_job_children WHERE workspace_id=? AND parent_job_id=?",
+            (workspace_id, parent["id"]),
+         ).fetchone()["n"]
+    assert parent_row["status"] == "running"
+    assert children == 0

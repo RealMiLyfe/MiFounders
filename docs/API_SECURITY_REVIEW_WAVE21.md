@@ -62,3 +62,10 @@ The 174-route Wave 17 inventory is now extended with API-175 and API-176. Existi
 ## Release boundary
 
 This review does not authorize a staging deployment, beta invitation, production release, payment movement, live provider dispatch or Arena AI execution. PRs remain draft and unmerged.
+
+
+## Internal worker endpoint authentication evidence
+
+The four internal worker routes (API-046 through API-049) declare `Depends(require_worker)`. The helper fails closed with 503 when the worker token is missing/too short or the configured worker ID is absent, and returns 401 for a missing or non-matching presented token using constant-time comparison. The new `test_internal_worker_routes_fail_closed_without_valid_shared_token` exercises missing and incorrect tokens against delegate/claim/complete/fail, then checks unconfigured-token and missing-worker-ID failures. It verifies no parent job state or child relation is changed by rejected requests.
+
+This adds negative authentication evidence, not a complete worker security certification. Secret-manager storage, rotation/revocation, worker identity lifecycle, network isolation, token exposure in logs and operational access review remain open.
