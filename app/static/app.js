@@ -215,15 +215,15 @@ document.addEventListener('submit',async event=>{
  try{
   if(createExperiment){
    const body={title:data.get('title'),hypothesis:data.get('hypothesis'),method:data.get('method'),success_criteria:data.get('success_criteria'),owner_user_id:data.get('owner_user_id')||null,due_date:data.get('due_date')||null};
-   await api('/venture-assessments/'+encodeURIComponent(createExperiment.dataset.mfVentureExperimentCreate)+'/experiments',{method:'POST',body:JSON.stringify(body)});
+   await api('/venture/assessments/'+encodeURIComponent(createExperiment.dataset.mfVentureExperimentCreate)+'/experiments',{method:'POST',body:JSON.stringify(body)});
    toast('Validation experiment added.');
   }else if(updateExperiment){
    const body={outcome:data.get('outcome'),result_notes:data.get('result_notes')};
-   await api('/venture-experiments/'+encodeURIComponent(updateExperiment.dataset.mfVentureExperimentUpdate),{method:'PATCH',body:JSON.stringify(body)});
+   await api('/venture/experiments/'+encodeURIComponent(updateExperiment.dataset.mfVentureExperimentUpdate),{method:'PATCH',body:JSON.stringify(body)});
    toast('Experiment outcome and evidence saved.');
   }else{
    const body={proposed_business_stage:data.get('proposed_business_stage'),rationale:data.get('rationale')};
-   await api('/venture-assessments/'+encodeURIComponent(stageGate.dataset.mfVentureStageGate)+'/stage-gates',{method:'POST',body:JSON.stringify(body)});
+   await api('/venture/assessments/'+encodeURIComponent(stageGate.dataset.mfVentureStageGate)+'/stage-gates',{method:'POST',body:JSON.stringify(body)});
    toast('Stage gate submitted for independent review.');
   }
   await loadPage();
