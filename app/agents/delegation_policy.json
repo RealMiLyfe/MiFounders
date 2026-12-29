@@ -1,0 +1,117 @@
+{
+  "schema_version": "1.0.0",
+  "max_depth": 3,
+  "max_children_per_parent": 4,
+  "agents": [
+    {
+      "agent_id": "chief-strategy",
+      "delegation_capability": "agent.delegate",
+      "allowed_targets": [
+        "venture-research",
+        "business-architect",
+        "finance",
+        "governance"
+      ]
+    },
+    {
+      "agent_id": "venture-research",
+      "delegation_capability": "agent.delegate",
+      "allowed_targets": [
+        "business-architect",
+        "marketing",
+        "finance"
+      ]
+    },
+    {
+      "agent_id": "business-architect",
+      "delegation_capability": "agent.delegate",
+      "allowed_targets": [
+        "venture-research",
+        "operations",
+        "marketing",
+        "finance"
+      ]
+    },
+    {
+      "agent_id": "finance",
+      "delegation_capability": "agent.delegate",
+      "allowed_targets": [
+        "business-intelligence",
+        "operations",
+        "governance"
+      ]
+    },
+    {
+      "agent_id": "marketing",
+      "delegation_capability": "agent.delegate",
+      "allowed_targets": [
+        "venture-research",
+        "sales",
+        "business-intelligence"
+      ]
+    },
+    {
+      "agent_id": "sales",
+      "delegation_capability": "agent.delegate",
+      "allowed_targets": [
+        "marketing",
+        "business-intelligence",
+        "finance"
+      ]
+    },
+    {
+      "agent_id": "operations",
+      "delegation_capability": "agent.delegate",
+      "allowed_targets": [
+        "automation-engineer",
+        "people",
+        "governance"
+      ]
+    },
+    {
+      "agent_id": "people",
+      "delegation_capability": "agent.delegate",
+      "allowed_targets": [
+        "governance",
+        "operations",
+        "business-intelligence"
+      ]
+    },
+    {
+      "agent_id": "ai-workforce-manager",
+      "delegation_capability": "agent.delegate",
+      "allowed_targets": [
+        "governance",
+        "automation-engineer",
+        "business-intelligence"
+      ]
+    },
+    {
+      "agent_id": "automation-engineer",
+      "delegation_capability": "agent.delegate",
+      "allowed_targets": [
+        "operations",
+        "governance",
+        "ai-workforce-manager"
+      ]
+    },
+    {
+      "agent_id": "governance",
+      "delegation_capability": "agent.delegate",
+      "allowed_targets": [
+        "finance",
+        "people",
+        "operations"
+      ]
+    },
+    {
+      "agent_id": "business-intelligence",
+      "delegation_capability": "agent.delegate",
+      "allowed_targets": [
+        "finance",
+        "venture-research",
+        "sales"
+      ]
+    }
+  ]
+}

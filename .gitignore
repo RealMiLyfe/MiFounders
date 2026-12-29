@@ -1,0 +1,18 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+.env
+.env.*
+!.env.example
+*.db
+*.sqlite3
+.coverage
+.DS_Store
+releases/*.zip
+releases/*.gitbundle
+releases/SHA256SUMS
+# Local LiteLLM Proxy secrets/configuration; commit only the redacted example template.
+litellm.config.yaml
+litellm.env
+litellm/.env

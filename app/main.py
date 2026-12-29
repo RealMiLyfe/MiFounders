@@ -13,16 +13,22 @@ from fastapi.staticfiles import StaticFiles
 from email_validator import validate_email, EmailNotValidError
 from pydantic import AfterValidator, BaseModel, Field
 from .db import connect, initialize, one, many
+from .data_retention import run_ephemeral_retention
 from .finance_ledger import LedgerError, create_account as create_finance_account, post_journal_entry, reverse_journal_entry, verify_audit_chain
+from .revenue_ledger import record_revenue_event
 from .divisions import DIVISIONS
 from .planning_gateway import GatewayUnavailable, generate_plan as generate_ai_plan, settings as planning_gateway_settings
 from .division_workflows import DIVISION_WORKFLOWS, WORKFLOW_BY_DIVISION
+from .automation_engine import enqueue_audit_event
 from .agent_runtime import prepare_job, RuntimePolicyError
+from .agent_delegation import delegate_job as create_delegated_job, list_child_jobs, DelegationError
+from .ai_credit_meter import grant_credit_lot, expire_credit_lots, reverse_purchased_credit_lots, revoke_subscription_allowances
 from .tool_executor import TOOLS as REGISTERED_TOOLS
 from .agent_job_store import (JobStoreError, create_job as persist_agent_job, get_job as read_agent_job,
     list_jobs as read_agent_jobs, list_job_events as read_agent_job_events,
     review_job as review_persisted_job, claim_job as claim_persisted_job,
-    complete_job as complete_persisted_job, fail_job as fail_persisted_job)
+    complete_job as complete_persisted_job, fail_job as fail_persisted_job,
+    list_worker_heartbeats, cancel_job as cancel_persisted_job)
 
 ROOT = Path(__file__).resolve().parent.parent
 AGENT_SPECS = json.loads((Path(__file__).parent / "agents" / "founding_agents.json").read_text(encoding="utf-8"))
@@ -219,7 +225,9 @@ def password_ok(password: str, stored: str) -> bool:
     except Exception: return False
 
 def audit(conn, user_id, org_id, workspace_id, event_type, details=None):
-    conn.execute("INSERT INTO audit_events VALUES(?,?,?,?,?,?,?)", (uid(), org_id, workspace_id, user_id, event_type, json.dumps(details or {}, separators=(",", ":")), now()))
+    event_id=uid(); stamp=now()
+    conn.execute("INSERT INTO audit_events VALUES(?,?,?,?,?,?,?)", (event_id, org_id, workspace_id, user_id, event_type, json.dumps(details or {}, separators=(",", ":")), stamp))
+    enqueue_audit_event(conn,event_id,workspace_id,event_type,stamp)
 
 def get_user(request: Request, authorization: Optional[str] = Header(default=None), mf_session: Optional[str] = Cookie(default=None), x_csrf_token: Optional[str] = Header(default=None)):
     cookie_auth = not (authorization and authorization.startswith("Bearer "))
@@ -322,11 +330,29 @@ class LoginIn(BaseModel): email: AccountEmail; password: str = Field(min_length=
 class PasswordResetRequestIn(BaseModel): email: AccountEmail
 class EmailActionTokenIn(BaseModel): token: str = Field(min_length=30, max_length=256)
 class PasswordResetIn(EmailActionTokenIn): password: str = Field(min_length=12, max_length=256)
-class WorkspaceIn(BaseModel): name: str = Field(min_length=2, max_length=100)
+class WorkspaceIn(BaseModel):
+    name: str = Field(min_length=2, max_length=100)
+    organization_id: Optional[str] = Field(default=None, min_length=1, max_length=100)
 class WorkspaceRenameIn(BaseModel): name: str = Field(min_length=2, max_length=100)
 class MembershipRoleIn(BaseModel): role: Literal["admin", "member", "viewer"]
 class OwnershipTransferIn(BaseModel): new_owner_id: str = Field(min_length=1, max_length=100)
 class InvitationIn(BaseModel): email: AccountEmail; role: Literal["admin", "member", "viewer"] = "member"
+class TeamCreateIn(BaseModel):
+    workspace_id: str
+    name: str = Field(min_length=2, max_length=100)
+    purpose: str = Field(default="", max_length=1000)
+class TeamUpdateIn(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=2, max_length=100)
+    purpose: Optional[str] = Field(default=None, max_length=1000)
+class TeamAssignmentIn(BaseModel):
+    user_id: str = Field(min_length=1, max_length=100)
+    assignment_title: str = Field(default="", max_length=120)
+    team_role: Literal["lead", "member", "observer"] = "member"
+    responsibilities: str = Field(default="", max_length=1500)
+class TeamAssignmentUpdateIn(BaseModel):
+    assignment_title: Optional[str] = Field(default=None, max_length=120)
+    team_role: Optional[Literal["lead", "member", "observer"]] = None
+    responsibilities: Optional[str] = Field(default=None, max_length=1500)
 class BusinessIn(BaseModel):
     workspace_id: str
     name: str = Field(min_length=2, max_length=140)
@@ -341,6 +367,49 @@ class BusinessUpdate(BaseModel):
     objective: Optional[str] = Field(default=None, max_length=2000)
     owner_user_id: Optional[str] = None
     target_date: Optional[str] = Field(default=None, max_length=10)
+class BusinessBlueprintIn(BaseModel):
+    customer_segments: str = Field(default="", max_length=3000)
+    channels: str = Field(default="", max_length=2000)
+    revenue_model: str = Field(default="", max_length=3000)
+    cost_drivers: str = Field(default="", max_length=3000)
+    key_activities: str = Field(default="", max_length=3000)
+    key_resources: str = Field(default="", max_length=3000)
+    delivery_model: str = Field(default="", max_length=3000)
+    dependencies: str = Field(default="", max_length=3000)
+    operating_objectives: str = Field(default="", max_length=3000)
+class VentureAssessmentIn(BaseModel):
+    title: str = Field(default="Opportunity validation", min_length=2, max_length=160)
+    customer_problem: str = Field(default="", max_length=3000)
+    target_customer: str = Field(default="", max_length=2000)
+    proposed_solution: str = Field(default="", max_length=3000)
+    value_proposition: str = Field(default="", max_length=2000)
+    alternatives: str = Field(default="", max_length=2000)
+    evidence_summary: str = Field(default="", max_length=4000)
+    assumptions: str = Field(default="", max_length=3000)
+    risks: str = Field(default="", max_length=3000)
+    experiment: str = Field(default="", max_length=3000)
+    success_metric: str = Field(default="", max_length=1000)
+    decision: Literal["explore","validate","build","hold","stop"] = "explore"
+class VentureExperimentIn(BaseModel):
+    title: str = Field(min_length=2, max_length=160)
+    hypothesis: str = Field(default="", max_length=1500)
+    method: str = Field(default="", max_length=2000)
+    success_criteria: str = Field(default="", max_length=1500)
+    owner_user_id: Optional[str] = None
+    due_date: Optional[str] = Field(default=None, max_length=10)
+class VentureExperimentUpdate(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=2, max_length=160)
+    hypothesis: Optional[str] = Field(default=None, max_length=1500)
+    method: Optional[str] = Field(default=None, max_length=2000)
+    success_criteria: Optional[str] = Field(default=None, max_length=1500)
+    result_notes: Optional[str] = Field(default=None, max_length=3000)
+    outcome: Optional[Literal["planned","in_progress","validated","invalidated","inconclusive"]] = None
+    owner_user_id: Optional[str] = None
+    due_date: Optional[str] = Field(default=None, max_length=10)
+class VentureStageGateIn(BaseModel):
+    proposed_business_stage: Literal["validating","building","launched","paused"]
+    rationale: str = Field(min_length=5, max_length=1000)
+
 class ContactIn(BaseModel):
     workspace_id: str
     name: str = Field(min_length=2, max_length=140)
@@ -357,7 +426,15 @@ class OpportunityIn(BaseModel):
     estimated_value_cents: Optional[int] = Field(default=None, ge=0, le=100000000000)
     currency: str = Field(default="USD", pattern=r"^[A-Z]{3}$")
     expected_close_date: Optional[str] = Field(default=None, max_length=10)
+    owner_user_id: Optional[str] = None
+    next_step: str = Field(default="", max_length=1000)
+    follow_up_date: Optional[str] = Field(default=None, max_length=10)
     notes: str = Field(default="", max_length=3000)
+class OpportunityActivityIn(BaseModel):
+    activity_type: Literal["note","call","meeting","email","follow_up"] = "note"
+    subject: str = Field(min_length=2, max_length=160)
+    body: str = Field(default="", max_length=4000)
+    occurred_at: Optional[str] = Field(default=None, max_length=35)
 class MilestoneIn(BaseModel):
     title: str = Field(min_length=2, max_length=160)
     due_date: Optional[str] = Field(default=None, max_length=10)
@@ -399,10 +476,14 @@ class ContactUpdate(BaseModel):
     relationship: Optional[Literal["lead","customer","partner","other"]] = None
     notes: Optional[str] = Field(default=None, max_length=3000)
 class OpportunityUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=2, max_length=160)
     contact_id: Optional[str] = None
     stage: Optional[Literal["qualification","proposal","negotiation","won","lost"]] = None
     estimated_value_cents: Optional[int] = Field(default=None, ge=0, le=100000000000)
     expected_close_date: Optional[str] = Field(default=None, max_length=10)
+    owner_user_id: Optional[str] = None
+    next_step: Optional[str] = Field(default=None, max_length=1000)
+    follow_up_date: Optional[str] = Field(default=None, max_length=10)
     notes: Optional[str] = Field(default=None, max_length=3000)
 class TaskIn(BaseModel):
     workspace_id: str
@@ -434,6 +515,54 @@ class DivisionWorkflowIn(BaseModel):
     workspace_id: str
     objective: str = Field(min_length=5, max_length=2000)
     inputs: dict = Field(default_factory=dict)
+
+class AutomationWorkflowIn(BaseModel):
+    workspace_id: str
+    name: str = Field(min_length=2, max_length=120)
+    description: str = Field(default="", max_length=1000)
+    trigger_type: Literal["manual","event","schedule"] = "manual"
+    trigger_config: dict = Field(default_factory=dict)
+    conditions: list[dict] = Field(default_factory=list, max_length=12)
+    actions: list[dict] = Field(min_length=1, max_length=12)
+
+class AutomationWorkflowRunIn(BaseModel):
+    workspace_id: str
+    inputs: dict = Field(default_factory=dict)
+
+class RetentionHoldCreateIn(BaseModel):
+    reason: str = Field(min_length=5,max_length=1000)
+    reference: Optional[str] = Field(default=None,max_length=200)
+    starts_at: Optional[str] = Field(default=None,max_length=40)
+    ends_at: Optional[str] = Field(default=None,max_length=40)
+
+class RetentionHoldReleaseIn(BaseModel):
+    release_note: str = Field(default="",max_length=500)
+
+class AutomationWorkflowReviewIn(BaseModel):
+    decision: Literal["approve","reject"]
+    notes: str = Field(default="", max_length=2000)
+
+class MarketingCampaignIn(BaseModel):
+    workspace_id: str
+    name: str = Field(min_length=2, max_length=160)
+    objective: str = Field(min_length=5, max_length=2000)
+    audience: str = Field(default="", max_length=1000)
+    channels: list[Literal["website","email","social","paid_ads","events","partner","other"]] = Field(default_factory=list, max_length=8)
+    content_draft: str = Field(default="", max_length=12000)
+    measurement_plan: str = Field(default="", max_length=3000)
+
+class MarketingCampaignUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=2, max_length=160)
+    objective: Optional[str] = Field(default=None, min_length=5, max_length=2000)
+    audience: Optional[str] = Field(default=None, max_length=1000)
+    channels: Optional[list[Literal["website","email","social","paid_ads","events","partner","other"]]] = Field(default=None, max_length=8)
+    content_draft: Optional[str] = Field(default=None, max_length=12000)
+    measurement_plan: Optional[str] = Field(default=None, max_length=3000)
+
+class MarketingCampaignReviewIn(BaseModel):
+    decision: Literal["approve","request_changes"]
+    notes: str = Field(default="", max_length=2000)
+
 class AgentJobReviewIn(BaseModel):
     workspace_id: str
     decision: Literal["approve", "reject"]
@@ -447,6 +576,17 @@ class WorkerCompleteIn(BaseModel):
 class WorkerFailIn(BaseModel):
     workspace_id: str
     error_code: str = Field(min_length=1, max_length=80)
+class AgentDelegateIn(BaseModel):
+    workspace_id: str
+    target_agent_id: str = Field(min_length=1, max_length=128)
+    capability_id: str = Field(min_length=1, max_length=128)
+    action: str = Field(min_length=1, max_length=128)
+    data_scope: str = Field(min_length=1, max_length=128)
+    payload: dict = Field(default_factory=dict)
+    required: bool = True
+class AgentJobCancelIn(BaseModel):
+    workspace_id: str
+    reason: str = Field(default="", max_length=500)
 class AgentToolJobIn(BaseModel):
     workspace_id: str
     agent_id: str
@@ -495,6 +635,10 @@ def readiness():
 
 @app.post("/api/auth/register")
 def register(body: RegisterIn, request: Request, response: Response, background_tasks: BackgroundTasks):
+    if os.getenv("MIFOUNDERS_BETA_INVITE_ONLY", "false").lower() == "true":
+        allowed_emails={value.strip().lower() for value in os.getenv("MIFOUNDERS_BETA_ALLOWED_EMAILS","").split(",") if value.strip()}
+        if body.email.strip().lower() not in allowed_emails:
+            raise HTTPException(403, "MiFounders beta access is invite-only")
     if os.getenv("MIFOUNDERS_REQUIRE_VERIFIED_EMAIL", "false").lower() == "true" and not email_delivery_configured():
         raise HTTPException(503, "Email verification is required but transactional email is not configured")
     user_id, org_id, workspace_id = uid(), uid(), uid()
@@ -543,6 +687,14 @@ def me(user=Depends(get_user)):
     with connect() as conn:
         workspaces = many(conn, "SELECT w.id,w.name,w.organization_id,m.role FROM workspaces w JOIN memberships m ON m.organization_id=w.organization_id WHERE m.user_id=? ORDER BY w.created_at", (user["id"],))
     return {"user":{k:user[k] for k in ("id","email","name","email_verified_at")},"csrf_token":user.get("_csrf_token"),"workspaces":workspaces,"email_delivery_configured":email_delivery_configured(),"require_email_verification":os.getenv("MIFOUNDERS_REQUIRE_VERIFIED_EMAIL","false").lower()=="true"}
+
+@app.get("/api/organizations")
+def list_my_organizations(user=Depends(get_user)):
+    """Return only organizations where the signed-in user can administer workspaces."""
+    with connect() as conn:
+        return many(conn,"""SELECT o.id,o.name,m.role FROM organizations o
+            JOIN memberships m ON m.organization_id=o.id
+            WHERE m.user_id=? AND m.role IN ('owner','admin') ORDER BY o.name,o.id""",(user["id"],))
 
 @app.post("/api/auth/verification/request", status_code=202)
 def request_verification(request: Request, background_tasks: BackgroundTasks, user=Depends(get_user)):
@@ -698,6 +850,373 @@ def create_division_workflow(division_id: str, body: DivisionWorkflowIn,
                "agent_id": agent["id"], "payload_sha256": job["payload_sha256"]})
         return {"job": job, "workflow": workflow, "execution_enabled": False}
 
+def _automation_scalar(value):
+    return value is None or isinstance(value,(str,int,float,bool))
+
+def _automation_normalize(body: AutomationWorkflowIn):
+    trigger_config=body.trigger_config
+    if body.trigger_type=="manual" and trigger_config:
+        raise HTTPException(422,"Manual triggers do not accept trigger configuration.")
+    if body.trigger_type=="event":
+        allowed_events={"task.created","business.created","opportunity.created","opportunity.stage_changed","project.created","marketing.campaign_submitted","sop.published","people.team_created"}
+        if set(trigger_config)!={"event_type"} or trigger_config.get("event_type") not in allowed_events:
+            raise HTTPException(422,"Choose a supported internal audit event trigger.")
+    if body.trigger_type=="schedule":
+        interval=trigger_config.get("interval_minutes")
+        if set(trigger_config)!={"interval_minutes"} or isinstance(interval,bool) or not isinstance(interval,int) or not 60<=interval<=10080:
+            raise HTTPException(422,"Schedule triggers require interval_minutes from 60 to 10080; schedules use UTC.")
+    conditions=[]
+    for item in body.conditions:
+        if set(item)!={"field","operator","value"}:
+            raise HTTPException(422,"Each condition must contain only field, operator and value.")
+        field=item.get("field")
+        if not isinstance(field,str) or not field.startswith("input.") or not field[6:].replace("_","").isalnum() or len(field)>80:
+            raise HTTPException(422,"Conditions may reference only simple input.field names.")
+        op=item.get("operator"); value=item.get("value")
+        if op not in {"equals","not_equals","contains","in"}:
+            raise HTTPException(422,"Unsupported condition operator.")
+        if op=="in":
+            if not isinstance(value,list) or not 1<=len(value)<=20 or not all(_automation_scalar(x) for x in value):
+                raise HTTPException(422,"The 'in' operator requires a list of up to 20 simple values.")
+        elif not _automation_scalar(value) or (isinstance(value,str) and len(value)>500):
+            raise HTTPException(422,"Condition values must be simple values of at most 500 characters.")
+        if op=="contains" and not isinstance(value,str):
+            raise HTTPException(422,"The 'contains' operator requires a text value.")
+        conditions.append({"field":field,"operator":op,"value":value})
+    actions=[]
+    valid_divisions={d["id"] for d in DIVISIONS}
+    for item in body.actions:
+        if not isinstance(item,dict):
+            raise HTTPException(422,"Each action must be a structured object.")
+        kind=item.get("type")
+        if kind=="draft_task":
+            if set(item)-{"type","title","description","division_id"}:
+                raise HTTPException(422,"Task draft actions contain unsupported fields.")
+            title=item.get("title"); description=item.get("description",""); division=item.get("division_id")
+            if not isinstance(title,str) or not 2<=len(title.strip())<=160 or not isinstance(description,str) or len(description)>2000 or division not in valid_divisions:
+                raise HTTPException(422,"Task draft action requires a title, optional description and valid division.")
+            actions.append({"type":kind,"title":title.strip(),"description":description,"division_id":division})
+        elif kind=="draft_agent_job":
+            if set(item)-{"type","objective","division_id"}:
+                raise HTTPException(422,"Agent job draft actions contain unsupported fields.")
+            objective=item.get("objective"); division=item.get("division_id")
+            if not isinstance(objective,str) or not 5<=len(objective.strip())<=2000 or division not in valid_divisions:
+                raise HTTPException(422,"Agent job draft action requires an objective and valid division.")
+            actions.append({"type":kind,"objective":objective.strip(),"division_id":division})
+        elif kind=="request_approval":
+            if set(item)-{"type","summary"}:
+                raise HTTPException(422,"Approval request actions contain unsupported fields.")
+            summary=item.get("summary")
+            if not isinstance(summary,str) or not 5<=len(summary.strip())<=1000:
+                raise HTTPException(422,"Approval request action requires a 5–1000 character summary.")
+            actions.append({"type":kind,"summary":summary.strip()})
+        else:
+            raise HTTPException(422,"Action type is not in the reviewed internal action catalog.")
+    content={"name":body.name.strip(),"description":body.description.strip(),"trigger_type":body.trigger_type,
+        "trigger_config":trigger_config,"conditions":conditions,"actions":actions,"approval_policy":"always"}
+    encoded=json.dumps(content,sort_keys=True,separators=(",",":"),ensure_ascii=False)
+    if len(encoded)>16000: raise HTTPException(422,"Workflow definition is too large.")
+    content["content_sha256"]=hashlib.sha256(encoded.encode()).hexdigest()
+    return content
+
+def _automation_version(row):
+    item=dict(row)
+    for field in ("trigger_config_json","conditions_json","actions_json"):
+        raw=item.pop(field)
+        item[field.removesuffix("_json")]=json.loads(raw)
+    return item
+
+@app.get("/api/automation/workflows")
+def list_automation_workflows(workspace_id:str,user=Depends(get_user)):
+    with connect() as conn:
+        member_workspace(conn,user["id"],workspace_id)
+        rows=many(conn,"""SELECT w.id,w.workspace_id,w.name,w.description,w.status,w.current_version,w.next_trigger_at,w.last_triggered_at,w.created_by,w.updated_by,w.created_at,w.updated_at,
+            v.id AS version_id,v.trigger_type,v.trigger_config_json,v.conditions_json,v.actions_json,v.approval_policy,v.content_sha256,v.state AS version_state,v.created_at AS version_created_at
+            FROM automation_workflows w JOIN automation_workflow_versions v ON v.workflow_id=w.id AND v.version=w.current_version
+            WHERE w.workspace_id=? ORDER BY w.updated_at DESC""",(workspace_id,))
+        return [_automation_version(row) for row in rows]
+
+@app.get("/api/automation/workflows/{workflow_id}/versions")
+def list_automation_workflow_versions(workflow_id:str,workspace_id:str,user=Depends(get_user)):
+    with connect() as conn:
+        member_workspace(conn,user["id"],workspace_id)
+        rows=many(conn,"""SELECT v.* FROM automation_workflow_versions v JOIN automation_workflows w ON w.id=v.workflow_id
+            WHERE w.id=? AND w.workspace_id=? ORDER BY v.version DESC""",(workflow_id,workspace_id))
+        return [_automation_version(row) for row in rows]
+
+@app.post("/api/automation/workflows",status_code=201)
+def create_automation_workflow(body:AutomationWorkflowIn,user=Depends(get_user)):
+    content=_automation_normalize(body)
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],body.workspace_id); owner_required(ws)
+        duplicate=one(conn,"SELECT id FROM automation_workflows WHERE workspace_id=? AND lower(name)=lower(?)",(body.workspace_id,content["name"]))
+        if duplicate: raise HTTPException(409,"A workflow with this name already exists in the workspace.")
+        workflow_id=uid(); version_id=uid(); stamp=now()
+        conn.execute("""INSERT INTO automation_workflows(id,workspace_id,name,description,status,current_version,created_by,updated_by,created_at,updated_at)
+            VALUES(?,?,?,?,'draft',1,?,?,?,?)""",(workflow_id,body.workspace_id,content["name"],content["description"],user["id"],user["id"],stamp,stamp))
+        conn.execute("""INSERT INTO automation_workflow_versions(id,workflow_id,version,trigger_type,trigger_config_json,conditions_json,actions_json,approval_policy,content_sha256,state,author_id,created_at,updated_at)
+            VALUES(?,?,1,?,?,?,?,?,?,'draft',?,?,?)""",(version_id,workflow_id,content["trigger_type"],json.dumps(content["trigger_config"],sort_keys=True),json.dumps(content["conditions"],sort_keys=True),json.dumps(content["actions"],sort_keys=True),content["approval_policy"],content["content_sha256"],user["id"],stamp,stamp))
+        audit(conn,user["id"],ws["organization_id"],body.workspace_id,"automation.workflow_created",{"workflow_id":workflow_id,"version":1,"content_sha256":content["content_sha256"]})
+        return {"id":workflow_id,"version_id":version_id,"version":1,"status":"draft","content_sha256":content["content_sha256"],"execution_enabled":False}
+
+@app.patch("/api/automation/workflows/{workflow_id}")
+def update_automation_workflow(workflow_id:str,body:AutomationWorkflowIn,user=Depends(get_user)):
+    content=_automation_normalize(body)
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],body.workspace_id); owner_required(ws)
+        workflow=one(conn,"SELECT * FROM automation_workflows WHERE id=? AND workspace_id=?",(workflow_id,body.workspace_id))
+        if not workflow: raise HTTPException(404,"Automation workflow not found")
+        version=one(conn,"SELECT * FROM automation_workflow_versions WHERE workflow_id=? AND version=?",(workflow_id,workflow["current_version"]))
+        if not version or version["state"]!="draft": raise HTTPException(409,"Only the current draft version can be edited; create a new version first.")
+        stamp=now()
+        conn.execute("""UPDATE automation_workflow_versions SET trigger_type=?,trigger_config_json=?,conditions_json=?,actions_json=?,approval_policy='always',content_sha256=?,updated_at=? WHERE id=? AND state='draft'""",
+            (content["trigger_type"],json.dumps(content["trigger_config"],sort_keys=True),json.dumps(content["conditions"],sort_keys=True),json.dumps(content["actions"],sort_keys=True),content["content_sha256"],stamp,version["id"]))
+        conn.execute("UPDATE automation_workflows SET name=?,description=?,updated_by=?,updated_at=? WHERE id=?",(content["name"],content["description"],user["id"],stamp,workflow_id))
+        audit(conn,user["id"],ws["organization_id"],body.workspace_id,"automation.workflow_updated",{"workflow_id":workflow_id,"version":workflow["current_version"],"content_sha256":content["content_sha256"]})
+        return {"id":workflow_id,"version":workflow["current_version"],"status":"draft","content_sha256":content["content_sha256"],"execution_enabled":False}
+
+@app.post("/api/automation/workflows/{workflow_id}/versions",status_code=201)
+def create_automation_workflow_version(workflow_id:str,body:AutomationWorkflowIn,user=Depends(get_user)):
+    content=_automation_normalize(body)
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],body.workspace_id); owner_required(ws)
+        workflow=one(conn,"SELECT * FROM automation_workflows WHERE id=? AND workspace_id=?",(workflow_id,body.workspace_id))
+        if not workflow: raise HTTPException(404,"Automation workflow not found")
+        current=one(conn,"SELECT state FROM automation_workflow_versions WHERE workflow_id=? AND version=?",(workflow_id,workflow["current_version"]))
+        if current and current["state"]=="draft": raise HTTPException(409,"Finish or publish the current draft before creating another version.")
+        version=int(workflow["current_version"])+1; version_id=uid(); stamp=now()
+        conn.execute("""INSERT INTO automation_workflow_versions(id,workflow_id,version,trigger_type,trigger_config_json,conditions_json,actions_json,approval_policy,content_sha256,state,author_id,created_at,updated_at)
+            VALUES(?,?,?,?,?,?,?,?,?,'draft',?,?,?)""",(version_id,workflow_id,version,content["trigger_type"],json.dumps(content["trigger_config"],sort_keys=True),json.dumps(content["conditions"],sort_keys=True),json.dumps(content["actions"],sort_keys=True),content["approval_policy"],content["content_sha256"],user["id"],stamp,stamp))
+        conn.execute("UPDATE automation_workflows SET name=?,description=?,status='draft',current_version=?,updated_by=?,updated_at=? WHERE id=?",(content["name"],content["description"],version,user["id"],stamp,workflow_id))
+        audit(conn,user["id"],ws["organization_id"],body.workspace_id,"automation.workflow_version_created",{"workflow_id":workflow_id,"version":version,"content_sha256":content["content_sha256"]})
+        return {"id":workflow_id,"version_id":version_id,"version":version,"status":"draft","content_sha256":content["content_sha256"],"execution_enabled":False}
+
+@app.post("/api/automation/workflows/{workflow_id}/publish")
+def publish_automation_workflow(workflow_id:str,workspace_id:str,user=Depends(get_user)):
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id); owner_required(ws)
+        workflow=one(conn,"SELECT * FROM automation_workflows WHERE id=? AND workspace_id=?",(workflow_id,workspace_id))
+        if not workflow: raise HTTPException(404,"Automation workflow not found")
+        version=one(conn,"SELECT * FROM automation_workflow_versions WHERE workflow_id=? AND version=?",(workflow_id,workflow["current_version"]))
+        if not version or version["state"]!="draft": raise HTTPException(409,"Only the current draft can be published.")
+        stamp=now()
+        conn.execute("UPDATE automation_workflow_versions SET state='superseded',updated_at=? WHERE workflow_id=? AND state='published'",(stamp,workflow_id))
+        changed=one(conn,"UPDATE automation_workflow_versions SET state='published',published_at=?,updated_at=? WHERE id=? AND state='draft' RETURNING id",(stamp,stamp,version["id"]))
+        if not changed: raise HTTPException(409,"Workflow version changed concurrently.")
+        next_trigger_at=None
+        if version["trigger_type"]=="schedule":
+            interval=json.loads(version["trigger_config_json"])["interval_minutes"]
+            next_trigger_at=(datetime.now(timezone.utc)+timedelta(minutes=interval)).isoformat()
+        conn.execute("UPDATE automation_workflows SET status='published',next_trigger_at=?,last_triggered_at=NULL,updated_by=?,updated_at=? WHERE id=?",(next_trigger_at,user["id"],stamp,workflow_id))
+        audit(conn,user["id"],ws["organization_id"],workspace_id,"automation.workflow_published",{"workflow_id":workflow_id,"version":workflow["current_version"],"content_sha256":version["content_sha256"]})
+        return {"id":workflow_id,"version":workflow["current_version"],"status":"published","execution_enabled":False}
+
+@app.post("/api/automation/workflows/{workflow_id}/runs",status_code=201)
+def create_automation_workflow_run(workflow_id:str,body:AutomationWorkflowRunIn,
+        idempotency_key:Optional[str]=Header(default=None,alias="Idempotency-Key"),user=Depends(get_user)):
+    if idempotency_key is not None and (not idempotency_key.strip() or len(idempotency_key)>200):
+        raise HTTPException(422,"Invalid idempotency key.")
+    encoded_inputs=json.dumps(body.inputs,sort_keys=True,separators=(",",":"),ensure_ascii=False)
+    if len(encoded_inputs)>8000: raise HTTPException(422,"Workflow run inputs are too large.")
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],body.workspace_id); editor_required(ws)
+        workflow=one(conn,"SELECT * FROM automation_workflows WHERE id=? AND workspace_id=?",(workflow_id,body.workspace_id))
+        if not workflow: raise HTTPException(404,"Automation workflow not found")
+        version=one(conn,"SELECT * FROM automation_workflow_versions WHERE workflow_id=? AND version=?",(workflow_id,workflow["current_version"]))
+        if not version or version["state"]!="published": raise HTTPException(409,"Publish a workflow version before starting a run.")
+        if version["trigger_type"]!="manual": raise HTTPException(409,"Only manual-trigger workflows can be started directly; this workflow is event/schedule driven.")
+        conditions=json.loads(version["conditions_json"]); actions=json.loads(version["actions_json"])
+        passed=True
+        for condition in conditions:
+            key=condition["field"][6:]; actual=body.inputs.get(key); expected=condition["value"]; op=condition["operator"]
+            if op=="equals": matched=actual==expected
+            elif op=="not_equals": matched=actual!=expected
+            elif op=="contains": matched=isinstance(actual,str) and expected in actual
+            else: matched=actual in expected if isinstance(expected,list) else False
+            if not matched: passed=False; break
+        snapshot={"workflow_id":workflow_id,"workflow_name":workflow["name"],"version":version["version"],
+            "workflow_content_sha256":version["content_sha256"],"trigger_type":"manual","trigger_config":{},
+            "conditions":conditions,"actions":actions,"approval_policy":"always"}
+        payload={"snapshot":snapshot,"inputs":body.inputs,"condition_matched":passed}
+        payload_json=json.dumps(payload,sort_keys=True,separators=(",",":"),ensure_ascii=False)
+        digest=hashlib.sha256(payload_json.encode()).hexdigest()
+        if idempotency_key:
+            existing=one(conn,"SELECT * FROM automation_workflow_runs WHERE workspace_id=? AND idempotency_key=?",(body.workspace_id,idempotency_key))
+            if existing:
+                if existing["payload_sha256"]!=digest: raise HTTPException(409,"Idempotency key was already used for a different workflow run.")
+                return {"id":existing["id"],"status":existing["status"],"payload_sha256":digest,"idempotent_replay":True,"execution_enabled":False}
+        run_id=uid(); stamp=now(); status="awaiting_approval" if passed else "skipped_condition"
+        conn.execute("""INSERT INTO automation_workflow_runs(id,workspace_id,workflow_id,workflow_version_id,requested_by,status,inputs_json,snapshot_json,payload_sha256,idempotency_key,created_at,updated_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",(run_id,body.workspace_id,workflow_id,version["id"],user["id"],status,encoded_inputs,json.dumps(snapshot,sort_keys=True),digest,idempotency_key,stamp,stamp))
+        audit(conn,user["id"],ws["organization_id"],body.workspace_id,"automation.workflow_run_created",{"run_id":run_id,"workflow_id":workflow_id,"version":version["version"],"status":status,"payload_sha256":digest})
+        return {"id":run_id,"status":status,"payload_sha256":digest,"approval_required":passed,"execution_enabled":False,
+            "note":"A matching run waits for independent approval. Approval records authorization only; it does not execute actions."}
+
+@app.get("/api/automation/runs")
+def list_automation_workflow_runs(workspace_id:str,user=Depends(get_user)):
+    with connect() as conn:
+        member_workspace(conn,user["id"],workspace_id)
+        rows=many(conn,"""SELECT r.id,r.workflow_id,w.name AS workflow_name,r.workflow_version_id,r.requested_by,r.status,r.inputs_json,r.snapshot_json,r.payload_sha256,r.reviewer_id,r.review_notes,r.reviewed_at,r.created_at,r.updated_at
+            FROM automation_workflow_runs r JOIN automation_workflows w ON w.id=r.workflow_id
+            WHERE r.workspace_id=? ORDER BY r.created_at DESC LIMIT 200""",(workspace_id,))
+        for row in rows:
+            row["inputs"]=json.loads(row.pop("inputs_json")); row["snapshot"]=json.loads(row.pop("snapshot_json"))
+        return rows
+
+@app.post("/api/automation/runs/{run_id}/review")
+def review_automation_workflow_run(run_id:str,body:AutomationWorkflowReviewIn,user=Depends(get_user)):
+    with connect() as conn:
+        run=one(conn,"SELECT * FROM automation_workflow_runs WHERE id=?",(run_id,))
+        if not run: raise HTTPException(404,"Automation workflow run not found")
+        ws=member_workspace(conn,user["id"],run["workspace_id"]); owner_required(ws)
+        if run["status"]!="awaiting_approval": raise HTTPException(409,"Workflow run is not awaiting approval.")
+        if run["requested_by"]==user["id"]: raise HTTPException(403,"The requester cannot approve their own workflow run.")
+        snapshot=json.loads(run["snapshot_json"]); digest=hashlib.sha256(json.dumps({"snapshot":snapshot,"inputs":json.loads(run["inputs_json"]),"condition_matched":True},sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest()
+        if digest!=run["payload_sha256"]: raise HTTPException(409,"Workflow run snapshot integrity check failed.")
+        decision="approved_not_executed" if body.decision=="approve" else "rejected"; stamp=now()
+        changed=one(conn,"UPDATE automation_workflow_runs SET status=?,reviewer_id=?,review_notes=?,reviewed_at=?,updated_at=? WHERE id=? AND status='awaiting_approval' RETURNING id",
+            (decision,user["id"],body.notes.strip(),stamp,stamp,run_id))
+        if not changed: raise HTTPException(409,"Workflow run changed concurrently.")
+        audit(conn,user["id"],ws["organization_id"],run["workspace_id"],"automation.workflow_run_reviewed",{"run_id":run_id,"decision":body.decision,"payload_sha256":run["payload_sha256"],"execution_enabled":False})
+        return {"id":run_id,"status":decision,"execution_enabled":False,"note":"Approval is recorded for the exact workflow snapshot. Actions remain unexecuted."}
+
+@app.get("/api/automation/events")
+def list_automation_event_outbox(workspace_id:str,user=Depends(get_user)):
+    with connect() as conn:
+        member_workspace(conn,user["id"],workspace_id)
+        return many(conn,"""SELECT id,audit_event_id,workflow_version_id,workflow_name,event_type,status,attempts,
+            available_at,lease_expires_at,last_error,created_at,processed_at
+            FROM automation_event_outbox WHERE workspace_id=? ORDER BY created_at DESC LIMIT 100""",(workspace_id,))
+
+@app.post("/api/automation/events/{outbox_id}/retry")
+def retry_automation_event(outbox_id:str,user=Depends(get_user)):
+    with connect() as conn:
+        row=one(conn,"SELECT * FROM automation_event_outbox WHERE id=?",(outbox_id,))
+        if not row: raise HTTPException(404,"Automation event not found")
+        ws=member_workspace(conn,user["id"],row["workspace_id"]); owner_required(ws)
+        if row["status"]!="dead_letter": raise HTTPException(409,"Only a dead-lettered automation event can be retried.")
+        stamp=now()
+        changed=one(conn,"""UPDATE automation_event_outbox SET status='pending',attempts=0,available_at=?,
+            claimed_by=NULL,lease_expires_at=NULL,last_error=NULL,processed_at=NULL
+            WHERE id=? AND status='dead_letter' RETURNING id""",(stamp,outbox_id))
+        if not changed: raise HTTPException(409,"Automation event state changed concurrently.")
+        audit(conn,user["id"],ws["organization_id"],row["workspace_id"],"automation.event_requeued",
+              {"outbox_id":outbox_id,"audit_event_id":row["audit_event_id"],"workflow_version_id":row["workflow_version_id"]})
+        return {"id":outbox_id,"status":"pending","execution_enabled":False,"note":"The original event snapshot was requeued; any resulting run still requires independent approval."}
+
+@app.post("/api/automation/runs/{run_id}/cancel")
+def cancel_automation_workflow_run(run_id:str,user=Depends(get_user)):
+    with connect() as conn:
+        run=one(conn,"SELECT * FROM automation_workflow_runs WHERE id=?",(run_id,))
+        if not run: raise HTTPException(404,"Automation workflow run not found")
+        ws=member_workspace(conn,user["id"],run["workspace_id"])
+        if run["requested_by"]!=user["id"] and ws["role"] not in {"owner","admin"}:
+            raise HTTPException(403,"Only the requester or an owner/admin can cancel this run.")
+        if run["status"]!="awaiting_approval": raise HTTPException(409,"Only a pending workflow run can be cancelled.")
+        stamp=now()
+        changed=one(conn,"UPDATE automation_workflow_runs SET status='cancelled',updated_at=? WHERE id=? AND status='awaiting_approval' RETURNING id",(stamp,run_id))
+        if not changed: raise HTTPException(409,"Workflow run changed concurrently.")
+        audit(conn,user["id"],ws["organization_id"],run["workspace_id"],"automation.workflow_run_cancelled",{"run_id":run_id,"payload_sha256":run["payload_sha256"]})
+        return {"id":run_id,"status":"cancelled","execution_enabled":False}
+
+@app.get("/api/admin/workers/health")
+def admin_worker_health(workspace_id: str, user=Depends(get_user)):
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id)
+        owner_required(ws)
+        rows=list_worker_heartbeats()
+        return {"workers":rows,"note":"Worker status is global process telemetry; job payloads and tenant data are not exposed."}
+
+
+def _retention_timestamp(value,field_name):
+    if not value: return None
+    try:
+        parsed=datetime.fromisoformat(value.replace("Z","+00:00"))
+    except (TypeError,ValueError):
+        raise HTTPException(422,f"{field_name} must be an ISO-8601 timestamp")
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise HTTPException(422,f"{field_name} must include a timezone")
+    return parsed.astimezone(timezone.utc).isoformat()
+
+@app.get("/api/workspaces/{workspace_id}/retention-holds")
+def list_workspace_retention_holds(workspace_id:str,user=Depends(get_user)):
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id); owner_required(ws)
+        rows=many(conn,"SELECT id,reason,reference,created_by,starts_at,ends_at,released_at,released_by,created_at FROM workspace_retention_holds WHERE workspace_id=? ORDER BY starts_at DESC,created_at DESC",(workspace_id,))
+        stamp=now()
+        for row in rows:
+            row["status"]="released" if row["released_at"] else ("scheduled" if row["starts_at"]>stamp else ("expired" if row["ends_at"] and row["ends_at"]<=stamp else "active"))
+        lease=one(conn,"SELECT last_completed_at FROM maintenance_leases WHERE lease_key='ephemeral-retention-daily'")
+        return {"items":rows,"last_daily_cleanup_at":lease["last_completed_at"] if lease else None,
+            "policy":{"expired_sessions":"deleted after expiry","email_action_tokens":"deleted after expiry; consumed tokens after 30 days",
+                "uncommitted_planning_previews":"deleted 30 days after expiry","ai_planning_usage_counters":"retained 90 days",
+                "audit_events":"not deleted by ephemeral cleanup","financial_ledger":"not deleted by ephemeral cleanup",
+                "business_and_operational_records":"not deleted by ephemeral cleanup","agent_job_history":"not deleted by ephemeral cleanup",
+                "legal_hold_effect":"all ephemeral cleanup is suspended for the workspace while a hold is active"}}
+
+@app.post("/api/workspaces/{workspace_id}/retention-holds",status_code=201)
+def create_workspace_retention_hold(workspace_id:str,body:RetentionHoldCreateIn,user=Depends(get_user)):
+    reason=body.reason.strip()
+    if len(reason)<5: raise HTTPException(422,"reason must contain at least five non-whitespace characters")
+    starts_at=_retention_timestamp(body.starts_at,"starts_at") or now()
+    ends_at=_retention_timestamp(body.ends_at,"ends_at")
+    if ends_at and ends_at<=starts_at: raise HTTPException(422,"ends_at must be later than starts_at")
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id); owner_required(ws)
+        hold_id=uid(); stamp=now()
+        conn.execute("INSERT INTO workspace_retention_holds(id,workspace_id,reason,reference,created_by,starts_at,ends_at,released_at,released_by,created_at) VALUES(?,?,?,?,?,?,?,NULL,NULL,?)",
+            (hold_id,workspace_id,reason,body.reference.strip() if body.reference and body.reference.strip() else None,user["id"],starts_at,ends_at,stamp))
+        audit(conn,user["id"],ws["organization_id"],workspace_id,"workspace.retention_hold_created",{"hold_id":hold_id,"has_reference":bool(body.reference)})
+        status="scheduled" if starts_at>stamp else "active"
+        return {"id":hold_id,"workspace_id":workspace_id,"reason":reason,"reference":body.reference.strip() if body.reference and body.reference.strip() else None,"starts_at":starts_at,"ends_at":ends_at,"status":status,"created_at":stamp}
+
+@app.post("/api/workspaces/{workspace_id}/retention-holds/{hold_id}/release")
+def release_workspace_retention_hold(workspace_id:str,hold_id:str,body:RetentionHoldReleaseIn,user=Depends(get_user)):
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id); owner_required(ws)
+        hold=one(conn,"SELECT id,released_at FROM workspace_retention_holds WHERE id=? AND workspace_id=?",(hold_id,workspace_id))
+        if not hold: raise HTTPException(404,"Retention hold not found")
+        if hold["released_at"]: raise HTTPException(409,"Retention hold has already been released")
+        stamp=now()
+        changed=one(conn,"UPDATE workspace_retention_holds SET released_at=?,released_by=? WHERE id=? AND workspace_id=? AND released_at IS NULL RETURNING id",(stamp,user["id"],hold_id,workspace_id))
+        if not changed: raise HTTPException(409,"Retention hold state changed concurrently")
+        audit(conn,user["id"],ws["organization_id"],workspace_id,"workspace.retention_hold_released",{"hold_id":hold_id,"has_release_note":bool(body.release_note.strip())})
+        return {"id":hold_id,"status":"released","released_at":stamp,"execution_enabled":False}
+
+@app.post("/api/admin/data-retention/run")
+def admin_run_data_retention(workspace_id: str, user=Depends(get_user)):
+    """Owner-only trigger for bounded cleanup of expired ephemeral records."""
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id)
+        owner_required(ws)
+    return {"workspace_id":workspace_id, **run_ephemeral_retention(workspace_id=workspace_id)}
+
+
+@app.get("/api/admin/operations/summary")
+def admin_operations_summary(workspace_id: str, user=Depends(get_user)):
+    """Owner-only, tenant-scoped operational counters; never returns job payloads."""
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id)
+        owner_required(ws)
+        status_rows=many(conn,"SELECT status,COUNT(*) AS count FROM agent_jobs WHERE workspace_id=? GROUP BY status",(workspace_id,))
+        totals={row["status"]:int(row["count"]) for row in status_rows}
+        queued=one(conn,"SELECT COUNT(*) AS count FROM agent_jobs WHERE workspace_id=? AND status='queued' AND waiting_for_children=0",(workspace_id,))
+        approvals=one(conn,"SELECT COUNT(*) AS count FROM agent_jobs WHERE workspace_id=? AND approval_required=1 AND approval_decision IS NULL AND status IN ('queued','running')",(workspace_id,))
+        dead=one(conn,"SELECT COUNT(*) AS count FROM agent_jobs WHERE workspace_id=? AND dead_lettered_at IS NOT NULL",(workspace_id,))
+        recent_failures=many(conn,"SELECT id,agent_id,action,error_code,updated_at FROM agent_jobs WHERE workspace_id=? AND status='failed' ORDER BY updated_at DESC LIMIT 10",(workspace_id,))
+        workers=list_worker_heartbeats()
+        return {
+            "workspace_id":workspace_id,
+            "jobs_by_status":totals,
+            "queued_ready":int(queued["count"] or 0),
+            "awaiting_approval":int(approvals["count"] or 0),
+            "dead_lettered":int(dead["count"] or 0),
+            "recent_failures":recent_failures,
+            "workers":workers,
+            "worker_scope_note":"Worker heartbeats are process-level telemetry; job payloads and other workspace data are not exposed."
+        }
+
+
 @app.get("/api/agent-jobs")
 def list_agent_jobs(workspace_id: str, status: Optional[str] = None, limit: int = 100, user=Depends(get_user)):
     with connect() as conn:
@@ -769,6 +1288,28 @@ def create_agent_tool_job(body: AgentToolJobIn,
               {"job_id":job["id"],"agent_id":agent["id"],"tool_id":tool["id"],"payload_sha256":job["payload_sha256"]})
         return {"job":job,"tool":tool,"execution_enabled":False,"approval_required":True}
 
+@app.get("/api/agent-jobs/{job_id}/children")
+def get_agent_job_children(job_id: str, workspace_id: str, user=Depends(get_user)):
+    with connect() as conn:
+        member_workspace(conn,user["id"],workspace_id)
+    try:
+        return list_child_jobs(workspace_id,job_id)
+    except DelegationError as exc:
+        raise HTTPException(404,str(exc))
+
+@app.post("/api/agent-jobs/{job_id}/cancel")
+def cancel_agent_job(job_id: str, body: AgentJobCancelIn, user=Depends(get_user)):
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],body.workspace_id)
+        owner_required(ws)
+        try:
+            result=cancel_persisted_job(body.workspace_id,job_id,actor_id=user["id"],reason=body.reason)
+        except JobStoreError as exc:
+            raise HTTPException(409,str(exc))
+        audit(conn,user["id"],ws["organization_id"],body.workspace_id,"agent_job.cancellation_requested",
+              {"job_id":job_id,"cancelled_job_ids":result["cancelled_job_ids"]})
+        return result
+
 @app.post("/api/agent-jobs/{job_id}/review")
 def review_agent_job(job_id: str, body: AgentJobReviewIn, user=Depends(get_user)):
     with connect() as conn:
@@ -792,6 +1333,17 @@ def require_worker(x_worker_token: Optional[str] = Header(default=None, alias="X
     if not x_worker_token or not hmac.compare_digest(x_worker_token, configured):
         raise HTTPException(401, "Worker authentication required")
     return worker_id
+
+@app.post("/internal/agent-jobs/{job_id}/delegate", status_code=201)
+def worker_delegate_agent_job(job_id: str, body: AgentDelegateIn, worker_id=Depends(require_worker)):
+    try:
+        return create_delegated_job(body.workspace_id, job_id, worker_id=worker_id,
+            target_agent_id=body.target_agent_id, capability_id=body.capability_id,
+            action=body.action, data_scope=body.data_scope, payload=body.payload,
+            required=body.required)
+    except DelegationError as exc:
+        message=str(exc)
+        raise HTTPException(403 if "capability" in message or "allowlist" in message else 409,message)
 
 @app.post("/internal/agent-jobs/{job_id}/claim")
 def worker_claim_agent_job(job_id: str, body: WorkerClaimIn, worker_id=Depends(require_worker)):
@@ -951,8 +1503,12 @@ def remove_workspace_member(workspace_id: str, member_id: str, user=Depends(get_
         if target["role"] == "owner": raise HTTPException(409,"Transfer ownership before removing an owner")
         if ws["role"] == "admin" and target["role"] == "admin":
             raise HTTPException(403,"Only an owner can remove another administrator")
+        assignments=many(conn,"SELECT tm.id,tm.team_id,t.workspace_id FROM workspace_team_members tm JOIN workspace_teams t ON t.id=tm.team_id JOIN workspaces w ON w.id=t.workspace_id WHERE w.organization_id=? AND tm.user_id=?",(ws["organization_id"],member_id))
+        for assignment in assignments:
+            conn.execute("DELETE FROM workspace_team_members WHERE id=?",(assignment["id"],))
+            audit(conn,user["id"],ws["organization_id"],assignment["workspace_id"],"people.team_member_removed",{"team_id":assignment["team_id"],"assignment_id":assignment["id"],"member_id":member_id,"reason":"organization_membership_removed"})
         conn.execute("DELETE FROM memberships WHERE organization_id=? AND user_id=?",(ws["organization_id"],member_id))
-        audit(conn,user["id"],ws["organization_id"],workspace_id,"membership.removed",{"member_id":member_id,"role":target["role"]})
+        audit(conn,user["id"],ws["organization_id"],workspace_id,"membership.removed",{"member_id":member_id,"role":target["role"],"team_assignments_removed":len(assignments)})
         return {"ok":True,"user_id":member_id,"removed":True}
 
 @app.post("/api/organizations/{organization_id}/transfer-ownership")
@@ -977,7 +1533,11 @@ def leave_organization(organization_id:str,request:Request,response:Response,use
         membership=one(conn,"SELECT role FROM memberships WHERE organization_id=? AND user_id=?",(organization_id,user["id"]))
         if not membership: raise HTTPException(404,"Organization membership not found")
         if membership["role"]=="owner": raise HTTPException(409,"Transfer ownership before leaving the organization")
-        audit(conn,user["id"],organization_id,None,"organization.member_left",{"user_id":user["id"],"role":membership["role"]})
+        assignments=many(conn,"SELECT tm.id,tm.team_id,t.workspace_id FROM workspace_team_members tm JOIN workspace_teams t ON t.id=tm.team_id WHERE t.workspace_id IN (SELECT id FROM workspaces WHERE organization_id=?) AND tm.user_id=?",(organization_id,user["id"]))
+        for assignment in assignments:
+            conn.execute("DELETE FROM workspace_team_members WHERE id=?",(assignment["id"],))
+            audit(conn,user["id"],organization_id,assignment["workspace_id"],"people.team_member_removed",{"team_id":assignment["team_id"],"assignment_id":assignment["id"],"member_id":user["id"],"reason":"organization_membership_left"})
+        audit(conn,user["id"],organization_id,None,"organization.member_left",{"user_id":user["id"],"role":membership["role"],"team_assignments_removed":len(assignments)})
         conn.execute("DELETE FROM memberships WHERE organization_id=? AND user_id=?",(organization_id,user["id"]))
         remaining=one(conn,"SELECT COUNT(*) AS n FROM memberships WHERE user_id=?",(user["id"],))["n"]
         if remaining==0:
@@ -1003,8 +1563,15 @@ def rename_workspace(workspace_id: str, body: WorkspaceRenameIn, user=Depends(ge
 @app.post("/api/workspaces")
 def create_workspace(body: WorkspaceIn, user=Depends(get_user)):
     with connect() as conn:
-        org = one(conn, "SELECT organization_id FROM memberships WHERE user_id=? AND role IN ('owner','admin') ORDER BY organization_id LIMIT 1", (user["id"],))
-        if not org: raise HTTPException(403, "An organization administrator is required")
+        if body.organization_id:
+            org = one(conn, "SELECT organization_id FROM memberships WHERE user_id=? AND organization_id=? AND role IN ('owner','admin')", (user["id"],body.organization_id))
+            if not org: raise HTTPException(404, "Organization not found")
+        else:
+            eligible = many(conn, "SELECT organization_id FROM memberships WHERE user_id=? AND role IN ('owner','admin') ORDER BY organization_id", (user["id"],))
+            if not eligible: raise HTTPException(403, "An organization administrator is required")
+            if len(eligible) != 1:
+                raise HTTPException(422, "organization_id is required when you administer more than one organization")
+            org = eligible[0]
         wid=uid(); conn.execute("INSERT INTO workspaces VALUES(?,?,?,?)", (wid,org["organization_id"],body.name.strip(),now()))
         audit(conn,user["id"],org["organization_id"],wid,"workspace.created",{"name":body.name})
         return {"id":wid,"name":body.name,"organization_id":org["organization_id"]}
@@ -1019,6 +1586,49 @@ def dashboard(workspace_id: str, user=Depends(get_user)):
         agents=many(conn,"SELECT id,name,spec_id,status,spec_version FROM agents WHERE workspace_id=? ORDER BY created_at DESC LIMIT 6",(workspace_id,))
         return {"workspace":{"id":ws["id"],"name":ws["name"]},"stats":stats,"tasks":tasks,"businesses":businesses,"agents":agents,"financial_metrics":"unavailable â no financial records connected"}
 
+@app.get("/api/analytics/overview")
+def analytics_overview(workspace_id: str, user=Depends(get_user)):
+    """Workspace-scoped operational snapshot; intentionally excludes financial estimates."""
+    with connect() as conn:
+        member_workspace(conn,user["id"],workspace_id)
+        today=datetime.now(timezone.utc).date()
+        today_text=today.isoformat()
+        week_end=(today+timedelta(days=7)).isoformat()
+        def count(sql,params=(workspace_id,)):
+            return one(conn,sql,params)["n"]
+        def grouped(sql):
+            return many(conn,sql,(workspace_id,))
+        businesses=count("SELECT COUNT(*) AS n FROM businesses WHERE workspace_id=?")
+        tasks=count("SELECT COUNT(*) AS n FROM tasks WHERE workspace_id=?")
+        open_tasks=count("SELECT COUNT(*) AS n FROM tasks WHERE workspace_id=? AND status NOT IN ('done','cancelled')")
+        overdue_tasks=count("SELECT COUNT(*) AS n FROM tasks WHERE workspace_id=? AND due_date IS NOT NULL AND due_date<? AND status NOT IN ('done','cancelled')",(workspace_id,today_text))
+        due_soon_tasks=count("SELECT COUNT(*) AS n FROM tasks WHERE workspace_id=? AND due_date BETWEEN ? AND ? AND status NOT IN ('done','cancelled')",(workspace_id,today_text,week_end))
+        contacts=count("SELECT COUNT(*) AS n FROM contacts WHERE workspace_id=?")
+        opportunities=count("SELECT COUNT(*) AS n FROM opportunities WHERE workspace_id=?")
+        overdue_followups=count("SELECT COUNT(*) AS n FROM opportunities WHERE workspace_id=? AND follow_up_date IS NOT NULL AND follow_up_date<? AND stage NOT IN ('won','lost')",(workspace_id,today_text))
+        followups_soon=count("SELECT COUNT(*) AS n FROM opportunities WHERE workspace_id=? AND follow_up_date BETWEEN ? AND ? AND stage NOT IN ('won','lost')",(workspace_id,today_text,week_end))
+        projects=count("SELECT COUNT(*) AS n FROM projects WHERE workspace_id=?")
+        active_projects=count("SELECT COUNT(*) AS n FROM projects WHERE workspace_id=? AND status='active'")
+        pending_approvals=count("SELECT COUNT(*) AS n FROM approvals WHERE workspace_id=? AND status='pending'")
+        published_sops=count("SELECT COUNT(*) AS n FROM sop_documents WHERE workspace_id=? AND status='published'")
+        return {
+            "workspace_id":workspace_id,"generated_at":now(),"as_of_date":today_text,
+            "totals":{"businesses":businesses,"tasks":tasks,"open_tasks":open_tasks,"contacts":contacts,
+                "opportunities":opportunities,"projects":projects,"active_projects":active_projects,
+                "pending_approvals":pending_approvals,"published_sops":published_sops},
+            "attention":{"overdue_tasks":overdue_tasks,"tasks_due_next_7_days":due_soon_tasks,
+                "overdue_follow_ups":overdue_followups,"follow_ups_next_7_days":followups_soon},
+            "breakdowns":{
+                "business_stages":grouped("SELECT stage AS label,COUNT(*) AS count FROM businesses WHERE workspace_id=? GROUP BY stage ORDER BY stage"),
+                "task_statuses":grouped("SELECT status AS label,COUNT(*) AS count FROM tasks WHERE workspace_id=? GROUP BY status ORDER BY status"),
+                "task_divisions":grouped("SELECT division_id AS label,COUNT(*) AS count FROM tasks WHERE workspace_id=? GROUP BY division_id ORDER BY division_id"),
+                "project_statuses":grouped("SELECT status AS label,COUNT(*) AS count FROM projects WHERE workspace_id=? GROUP BY status ORDER BY status"),
+                "opportunity_stages":grouped("SELECT stage AS label,COUNT(*) AS count FROM opportunities WHERE workspace_id=? GROUP BY stage ORDER BY stage")},
+            "data_quality":{"scope":"workspace_records_only","opportunity_values":"excluded",
+                "external_sources_connected":False,"financial_performance":"not_provided"},
+            "notice":"Operational record counts only. No revenue, profitability, forecasts, external analytics, or independently verified outcomes are inferred."
+        }
+
 @app.get("/api/workspaces/{workspace_id}/export")
 def export_workspace(workspace_id:str,user=Depends(get_user)):
     with connect() as conn:
@@ -1032,14 +1642,28 @@ def export_workspace(workspace_id:str,user=Depends(get_user)):
             "tasks":many(conn,"SELECT t.id,t.title,t.description,t.division_id,t.status,t.priority,t.due_date,t.assigned_to,u.name AS assignee_name,t.created_at,t.updated_at FROM tasks t LEFT JOIN users u ON u.id=t.assigned_to WHERE t.workspace_id=? ORDER BY t.created_at",(workspace_id,)),
             "task_comments":many(conn,"SELECT id,task_id,author_id,body,created_at FROM task_comments WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "business_milestones":many(conn,"SELECT id,business_id,title,due_date,status,owner_user_id,notes,created_by,created_at,updated_at FROM business_milestones WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "venture_assessments":many(conn,"SELECT id,business_id,title,customer_problem,target_customer,proposed_solution,value_proposition,alternatives,evidence_summary,assumptions,risks,experiment,success_metric,decision,created_by,updated_by,created_at,updated_at FROM venture_assessments WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "business_blueprints":many(conn,"SELECT id,business_id,customer_segments,channels,revenue_model,cost_drivers,key_activities,key_resources,delivery_model,dependencies,operating_objectives,created_by,updated_by,created_at,updated_at FROM business_blueprints WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "venture_experiments":many(conn,"SELECT id,assessment_id,title,hypothesis,method,success_criteria,result_notes,outcome,owner_user_id,due_date,created_by,created_at,updated_at,completed_at FROM venture_experiments WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "venture_stage_gate_requests":many(conn,"SELECT id,assessment_id,approval_id,current_business_stage,proposed_business_stage,rationale,requested_by,status,reviewed_by,reviewed_at,created_at FROM venture_stage_gate_requests WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "task_dependencies":many(conn,"SELECT task_id,depends_on_task_id,created_by,created_at FROM task_dependencies WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "project_status_history":many(conn,"SELECT id,project_id,from_status,to_status,changed_by,changed_at FROM project_status_events WHERE workspace_id=? ORDER BY changed_at",(workspace_id,)),
+            "marketing_campaigns":many(conn,"SELECT id,name,objective,audience,channels_json,content_draft,measurement_plan,status,created_by,updated_by,submitted_at,submitted_by,reviewed_by,review_notes,reviewed_at,created_at,updated_at FROM marketing_campaigns WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "teams":many(conn,"SELECT id,name,purpose,created_by,created_at,updated_at,archived_at FROM workspace_teams WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "team_assignments":many(conn,"SELECT tm.id,tm.team_id,tm.user_id,tm.assignment_title,tm.team_role,tm.responsibilities,tm.assigned_by,tm.created_at,tm.updated_at FROM workspace_team_members tm JOIN workspace_teams t ON t.id=tm.team_id WHERE t.workspace_id=? ORDER BY tm.created_at",(workspace_id,)),
             "contacts":many(conn,"SELECT id,name,email,company,role_title,relationship,notes,created_by,created_at,updated_at FROM contacts WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
-            "opportunities":many(conn,"SELECT id,contact_id,name,stage,estimated_value_cents,currency,expected_close_date,notes,created_by,created_at,updated_at FROM opportunities WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "opportunities":many(conn,"SELECT id,contact_id,name,stage,estimated_value_cents,currency,expected_close_date,notes,created_by,created_at,updated_at,owner_user_id,next_step,follow_up_date FROM opportunities WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "opportunity_activities":many(conn,"SELECT id,opportunity_id,activity_type,subject,body,occurred_at,created_by,created_at FROM opportunity_activities WHERE workspace_id=? ORDER BY occurred_at",(workspace_id,)),
+            "opportunity_stage_history":many(conn,"SELECT id,opportunity_id,from_stage,to_stage,changed_by,changed_at FROM opportunity_stage_events WHERE workspace_id=? ORDER BY changed_at",(workspace_id,)),
             "projects":many(conn,"SELECT id,name,description,status,owner_user_id,due_date,created_by,created_at,updated_at FROM projects WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "sops":many(conn,"SELECT d.id,d.current_version,d.status,d.created_by,d.created_at,d.updated_at,v.version,v.title,v.content,v.status AS version_status,v.authored_by,v.created_at AS version_created_at FROM sop_documents d JOIN sop_versions v ON v.sop_id=d.id WHERE d.workspace_id=? ORDER BY d.created_at,v.version",(workspace_id,)),
-            "approvals":many(conn,"SELECT id,action,summary,status,requested_by,created_at,workflow_run_id,payload_sha256,expires_at FROM approvals WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "approvals":many(conn,"SELECT id,action,summary,status,requested_by,created_at,workflow_run_id,payload_sha256,expires_at,sop_id,sop_version FROM approvals WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "workflow_plans":many(conn,"SELECT id,created_by,source_preview_id,idempotency_key,payload_sha256,state,task_ids_json,created_at,updated_at FROM workflow_runs WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "automation_workflows":many(conn,"SELECT id,name,description,status,current_version,next_trigger_at,last_triggered_at,created_by,updated_by,created_at,updated_at FROM automation_workflows WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "automation_workflow_versions":many(conn,"SELECT v.id,v.workflow_id,v.version,v.trigger_type,v.trigger_config_json,v.conditions_json,v.actions_json,v.approval_policy,v.content_sha256,v.state,v.author_id,v.published_at,v.created_at,v.updated_at FROM automation_workflow_versions v JOIN automation_workflows w ON w.id=v.workflow_id WHERE w.workspace_id=? ORDER BY v.workflow_id,v.version",(workspace_id,)),
+            "automation_workflow_runs":many(conn,"SELECT id,workflow_id,workflow_version_id,requested_by,status,inputs_json,snapshot_json,payload_sha256,idempotency_key,reviewer_id,review_notes,reviewed_at,created_at,updated_at FROM automation_workflow_runs WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "automation_event_outbox":many(conn,"SELECT id,audit_event_id,workflow_version_id,workflow_name,event_type,status,attempts,available_at,last_error,created_at,processed_at FROM automation_event_outbox WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "workspace_retention_holds":many(conn,"SELECT id,reason,reference,created_by,starts_at,ends_at,released_at,released_by,created_at FROM workspace_retention_holds WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "audit_events":many(conn,"SELECT id,actor_id,event_type,details,created_at FROM audit_events WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
         }
         audit(conn,user["id"],ws["organization_id"],workspace_id,"workspace.exported",{"format":bundle["format"]})
@@ -1125,6 +1749,376 @@ def delete_business_milestone(milestone_id:str,user=Depends(get_user)):
         audit(conn,user["id"],row["organization_id"],row["workspace_id"],"business.milestone_deleted",{"business_id":row["business_id"],"milestone_id":milestone_id})
         return {"id":milestone_id,"deleted":True}
 
+@app.get("/api/businesses/{business_id}/blueprint")
+def get_business_blueprint(business_id:str,user=Depends(get_user)):
+    with connect() as conn:
+        row=one(conn,"SELECT id,workspace_id FROM businesses WHERE id=?",(business_id,))
+        if not row: raise HTTPException(404,"Business not found")
+        member_workspace(conn,user["id"],row["workspace_id"])
+        return one(conn,"SELECT * FROM business_blueprints WHERE business_id=? AND workspace_id=?",(business_id,row["workspace_id"])) or {"business_id":business_id,"workspace_id":row["workspace_id"]}
+
+@app.put("/api/businesses/{business_id}/blueprint")
+def save_business_blueprint(business_id:str,body:BusinessBlueprintIn,user=Depends(get_user)):
+    values=body.model_dump()
+    with connect() as conn:
+        row=one(conn,"SELECT b.id,b.workspace_id,w.organization_id FROM businesses b JOIN workspaces w ON w.id=b.workspace_id WHERE b.id=?",(business_id,))
+        if not row: raise HTTPException(404,"Business not found")
+        ws=member_workspace(conn,user["id"],row["workspace_id"]); owner_required(ws)
+        existing=one(conn,"SELECT id FROM business_blueprints WHERE business_id=? AND workspace_id=?",(business_id,row["workspace_id"]))
+        stamp=now()
+        if existing:
+            assignments=",".join(f"{key}=?" for key in values)
+            conn.execute(f"UPDATE business_blueprints SET {assignments},updated_by=?,updated_at=? WHERE id=?",
+                         (*values.values(),user["id"],stamp,existing["id"]))
+            blueprint_id=existing["id"]; event="business.blueprint_updated"
+        else:
+            blueprint_id=uid()
+            columns=["id","workspace_id","business_id",*values.keys(),"created_by","updated_by","created_at","updated_at"]
+            conn.execute(f"INSERT INTO business_blueprints({','.join(columns)}) VALUES({','.join('?' for _ in columns)})",
+                         (blueprint_id,row["workspace_id"],business_id,*values.values(),user["id"],user["id"],stamp,stamp))
+            event="business.blueprint_created"
+        audit(conn,user["id"],row["organization_id"],row["workspace_id"],event,{"business_id":business_id,"blueprint_id":blueprint_id})
+        return one(conn,"SELECT * FROM business_blueprints WHERE id=?",(blueprint_id,))
+
+def _venture_pending_stage_gate(conn, assessment_id: str):
+    return one(conn,"SELECT id FROM venture_stage_gate_requests WHERE assessment_id=? AND status='pending'",(assessment_id,))
+
+@app.get("/api/venture/assessments")
+def list_venture_assessments(workspace_id: str, user=Depends(get_user)):
+    with connect() as conn:
+        member_workspace(conn,user["id"],workspace_id)
+        rows=many(conn,"SELECT a.*,b.name AS business_name,b.stage AS business_stage FROM venture_assessments a JOIN businesses b ON b.id=a.business_id WHERE a.workspace_id=? ORDER BY a.updated_at DESC",(workspace_id,))
+        for row in rows:
+            row["experiments"]=many(conn,"SELECT e.*,u.name AS owner_name FROM venture_experiments e LEFT JOIN users u ON u.id=e.owner_user_id WHERE e.assessment_id=? AND e.workspace_id=? ORDER BY COALESCE(e.due_date,'9999-12-31'),e.created_at",(row["id"],workspace_id))
+            row["stage_gate_requests"]=many(conn,"SELECT g.*,u.name AS reviewer_name FROM venture_stage_gate_requests g LEFT JOIN users u ON u.id=g.reviewed_by WHERE g.assessment_id=? AND g.workspace_id=? ORDER BY g.created_at DESC",(row["id"],workspace_id))
+        return rows
+
+@app.get("/api/businesses/{business_id}/venture-assessment")
+def get_venture_assessment(business_id: str, user=Depends(get_user)):
+    with connect() as conn:
+        row=one(conn,"SELECT id,workspace_id FROM businesses WHERE id=?",(business_id,))
+        if not row: raise HTTPException(404,"Business not found")
+        member_workspace(conn,user["id"],row["workspace_id"])
+        assessment=one(conn,"SELECT * FROM venture_assessments WHERE business_id=? AND workspace_id=?",(business_id,row["workspace_id"]))
+        return assessment or {"business_id":business_id,"workspace_id":row["workspace_id"],"title":"Opportunity validation","decision":"explore"}
+
+@app.put("/api/businesses/{business_id}/venture-assessment")
+def save_venture_assessment(business_id: str, body: VentureAssessmentIn, user=Depends(get_user)):
+    if len(body.title.strip())<2: raise HTTPException(422,"Assessment title must contain at least 2 non-space characters")
+    values=body.model_dump()
+    with connect() as conn:
+        row=one(conn,"SELECT b.id,b.workspace_id,w.organization_id FROM businesses b JOIN workspaces w ON w.id=b.workspace_id WHERE b.id=?",(business_id,))
+        if not row: raise HTTPException(404,"Business not found")
+        ws=member_workspace(conn,user["id"],row["workspace_id"]); owner_required(ws)
+        existing=one(conn,"SELECT id,created_by,created_at FROM venture_assessments WHERE business_id=? AND workspace_id=?",(business_id,row["workspace_id"]))
+        if existing and _venture_pending_stage_gate(conn,existing["id"]): raise HTTPException(409,"Assessment is locked while its stage-gate review is pending")
+        stamp=now()
+        if existing:
+            assignments=",".join(f"{key}=?" for key in values)
+            conn.execute(f"UPDATE venture_assessments SET {assignments},updated_by=?,updated_at=? WHERE id=?",
+                         (*values.values(),user["id"],stamp,existing["id"]))
+            assessment_id=existing["id"]
+            event="venture.assessment_updated"
+        else:
+            assessment_id=uid()
+            columns=["id","workspace_id","business_id",*values.keys(),"created_by","updated_by","created_at","updated_at"]
+            placeholders=",".join("?" for _ in columns)
+            conn.execute(f"INSERT INTO venture_assessments({','.join(columns)}) VALUES({placeholders})",
+                         (assessment_id,row["workspace_id"],business_id,*values.values(),user["id"],user["id"],stamp,stamp))
+            event="venture.assessment_created"
+        audit(conn,user["id"],row["organization_id"],row["workspace_id"],event,
+              {"business_id":business_id,"assessment_id":assessment_id,"decision":body.decision})
+        return one(conn,"SELECT * FROM venture_assessments WHERE id=?",(assessment_id,))
+
+@app.post("/api/venture/assessments/{assessment_id}/experiments",status_code=201)
+def create_venture_experiment(assessment_id: str,body: VentureExperimentIn,user=Depends(get_user)):
+    if len(body.title.strip())<2: raise HTTPException(422,"Experiment title must contain at least 2 non-space characters")
+    if body.due_date:
+        try:
+            parsed=datetime.strptime(body.due_date,"%Y-%m-%d")
+            if parsed.strftime("%Y-%m-%d")!=body.due_date: raise ValueError
+        except ValueError: raise HTTPException(422,"due_date must use YYYY-MM-DD")
+    with connect() as conn:
+        assessment=one(conn,"SELECT a.*,w.organization_id FROM venture_assessments a JOIN workspaces w ON w.id=a.workspace_id WHERE a.id=?",(assessment_id,))
+        if not assessment: raise HTTPException(404,"Venture assessment not found")
+        ws=member_workspace(conn,user["id"],assessment["workspace_id"]); owner_required(ws)
+        if _venture_pending_stage_gate(conn,assessment_id): raise HTTPException(409,"Experiments are locked while stage-gate review is pending")
+        owner_user_id=body.owner_user_id or None
+        if owner_user_id and not one(conn,"SELECT user_id FROM memberships WHERE organization_id=? AND user_id=?",(ws["organization_id"],owner_user_id)):
+            raise HTTPException(422,"Experiment owner must be an organization member")
+        experiment_id=uid(); stamp=now()
+        conn.execute("""INSERT INTO venture_experiments
+          (id,workspace_id,assessment_id,title,hypothesis,method,success_criteria,owner_user_id,due_date,created_by,created_at,updated_at)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+          (experiment_id,assessment["workspace_id"],assessment_id,body.title.strip(),body.hypothesis.strip(),body.method.strip(),body.success_criteria.strip(),owner_user_id,body.due_date,user["id"],stamp,stamp))
+        audit(conn,user["id"],ws["organization_id"],assessment["workspace_id"],"venture.experiment_created",{"assessment_id":assessment_id,"experiment_id":experiment_id})
+        return one(conn,"SELECT * FROM venture_experiments WHERE id=?",(experiment_id,))
+
+@app.patch("/api/venture/experiments/{experiment_id}")
+def update_venture_experiment(experiment_id: str,body: VentureExperimentUpdate,user=Depends(get_user)):
+    fields=body.model_dump(exclude_unset=True)
+    if not fields: raise HTTPException(422,"At least one experiment field is required")
+    if any(value is None for key,value in fields.items() if key not in {"owner_user_id","due_date"}):
+        raise HTTPException(422,"Required experiment fields cannot be null")
+    if "title" in fields and len(fields["title"].strip())<2: raise HTTPException(422,"Experiment title must contain at least 2 non-space characters")
+    if fields.get("owner_user_id")=="": fields["owner_user_id"]=None
+    if fields.get("due_date"):
+        try:
+            parsed=datetime.strptime(fields["due_date"],"%Y-%m-%d")
+            if parsed.strftime("%Y-%m-%d")!=fields["due_date"]: raise ValueError
+        except ValueError: raise HTTPException(422,"due_date must use YYYY-MM-DD")
+    with connect() as conn:
+        row=one(conn,"SELECT e.*,a.id AS assessment_id,w.organization_id FROM venture_experiments e JOIN venture_assessments a ON a.id=e.assessment_id JOIN workspaces w ON w.id=e.workspace_id WHERE e.id=?",(experiment_id,))
+        if not row: raise HTTPException(404,"Venture experiment not found")
+        ws=member_workspace(conn,user["id"],row["workspace_id"]); owner_required(ws)
+        if _venture_pending_stage_gate(conn,row["assessment_id"]): raise HTTPException(409,"Experiments are locked while stage-gate review is pending")
+        if fields.get("owner_user_id") and not one(conn,"SELECT user_id FROM memberships WHERE organization_id=? AND user_id=?",(ws["organization_id"],fields["owner_user_id"])):
+            raise HTTPException(422,"Experiment owner must be an organization member")
+        values={key:(value.strip() if isinstance(value,str) else value) for key,value in fields.items()}
+        assignments=",".join(f"{key}=?" for key in values); stamp=now(); completed_at=row["completed_at"]
+        if "outcome" in values: completed_at=stamp if values["outcome"] in {"validated","invalidated","inconclusive"} else None
+        conn.execute(f"UPDATE venture_experiments SET {assignments},completed_at=?,updated_at=? WHERE id=?",(*values.values(),completed_at,stamp,experiment_id))
+        audit(conn,user["id"],ws["organization_id"],row["workspace_id"],"venture.experiment_updated",{"assessment_id":row["assessment_id"],"experiment_id":experiment_id,"fields":sorted(values)})
+        return one(conn,"SELECT * FROM venture_experiments WHERE id=?",(experiment_id,))
+
+@app.post("/api/venture/assessments/{assessment_id}/stage-gates",status_code=201)
+def request_venture_stage_gate(assessment_id: str,body: VentureStageGateIn,user=Depends(get_user)):
+    if len(body.rationale.strip())<5: raise HTTPException(422,"Stage-gate rationale must contain at least 5 non-space characters")
+    with connect() as conn:
+        assessment=one(conn,"SELECT a.*,w.organization_id,b.name AS business_name,b.stage AS business_stage FROM venture_assessments a JOIN workspaces w ON w.id=a.workspace_id JOIN businesses b ON b.id=a.business_id WHERE a.id=?",(assessment_id,))
+        if not assessment: raise HTTPException(404,"Venture assessment not found")
+        ws=member_workspace(conn,user["id"],assessment["workspace_id"]); owner_required(ws)
+        if _venture_pending_stage_gate(conn,assessment_id): raise HTTPException(409,"A stage-gate review is already pending")
+        allowed={"idea":{"validating","paused"},"validating":{"building","paused"},"building":{"launched","paused"},"paused":{"validating","building"},"launched":set()}
+        if body.proposed_business_stage not in allowed.get(assessment["business_stage"],set()):
+            raise HTTPException(409,f"Stage transition from {assessment['business_stage']} to {body.proposed_business_stage} is not allowed")
+        approval_id=uid(); request_id=uid(); stamp=now()
+        summary=(f"Venture stage gate: {assessment['title']} — {assessment['business_stage']} → {body.proposed_business_stage}. "
+          f"Problem: {assessment['customer_problem'][:220]}. Customer: {assessment['target_customer'][:160]}. "
+          f"Solution: {assessment['proposed_solution'][:160]}. Evidence: {assessment['evidence_summary'][:220]}. "
+          f"Rationale: {body.rationale.strip()}")[:1200]
+        conn.execute("INSERT INTO approvals(id,workspace_id,action,summary,status,requested_by,reviewed_by,created_at,reviewed_at) VALUES(?,?,?,?,?,?,?,?,?)",
+          (approval_id,assessment["workspace_id"],"venture.stage_gate",summary,"pending",user["id"],None,stamp,None))
+        conn.execute("""INSERT INTO venture_stage_gate_requests
+          (id,workspace_id,assessment_id,approval_id,current_business_stage,proposed_business_stage,rationale,requested_by,status,created_at)
+          VALUES(?,?,?,?,?,?,?,?,?,?)""",
+          (request_id,assessment["workspace_id"],assessment_id,approval_id,assessment["business_stage"],body.proposed_business_stage,body.rationale.strip(),user["id"],"pending",stamp))
+        audit(conn,user["id"],ws["organization_id"],assessment["workspace_id"],"approval.requested",{"approval_id":approval_id,"action":"venture.stage_gate","assessment_id":assessment_id})
+        audit(conn,user["id"],ws["organization_id"],assessment["workspace_id"],"venture.stage_gate_requested",{"assessment_id":assessment_id,"request_id":request_id,"approval_id":approval_id,"from_stage":assessment["business_stage"],"proposed_stage":body.proposed_business_stage})
+        return {"id":request_id,"approval_id":approval_id,"assessment_id":assessment_id,"status":"pending","current_business_stage":assessment["business_stage"],"proposed_business_stage":body.proposed_business_stage,"created_at":stamp}
+
+@app.get("/api/marketing/campaigns")
+def list_marketing_campaigns(workspace_id: str,user=Depends(get_user)):
+    with connect() as conn:
+        member_workspace(conn,user["id"],workspace_id)
+        rows=many(conn,"SELECT * FROM marketing_campaigns WHERE workspace_id=? ORDER BY updated_at DESC",(workspace_id,))
+        for row in rows:
+            row["channels"]=json.loads(row.pop("channels_json") or "[]")
+        return rows
+
+@app.post("/api/marketing/campaigns",status_code=201)
+def create_marketing_campaign(body: MarketingCampaignIn,user=Depends(get_user)):
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],body.workspace_id); owner_required(ws)
+        stamp=now(); campaign_id=uid()
+        channels=list(dict.fromkeys(body.channels))
+        conn.execute("""INSERT INTO marketing_campaigns
+          (id,workspace_id,name,objective,audience,channels_json,content_draft,measurement_plan,status,
+           created_by,updated_by,created_at,updated_at)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+          (campaign_id,body.workspace_id,body.name.strip(),body.objective.strip(),body.audience.strip(),
+           json.dumps(channels),body.content_draft.strip(),body.measurement_plan.strip(),"draft",
+           user["id"],user["id"],stamp,stamp))
+        audit(conn,user["id"],ws["organization_id"],body.workspace_id,"marketing.campaign_created",
+              {"campaign_id":campaign_id,"channels":channels})
+        row=one(conn,"SELECT * FROM marketing_campaigns WHERE id=?",(campaign_id,))
+        row["channels"]=json.loads(row.pop("channels_json") or "[]")
+        return row
+
+@app.patch("/api/marketing/campaigns/{campaign_id}")
+def update_marketing_campaign(campaign_id:str,body:MarketingCampaignUpdate,user=Depends(get_user)):
+    fields=body.model_dump(exclude_unset=True)
+    if not fields: raise HTTPException(422,"At least one campaign field is required")
+    if any(value is None for value in fields.values()): raise HTTPException(422,"Campaign fields cannot be null; use an empty string to clear optional text")
+    with connect() as conn:
+        row=one(conn,"SELECT * FROM marketing_campaigns WHERE id=?",(campaign_id,))
+        if not row: raise HTTPException(404,"Campaign not found")
+        ws=member_workspace(conn,user["id"],row["workspace_id"]); owner_required(ws)
+        if row["status"] not in ("draft","changes_requested"):
+            raise HTTPException(409,"Only draft or changes-requested campaigns can be edited")
+        if "name" in fields and fields["name"] is not None: fields["name"]=fields["name"].strip()
+        if "objective" in fields and fields["objective"] is not None: fields["objective"]=fields["objective"].strip()
+        if "audience" in fields and fields["audience"] is not None: fields["audience"]=fields["audience"].strip()
+        if "content_draft" in fields and fields["content_draft"] is not None: fields["content_draft"]=fields["content_draft"].strip()
+        if "measurement_plan" in fields and fields["measurement_plan"] is not None: fields["measurement_plan"]=fields["measurement_plan"].strip()
+        if "channels" in fields:
+            if fields["channels"] is None: raise HTTPException(422,"channels cannot be null")
+            fields["channels_json"]=json.dumps(list(dict.fromkeys(fields.pop("channels"))))
+        assignments=",".join(f"{key}=?" for key in fields)
+        conn.execute(f"UPDATE marketing_campaigns SET {assignments},updated_by=?,updated_at=? WHERE id=?",
+                     (*fields.values(),user["id"],now(),campaign_id))
+        audit(conn,user["id"],ws["organization_id"],row["workspace_id"],"marketing.campaign_updated",
+              {"campaign_id":campaign_id,"fields":sorted(body.model_fields_set)})
+        updated=one(conn,"SELECT * FROM marketing_campaigns WHERE id=?",(campaign_id,))
+        updated["channels"]=json.loads(updated.pop("channels_json") or "[]")
+        return updated
+
+@app.post("/api/marketing/campaigns/{campaign_id}/submit")
+def submit_marketing_campaign(campaign_id:str,user=Depends(get_user)):
+    with connect() as conn:
+        row=one(conn,"SELECT * FROM marketing_campaigns WHERE id=?",(campaign_id,))
+        if not row: raise HTTPException(404,"Campaign not found")
+        ws=member_workspace(conn,user["id"],row["workspace_id"]); editor_required(ws)
+        if row["status"] not in ("draft","changes_requested"):
+            raise HTTPException(409,"Only a draft or changes-requested campaign can be submitted")
+        stamp=now()
+        conn.execute("""UPDATE marketing_campaigns SET status='in_review',submitted_at=?,submitted_by=?,reviewed_by=NULL,
+          reviewed_at=NULL,review_notes='',updated_by=?,updated_at=? WHERE id=?""",
+          (stamp,user["id"],user["id"],stamp,campaign_id))
+        audit(conn,user["id"],ws["organization_id"],row["workspace_id"],"marketing.campaign_submitted",
+              {"campaign_id":campaign_id})
+        return {"id":campaign_id,"status":"in_review","submitted_at":stamp}
+
+@app.post("/api/marketing/campaigns/{campaign_id}/review")
+def review_marketing_campaign(campaign_id:str,body:MarketingCampaignReviewIn,user=Depends(get_user)):
+    with connect() as conn:
+        row=one(conn,"SELECT * FROM marketing_campaigns WHERE id=?",(campaign_id,))
+        if not row: raise HTTPException(404,"Campaign not found")
+        ws=member_workspace(conn,user["id"],row["workspace_id"]); owner_required(ws)
+        if row["status"]!="in_review": raise HTTPException(409,"Campaign is not awaiting review")
+        if row["created_by"]==user["id"] or row["submitted_by"]==user["id"]: raise HTTPException(403,"The campaign creator or requester cannot review their own campaign")
+        if body.decision=="request_changes" and not body.notes.strip():
+            raise HTTPException(422,"Review notes are required when requesting changes")
+        stamp=now(); status="approved" if body.decision=="approve" else "changes_requested"
+        conn.execute("""UPDATE marketing_campaigns SET status=?,reviewed_by=?,review_notes=?,reviewed_at=?,
+          updated_by=?,updated_at=? WHERE id=?""",
+          (status,user["id"],body.notes.strip(),stamp,user["id"],stamp,campaign_id))
+        audit(conn,user["id"],ws["organization_id"],row["workspace_id"],"marketing.campaign_reviewed",
+              {"campaign_id":campaign_id,"decision":body.decision,"status":status})
+        return {"id":campaign_id,"status":status,"reviewed_by":user["id"],"reviewed_at":stamp}
+
+@app.post("/api/marketing/campaigns/{campaign_id}/archive")
+def archive_marketing_campaign(campaign_id:str,user=Depends(get_user)):
+    with connect() as conn:
+        row=one(conn,"SELECT * FROM marketing_campaigns WHERE id=?",(campaign_id,))
+        if not row: raise HTTPException(404,"Campaign not found")
+        ws=member_workspace(conn,user["id"],row["workspace_id"]); owner_required(ws)
+        if row["status"]=="in_review": raise HTTPException(409,"Withdraw the review request before archiving")
+        if row["status"]=="archived": return {"id":campaign_id,"status":"archived"}
+        stamp=now()
+        conn.execute("UPDATE marketing_campaigns SET status='archived',updated_by=?,updated_at=? WHERE id=?",
+                     (user["id"],stamp,campaign_id))
+        audit(conn,user["id"],ws["organization_id"],row["workspace_id"],"marketing.campaign_archived",
+              {"campaign_id":campaign_id,"previous_status":row["status"]})
+        return {"id":campaign_id,"status":"archived"}
+
+@app.get("/api/teams")
+def list_workspace_teams(workspace_id: str, user=Depends(get_user)):
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id)
+        teams=many(conn,"SELECT id,workspace_id,name,purpose,created_by,created_at,updated_at,archived_at FROM workspace_teams WHERE workspace_id=? ORDER BY archived_at IS NOT NULL,lower(name)",(workspace_id,))
+        for team in teams:
+            team["members"]=many(conn,"SELECT tm.id,tm.user_id,u.name,u.email,tm.assignment_title,tm.team_role,tm.responsibilities,tm.assigned_by,tm.created_at,tm.updated_at FROM workspace_team_members tm JOIN users u ON u.id=tm.user_id WHERE tm.team_id=? ORDER BY CASE tm.team_role WHEN 'lead' THEN 0 WHEN 'member' THEN 1 ELSE 2 END,lower(u.name)",(team["id"],))
+        return teams
+
+@app.post("/api/teams",status_code=201)
+def create_workspace_team(body: TeamCreateIn,user=Depends(get_user)):
+    name=body.name.strip()
+    if len(name)<2: raise HTTPException(422,"Team name must contain at least two characters")
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],body.workspace_id)
+        editor_required(ws)
+        stamp=now(); team_id=uid()
+        conn.execute("INSERT INTO workspace_teams(id,workspace_id,name,purpose,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",(team_id,body.workspace_id,name,body.purpose.strip(),user["id"],stamp,stamp))
+        audit(conn,user["id"],ws["organization_id"],body.workspace_id,"people.team_created",{"team_id":team_id})
+        return {"id":team_id,"workspace_id":body.workspace_id,"name":name,"purpose":body.purpose.strip(),"created_by":user["id"],"created_at":stamp,"updated_at":stamp,"archived_at":None,"members":[]}
+
+@app.patch("/api/teams/{team_id}")
+def update_workspace_team(team_id:str,body:TeamUpdateIn,user=Depends(get_user)):
+    fields=body.model_dump(exclude_unset=True)
+    if not fields: raise HTTPException(422,"Provide at least one team field to update")
+    if any(value is None for value in fields.values()): raise HTTPException(422,"Team fields cannot be null")
+    if "name" in fields:
+        fields["name"]=fields["name"].strip()
+        if len(fields["name"])<2: raise HTTPException(422,"Team name must contain at least two characters")
+    if "purpose" in fields: fields["purpose"]=fields["purpose"].strip()
+    with connect() as conn:
+        row=one(conn,"SELECT t.*,w.organization_id FROM workspace_teams t JOIN workspaces w ON w.id=t.workspace_id WHERE t.id=?",(team_id,))
+        if not row: raise HTTPException(404,"Team not found")
+        ws=member_workspace(conn,user["id"],row["workspace_id"]); editor_required(ws)
+        if row["archived_at"]: raise HTTPException(409,"Archived teams cannot be edited")
+        assignments=",".join(f"{key}=?" for key in fields)
+        stamp=now()
+        conn.execute(f"UPDATE workspace_teams SET {assignments},updated_at=? WHERE id=? AND workspace_id=?",(*fields.values(),stamp,team_id,row["workspace_id"]))
+        audit(conn,user["id"],ws["organization_id"],row["workspace_id"],"people.team_updated",{"team_id":team_id,"fields":sorted(fields)})
+        return one(conn,"SELECT id,workspace_id,name,purpose,created_by,created_at,updated_at,archived_at FROM workspace_teams WHERE id=?",(team_id,))
+
+@app.post("/api/teams/{team_id}/members",status_code=201)
+def assign_workspace_team_member(team_id:str,body:TeamAssignmentIn,user=Depends(get_user)):
+    with connect() as conn:
+        team=one(conn,"SELECT t.*,w.organization_id FROM workspace_teams t JOIN workspaces w ON w.id=t.workspace_id WHERE t.id=?",(team_id,))
+        if not team: raise HTTPException(404,"Team not found")
+        ws=member_workspace(conn,user["id"],team["workspace_id"]); editor_required(ws)
+        if team["archived_at"]: raise HTTPException(409,"Archived teams cannot receive assignments")
+        target=one(conn,"SELECT user_id FROM memberships WHERE organization_id=? AND user_id=?",(ws["organization_id"],body.user_id))
+        if not target: raise HTTPException(422,"Team assignments must be existing organization members")
+        stamp=now(); assignment_id=uid()
+        try:
+            conn.execute("INSERT INTO workspace_team_members(id,team_id,user_id,assignment_title,team_role,responsibilities,assigned_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",(assignment_id,team_id,body.user_id,body.assignment_title.strip(),body.team_role,body.responsibilities.strip(),user["id"],stamp,stamp))
+        except Exception as exc:
+            if is_unique_violation(exc):
+                raise HTTPException(409,"This person is already assigned to the team, or the team already has a lead") from exc
+            raise
+        audit(conn,user["id"],ws["organization_id"],team["workspace_id"],"people.team_member_assigned",{"team_id":team_id,"assignment_id":assignment_id,"member_id":body.user_id,"team_role":body.team_role})
+        return one(conn,"SELECT tm.id,tm.team_id,tm.user_id,u.name,u.email,tm.assignment_title,tm.team_role,tm.responsibilities,tm.assigned_by,tm.created_at,tm.updated_at FROM workspace_team_members tm JOIN users u ON u.id=tm.user_id WHERE tm.id=?",(assignment_id,))
+
+@app.patch("/api/teams/{team_id}/members/{assignment_id}")
+def update_workspace_team_assignment(team_id:str,assignment_id:str,body:TeamAssignmentUpdateIn,user=Depends(get_user)):
+    fields=body.model_dump(exclude_unset=True)
+    if not fields: raise HTTPException(422,"Provide at least one assignment field to update")
+    if any(value is None for value in fields.values()): raise HTTPException(422,"Assignment fields cannot be null")
+    if "assignment_title" in fields: fields["assignment_title"]=fields["assignment_title"].strip()
+    if "responsibilities" in fields: fields["responsibilities"]=fields["responsibilities"].strip()
+    with connect() as conn:
+        team=one(conn,"SELECT t.*,w.organization_id FROM workspace_teams t JOIN workspaces w ON w.id=t.workspace_id WHERE t.id=?",(team_id,))
+        if not team: raise HTTPException(404,"Team not found")
+        ws=member_workspace(conn,user["id"],team["workspace_id"]); editor_required(ws)
+        if team["archived_at"]: raise HTTPException(409,"Archived teams cannot be edited")
+        assignment=one(conn,"SELECT id,user_id FROM workspace_team_members WHERE id=? AND team_id=?",(assignment_id,team_id))
+        if not assignment: raise HTTPException(404,"Team assignment not found")
+        try:
+            assignments=",".join(f"{key}=?" for key in fields); stamp=now()
+            conn.execute(f"UPDATE workspace_team_members SET {assignments},updated_at=? WHERE id=? AND team_id=?",(*fields.values(),stamp,assignment_id,team_id))
+        except Exception as exc:
+            if is_unique_violation(exc): raise HTTPException(409,"The team already has a lead") from exc
+            raise
+        audit(conn,user["id"],ws["organization_id"],team["workspace_id"],"people.team_assignment_updated",{"team_id":team_id,"assignment_id":assignment_id,"fields":sorted(fields)})
+        return one(conn,"SELECT tm.id,tm.team_id,tm.user_id,u.name,u.email,tm.assignment_title,tm.team_role,tm.responsibilities,tm.assigned_by,tm.created_at,tm.updated_at FROM workspace_team_members tm JOIN users u ON u.id=tm.user_id WHERE tm.id=?",(assignment_id,))
+
+@app.delete("/api/teams/{team_id}/members/{assignment_id}")
+def remove_workspace_team_assignment(team_id:str,assignment_id:str,user=Depends(get_user)):
+    with connect() as conn:
+        team=one(conn,"SELECT t.*,w.organization_id FROM workspace_teams t JOIN workspaces w ON w.id=t.workspace_id WHERE t.id=?",(team_id,))
+        if not team: raise HTTPException(404,"Team not found")
+        ws=member_workspace(conn,user["id"],team["workspace_id"]); editor_required(ws)
+        if team["archived_at"]: raise HTTPException(409,"Archived team assignments cannot be changed")
+        removed=one(conn,"DELETE FROM workspace_team_members WHERE id=? AND team_id=? RETURNING id,user_id,team_role",(assignment_id,team_id))
+        if not removed: raise HTTPException(404,"Team assignment not found")
+        audit(conn,user["id"],ws["organization_id"],team["workspace_id"],"people.team_member_removed",{"team_id":team_id,"assignment_id":assignment_id,"member_id":removed["user_id"],"team_role":removed["team_role"]})
+        return {"id":assignment_id,"removed":True}
+
+@app.post("/api/teams/{team_id}/archive")
+def archive_workspace_team(team_id:str,user=Depends(get_user)):
+    with connect() as conn:
+        team=one(conn,"SELECT t.*,w.organization_id FROM workspace_teams t JOIN workspaces w ON w.id=t.workspace_id WHERE t.id=?",(team_id,))
+        if not team: raise HTTPException(404,"Team not found")
+        ws=member_workspace(conn,user["id"],team["workspace_id"]); editor_required(ws)
+        if team["archived_at"]: return {"id":team_id,"archived":True,"unchanged":True}
+        stamp=now()
+        conn.execute("UPDATE workspace_teams SET archived_at=?,updated_at=? WHERE id=? AND workspace_id=? AND archived_at IS NULL",(stamp,stamp,team_id,team["workspace_id"]))
+        audit(conn,user["id"],ws["organization_id"],team["workspace_id"],"people.team_archived",{"team_id":team_id})
+        return {"id":team_id,"archived":True}
+
 @app.get("/api/contacts")
 def list_contacts(workspace_id: str,user=Depends(get_user)):
     with connect() as conn:
@@ -1143,6 +2137,8 @@ def update_business(business_id:str,body:BusinessUpdate,user=Depends(get_user)):
         row=one(conn,"SELECT b.*,w.organization_id FROM businesses b JOIN workspaces w ON w.id=b.workspace_id WHERE b.id=?",(business_id,))
         if not row: raise HTTPException(404,"Business not found")
         ws=member_workspace(conn,user["id"],row["workspace_id"]); owner_required(ws)
+        if "stage" in fields and fields["stage"]!=row["stage"] and one(conn,"SELECT id FROM venture_assessments WHERE business_id=? AND workspace_id=?",(business_id,row["workspace_id"])):
+            raise HTTPException(409,"This venture uses Venture Studio stage gates; request an independent review to change its stage")
         if fields.get("owner_user_id") and not one(conn,"SELECT user_id FROM memberships WHERE organization_id=? AND user_id=?",(ws["organization_id"],fields["owner_user_id"])):
             raise HTTPException(422,"Business owner must be an organization member")
         assignments=",".join(f"{key}=?" for key in fields)
@@ -1197,7 +2193,12 @@ def delete_contact(contact_id:str,user=Depends(get_user)):
 def list_opportunities(workspace_id: str,user=Depends(get_user)):
     with connect() as conn:
         member_workspace(conn,user["id"],workspace_id)
-        return many(conn,"SELECT o.*,c.name AS contact_name FROM opportunities o LEFT JOIN contacts c ON c.id=o.contact_id WHERE o.workspace_id=? ORDER BY o.updated_at DESC",(workspace_id,))
+        rows=many(conn,"SELECT o.*,c.name AS contact_name,u.name AS owner_name FROM opportunities o LEFT JOIN contacts c ON c.id=o.contact_id LEFT JOIN users u ON u.id=o.owner_user_id WHERE o.workspace_id=? ORDER BY o.updated_at DESC",(workspace_id,))
+        for row in rows:
+            row["activities"]=many(conn,"SELECT id,activity_type,subject,body,occurred_at,created_by,created_at FROM opportunity_activities WHERE opportunity_id=? AND workspace_id=? ORDER BY occurred_at DESC,created_at DESC LIMIT 8",(row["id"],workspace_id))
+            row["stage_history"]=many(conn,"SELECT id,from_stage,to_stage,changed_by,changed_at FROM opportunity_stage_events WHERE opportunity_id=? AND workspace_id=? ORDER BY changed_at DESC LIMIT 8",(row["id"],workspace_id))
+            row["activity_count"]=one(conn,"SELECT COUNT(*) AS n FROM opportunity_activities WHERE opportunity_id=? AND workspace_id=?",(row["id"],workspace_id))["n"]
+        return rows
 
 @app.post("/api/opportunities",status_code=201)
 def create_opportunity(body:OpportunityIn,user=Depends(get_user)):
@@ -1205,32 +2206,86 @@ def create_opportunity(body:OpportunityIn,user=Depends(get_user)):
         ws=member_workspace(conn,user["id"],body.workspace_id); owner_required(ws)
         if body.contact_id and not one(conn,"SELECT id FROM contacts WHERE id=? AND workspace_id=?",(body.contact_id,body.workspace_id)):
             raise HTTPException(422,"Contact must belong to this workspace")
-        if body.expected_close_date:
-            try: datetime.strptime(body.expected_close_date,"%Y-%m-%d")
-            except ValueError: raise HTTPException(422,"expected_close_date must use YYYY-MM-DD")
+        if body.owner_user_id and not one(conn,"SELECT user_id FROM memberships WHERE organization_id=? AND user_id=?",(ws["organization_id"],body.owner_user_id)):
+            raise HTTPException(422,"Opportunity owner must be an organization member")
+        for field_name,value in (("expected_close_date",body.expected_close_date),("follow_up_date",body.follow_up_date)):
+            if value:
+                try:
+                    parsed=datetime.strptime(value,"%Y-%m-%d")
+                    if parsed.strftime("%Y-%m-%d")!=value: raise ValueError
+                except ValueError: raise HTTPException(422,f"{field_name} must use YYYY-MM-DD")
         stamp=now(); oid=uid()
-        conn.execute("INSERT INTO opportunities(id,workspace_id,contact_id,name,stage,estimated_value_cents,currency,expected_close_date,notes,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",(oid,body.workspace_id,body.contact_id,body.name.strip(),body.stage,body.estimated_value_cents,body.currency,body.expected_close_date,body.notes.strip(),user["id"],stamp,stamp))
-        audit(conn,user["id"],ws["organization_id"],body.workspace_id,"opportunity.created",{"opportunity_id":oid,"stage":body.stage,"value_provided":body.estimated_value_cents is not None})
-        return {"id":oid,"workspace_id":body.workspace_id,"contact_id":body.contact_id,"name":body.name.strip(),"stage":body.stage,"estimated_value_cents":body.estimated_value_cents,"currency":body.currency,"expected_close_date":body.expected_close_date,"notes":body.notes.strip(),"created_by":user["id"],"created_at":stamp,"updated_at":stamp}
+        conn.execute("""INSERT INTO opportunities
+          (id,workspace_id,contact_id,name,stage,estimated_value_cents,currency,expected_close_date,notes,created_by,created_at,updated_at,owner_user_id,next_step,follow_up_date)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+          (oid,body.workspace_id,body.contact_id,body.name.strip(),body.stage,body.estimated_value_cents,body.currency,body.expected_close_date,body.notes.strip(),user["id"],stamp,stamp,body.owner_user_id,body.next_step.strip(),body.follow_up_date))
+        conn.execute("INSERT INTO opportunity_stage_events(id,workspace_id,opportunity_id,from_stage,to_stage,changed_by,changed_at) VALUES(?,?,?,?,?,?,?)",(uid(),body.workspace_id,oid,None,body.stage,user["id"],stamp))
+        audit(conn,user["id"],ws["organization_id"],body.workspace_id,"opportunity.created",{"opportunity_id":oid,"stage":body.stage,"value_provided":body.estimated_value_cents is not None,"owner_user_id":body.owner_user_id})
+        return one(conn,"SELECT * FROM opportunities WHERE id=?",(oid,))
 
 @app.patch("/api/opportunities/{opportunity_id}")
 def update_opportunity(opportunity_id:str,body:OpportunityUpdate,user=Depends(get_user)):
     fields=body.model_dump(exclude_unset=True)
     if not fields: raise HTTPException(422,"At least one field is required")
-    if any(v is None for k,v in fields.items() if k not in {"contact_id","estimated_value_cents","expected_close_date"}): raise HTTPException(422,"Required opportunity fields cannot be null")
+    if any(v is None for k,v in fields.items() if k not in {"contact_id","estimated_value_cents","expected_close_date","owner_user_id","follow_up_date"}):
+        raise HTTPException(422,"Required opportunity fields cannot be null")
     with connect() as conn:
         row=one(conn,"SELECT o.*,w.organization_id FROM opportunities o JOIN workspaces w ON w.id=o.workspace_id WHERE o.id=?",(opportunity_id,))
         if not row: raise HTTPException(404,"Opportunity not found")
         ws=member_workspace(conn,user["id"],row["workspace_id"]); owner_required(ws)
         if fields.get("contact_id") and not one(conn,"SELECT id FROM contacts WHERE id=? AND workspace_id=?",(fields["contact_id"],row["workspace_id"])):
             raise HTTPException(422,"Contact must belong to this workspace")
-        if fields.get("expected_close_date"):
-            try: datetime.strptime(fields["expected_close_date"],"%Y-%m-%d")
-            except ValueError: raise HTTPException(422,"expected_close_date must use YYYY-MM-DD")
-        assignments=",".join(f"{k}=?" for k in fields)
-        conn.execute(f"UPDATE opportunities SET {assignments},updated_at=? WHERE id=?",(*fields.values(),now(),opportunity_id))
+        if fields.get("owner_user_id") and not one(conn,"SELECT user_id FROM memberships WHERE organization_id=? AND user_id=?",(ws["organization_id"],fields["owner_user_id"])):
+            raise HTTPException(422,"Opportunity owner must be an organization member")
+        for field_name in ("expected_close_date","follow_up_date"):
+            value=fields.get(field_name)
+            if value:
+                try:
+                    parsed=datetime.strptime(value,"%Y-%m-%d")
+                    if parsed.strftime("%Y-%m-%d")!=value: raise ValueError
+                except ValueError: raise HTTPException(422,f"{field_name} must use YYYY-MM-DD")
+        values={key:(value.strip() if isinstance(value,str) else value) for key,value in fields.items()}
+        stamp=now(); assignments=",".join(f"{k}=?" for k in values)
+        conn.execute(f"UPDATE opportunities SET {assignments},updated_at=? WHERE id=?",(*values.values(),stamp,opportunity_id))
+        if "stage" in fields and fields["stage"]!=row["stage"]:
+            conn.execute("INSERT INTO opportunity_stage_events(id,workspace_id,opportunity_id,from_stage,to_stage,changed_by,changed_at) VALUES(?,?,?,?,?,?,?)",(uid(),row["workspace_id"],opportunity_id,row["stage"],fields["stage"],user["id"],stamp))
+            audit(conn,user["id"],ws["organization_id"],row["workspace_id"],"opportunity.stage_changed",{"opportunity_id":opportunity_id,"from_stage":row["stage"],"to_stage":fields["stage"]})
         audit(conn,user["id"],ws["organization_id"],row["workspace_id"],"opportunity.updated",{"opportunity_id":opportunity_id,"fields":sorted(fields)})
         return one(conn,"SELECT * FROM opportunities WHERE id=?",(opportunity_id,))
+
+@app.get("/api/opportunities/{opportunity_id}/activities")
+def list_opportunity_activities(opportunity_id:str,user=Depends(get_user)):
+    with connect() as conn:
+        row=one(conn,"SELECT workspace_id FROM opportunities WHERE id=?",(opportunity_id,))
+        if not row: raise HTTPException(404,"Opportunity not found")
+        member_workspace(conn,user["id"],row["workspace_id"])
+        return many(conn,"SELECT id,opportunity_id,activity_type,subject,body,occurred_at,created_by,created_at FROM opportunity_activities WHERE opportunity_id=? AND workspace_id=? ORDER BY occurred_at DESC,created_at DESC LIMIT 100",(opportunity_id,row["workspace_id"]))
+
+@app.post("/api/opportunities/{opportunity_id}/activities",status_code=201)
+def create_opportunity_activity(opportunity_id:str,body:OpportunityActivityIn,user=Depends(get_user)):
+    with connect() as conn:
+        row=one(conn,"SELECT o.workspace_id,w.organization_id FROM opportunities o JOIN workspaces w ON w.id=o.workspace_id WHERE o.id=?",(opportunity_id,))
+        if not row: raise HTTPException(404,"Opportunity not found")
+        ws=member_workspace(conn,user["id"],row["workspace_id"]); owner_required(ws)
+        occurred_at=body.occurred_at or now()
+        try:
+            parsed=datetime.fromisoformat(occurred_at.replace("Z","+00:00"))
+            if parsed.tzinfo is None: raise ValueError
+        except ValueError: raise HTTPException(422,"occurred_at must be an ISO-8601 timestamp with timezone")
+        activity_id=uid(); stamp=now()
+        conn.execute("INSERT INTO opportunity_activities(id,workspace_id,opportunity_id,activity_type,subject,body,occurred_at,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+          (activity_id,row["workspace_id"],opportunity_id,body.activity_type,body.subject.strip(),body.body.strip(),occurred_at,user["id"],stamp))
+        conn.execute("UPDATE opportunities SET updated_at=? WHERE id=?",(stamp,opportunity_id))
+        audit(conn,user["id"],ws["organization_id"],row["workspace_id"],"opportunity.activity_created",{"opportunity_id":opportunity_id,"activity_id":activity_id,"activity_type":body.activity_type})
+        return one(conn,"SELECT * FROM opportunity_activities WHERE id=?",(activity_id,))
+
+@app.get("/api/opportunities/{opportunity_id}/stage-history")
+def list_opportunity_stage_history(opportunity_id:str,user=Depends(get_user)):
+    with connect() as conn:
+        row=one(conn,"SELECT workspace_id FROM opportunities WHERE id=?",(opportunity_id,))
+        if not row: raise HTTPException(404,"Opportunity not found")
+        member_workspace(conn,user["id"],row["workspace_id"])
+        return many(conn,"SELECT id,from_stage,to_stage,changed_by,changed_at FROM opportunity_stage_events WHERE opportunity_id=? AND workspace_id=? ORDER BY changed_at DESC LIMIT 100",(opportunity_id,row["workspace_id"]))
 
 @app.delete("/api/opportunities/{opportunity_id}")
 def delete_opportunity(opportunity_id:str,user=Depends(get_user)):
@@ -1296,7 +2351,7 @@ def list_project_history(project_id:str,user=Depends(get_user)):
 def list_sops(workspace_id:str,user=Depends(get_user)):
     with connect() as conn:
         member_workspace(conn,user["id"],workspace_id)
-        return many(conn,"SELECT d.id,d.workspace_id,d.current_version,d.status,d.created_by,d.created_at,d.updated_at,v.title,v.content,v.authored_by,v.created_at AS version_created_at FROM sop_documents d JOIN sop_versions v ON v.sop_id=d.id AND v.version=d.current_version WHERE d.workspace_id=? ORDER BY d.updated_at DESC",(workspace_id,))
+        return many(conn,"SELECT d.id,d.workspace_id,d.current_version,CASE WHEN EXISTS(SELECT 1 FROM approvals a WHERE a.sop_id=d.id AND a.sop_version=d.current_version AND a.action='sop.publish' AND a.status='pending') THEN 'in_review' ELSE d.status END AS status,(SELECT a.id FROM approvals a WHERE a.sop_id=d.id AND a.sop_version=d.current_version AND a.action='sop.publish' AND a.status='pending' ORDER BY a.created_at DESC LIMIT 1) AS pending_approval_id,d.created_by,d.created_at,d.updated_at,v.title,v.content,v.authored_by,v.created_at AS version_created_at FROM sop_documents d JOIN sop_versions v ON v.sop_id=d.id AND v.version=d.current_version WHERE d.workspace_id=? ORDER BY d.updated_at DESC",(workspace_id,))
 
 @app.post("/api/sops",status_code=201)
 def create_sop(body:SOPIn,user=Depends(get_user)):
@@ -1323,12 +2378,31 @@ def create_sop_version(sop_id:str,body:SOPVersionIn,user=Depends(get_user)):
         if not row: raise HTTPException(404,"SOP not found")
         ws=member_workspace(conn,user["id"],row["workspace_id"]);owner_required(ws)
         if row["status"]=="archived": raise HTTPException(409,"Archived SOP cannot receive new versions")
+        if one(conn,"SELECT id FROM approvals WHERE sop_id=? AND action='sop.publish' AND status='pending'",(sop_id,)): raise HTTPException(409,"Procedure is locked while publication review is pending")
         changed=one(conn,"UPDATE sop_documents SET current_version=current_version+1,status='draft',updated_at=? WHERE id=? AND current_version=? RETURNING current_version",(now(),sop_id,row["current_version"]))
         if not changed: raise HTTPException(409,"SOP changed concurrently; reload the version history")
         version=changed["current_version"];stamp=now()
         conn.execute("INSERT INTO sop_versions(sop_id,version,title,content,status,authored_by,created_at) VALUES(?,?,?,?,'draft',?,?)",(sop_id,version,body.title.strip(),body.content.strip(),user["id"],stamp))
         audit(conn,user["id"],ws["organization_id"],row["workspace_id"],"sop.version_created",{"sop_id":sop_id,"version":version})
         return {"id":sop_id,"current_version":version,"status":"draft","title":body.title.strip(),"created_at":stamp}
+
+@app.post("/api/sops/{sop_id}/submit")
+def submit_sop_for_review(sop_id:str,user=Depends(get_user)):
+    with connect() as conn:
+        row=one(conn,"SELECT d.*,w.organization_id,v.title,v.content,v.status AS version_status FROM sop_documents d JOIN workspaces w ON w.id=d.workspace_id JOIN sop_versions v ON v.sop_id=d.id AND v.version=d.current_version WHERE d.id=?",(sop_id,))
+        if not row: raise HTTPException(404,"SOP not found")
+        ws=member_workspace(conn,user["id"],row["workspace_id"]); owner_required(ws)
+        if row["status"]=="archived": raise HTTPException(409,"Archived SOP cannot be submitted")
+        if row["version_status"]!="draft": raise HTTPException(409,"Only a draft SOP version can be submitted")
+        if one(conn,"SELECT id FROM approvals WHERE sop_id=? AND sop_version=? AND action='sop.publish' AND status='pending'",(sop_id,row["current_version"])):
+            raise HTTPException(409,"This SOP version is already awaiting review")
+        digest=hashlib.sha256(json.dumps({"sop_id":sop_id,"version":row["current_version"],"title":row["title"],"content":row["content"]},sort_keys=True,separators=(",",":")).encode()).hexdigest()
+        approval_id=uid(); stamp=now()
+        summary=f"Publish procedure: {row['title']} (version {row['current_version']})"
+        conn.execute("INSERT INTO approvals(id,workspace_id,action,summary,status,requested_by,reviewed_by,created_at,reviewed_at,payload_sha256,sop_id,sop_version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+          (approval_id,row["workspace_id"],"sop.publish",summary,"pending",user["id"],None,stamp,None,digest,sop_id,row["current_version"]))
+        audit(conn,user["id"],row["organization_id"],row["workspace_id"],"sop.submitted_for_review",{"sop_id":sop_id,"version":row["current_version"],"approval_id":approval_id,"payload_sha256":digest})
+        return {"id":sop_id,"version":row["current_version"],"approval_id":approval_id,"status":"in_review","payload_sha256":digest}
 
 @app.post("/api/sops/{sop_id}/publish")
 def publish_sop(sop_id:str,user=Depends(get_user)):
@@ -1337,11 +2411,7 @@ def publish_sop(sop_id:str,user=Depends(get_user)):
         if not row: raise HTTPException(404,"SOP not found")
         ws=member_workspace(conn,user["id"],row["workspace_id"]);owner_required(ws)
         if row["status"]=="archived": raise HTTPException(409,"Archived SOP cannot be published")
-        version=one(conn,"UPDATE sop_versions SET status='published' WHERE sop_id=? AND version=? AND status='draft' RETURNING version",(sop_id,row["current_version"]))
-        if not version: raise HTTPException(409,"Current SOP version is not a draft")
-        conn.execute("UPDATE sop_documents SET status='published',updated_at=? WHERE id=?",(now(),sop_id))
-        audit(conn,user["id"],ws["organization_id"],row["workspace_id"],"sop.published",{"sop_id":sop_id,"version":row["current_version"]})
-        return {"id":sop_id,"version":row["current_version"],"status":"published"}
+        raise HTTPException(409,"Direct publication is disabled; submit the current draft for independent review")
 
 @app.post("/api/sops/{sop_id}/archive")
 def archive_sop(sop_id:str,user=Depends(get_user)):
@@ -1349,6 +2419,7 @@ def archive_sop(sop_id:str,user=Depends(get_user)):
         row=one(conn,"SELECT d.*,w.organization_id FROM sop_documents d JOIN workspaces w ON w.id=d.workspace_id WHERE d.id=?",(sop_id,))
         if not row: raise HTTPException(404,"SOP not found")
         ws=member_workspace(conn,user["id"],row["workspace_id"]);owner_required(ws)
+        if one(conn,"SELECT id FROM approvals WHERE sop_id=? AND action='sop.publish' AND status='pending'",(sop_id,)): raise HTTPException(409,"Procedure cannot be archived while publication review is pending")
         conn.execute("UPDATE sop_versions SET status='archived' WHERE sop_id=? AND version=? AND status='draft'",(sop_id,row["current_version"]))
         conn.execute("UPDATE sop_documents SET status='archived',updated_at=? WHERE id=?",(now(),sop_id))
         audit(conn,user["id"],ws["organization_id"],row["workspace_id"],"sop.archived",{"sop_id":sop_id,"version":row["current_version"]})
@@ -1862,10 +2933,36 @@ def review_approval(approval_id:str,body:ApprovalUpdate,user=Depends(get_user)):
         if row["workflow_run_id"]:
             run=one(conn,"SELECT state,payload_sha256 FROM workflow_runs WHERE id=? AND workspace_id=?",(row["workflow_run_id"],row["workspace_id"]))
             if not run or run["payload_sha256"]!=row["payload_sha256"] or run["state"]!="planned": raise HTTPException(409,"The approved payload changed or its plan is no longer pending")
+        gate_request=None
+        gate_business=None
+        if row["action"]=="venture.stage_gate":
+            gate_request=one(conn,"SELECT * FROM venture_stage_gate_requests WHERE approval_id=? AND workspace_id=?",(approval_id,row["workspace_id"]))
+            if not gate_request or gate_request["status"]!="pending": raise HTTPException(409,"Venture stage-gate request is missing or no longer pending")
+            gate_business=one(conn,"SELECT b.id,b.stage FROM businesses b JOIN venture_assessments a ON a.business_id=b.id WHERE a.id=? AND a.workspace_id=?",(gate_request["assessment_id"],row["workspace_id"]))
+            if not gate_business: raise HTTPException(409,"Venture business no longer exists")
+            if gate_business["stage"]!=gate_request["current_business_stage"]: raise HTTPException(409,"Venture stage changed after the gate was requested; submit a fresh review")
+        sop_to_publish=None
+        if row["action"]=="sop.publish":
+            sop_to_publish=one(conn,"SELECT d.id,d.workspace_id,d.current_version,d.status,v.title,v.content,v.status AS version_status FROM sop_documents d JOIN sop_versions v ON v.sop_id=d.id AND v.version=d.current_version WHERE d.id=? AND d.workspace_id=?",(row["sop_id"],row["workspace_id"]))
+            if not sop_to_publish or row["sop_version"]!=sop_to_publish["current_version"] or sop_to_publish["status"]=="archived" or sop_to_publish["version_status"]!="draft": raise HTTPException(409,"The submitted procedure version changed or is no longer publishable")
+            digest=hashlib.sha256(json.dumps({"sop_id":row["sop_id"],"version":row["sop_version"],"title":sop_to_publish["title"],"content":sop_to_publish["content"]},sort_keys=True,separators=(",",":")).encode()).hexdigest()
+            if not row["payload_sha256"] or digest!=row["payload_sha256"]: raise HTTPException(409,"The submitted procedure content changed; create a new review request")
         changed=one(conn,"UPDATE approvals SET status=?,reviewed_by=?,reviewed_at=? WHERE id=? AND status='pending' AND (expires_at IS NULL OR expires_at>?) RETURNING id",(body.status,user["id"],stamp,approval_id,stamp))
         if not changed: raise HTTPException(409,"Approval expired or was reviewed concurrently")
+        if sop_to_publish and body.status=="approved":
+            conn.execute("UPDATE sop_versions SET status='published' WHERE sop_id=? AND version=? AND status='draft'",(row["sop_id"],row["sop_version"]))
+            conn.execute("UPDATE sop_documents SET status='published',updated_at=? WHERE id=?",(stamp,row["sop_id"]))
+            audit(conn,user["id"],row["organization_id"],row["workspace_id"],"sop.published",{"sop_id":row["sop_id"],"version":row["sop_version"],"approval_id":approval_id})
+        elif sop_to_publish and body.status=="rejected":
+            audit(conn,user["id"],row["organization_id"],row["workspace_id"],"sop.publication_rejected",{"sop_id":row["sop_id"],"version":row["sop_version"],"approval_id":approval_id})
         audit(conn,user["id"],row["organization_id"],row["workspace_id"],"approval.reviewed",{"approval_id":approval_id,"status":body.status,"workflow_run_id":row["workflow_run_id"],"payload_sha256":row["payload_sha256"]})
-        return {"id":approval_id,"status":body.status,"payload_sha256":row["payload_sha256"],"expires_at":row["expires_at"],"note":"Review decision recorded only. No external action was performed."}
+        if gate_request:
+            if body.status=="approved":
+                advanced=one(conn,"UPDATE businesses SET stage=?,updated_at=? WHERE id=? AND stage=? RETURNING id",(gate_request["proposed_business_stage"],stamp,gate_business["id"],gate_request["current_business_stage"]))
+                if not advanced: raise HTTPException(409,"Venture stage changed while the gate was being reviewed")
+            conn.execute("UPDATE venture_stage_gate_requests SET status=?,reviewed_by=?,reviewed_at=? WHERE id=? AND status='pending'",(body.status,user["id"],stamp,gate_request["id"]))
+            audit(conn,user["id"],row["organization_id"],row["workspace_id"],"venture.stage_gate_reviewed",{"assessment_id":gate_request["assessment_id"],"request_id":gate_request["id"],"approval_id":approval_id,"decision":body.status,"business_stage":gate_request["proposed_business_stage"] if body.status=="approved" else gate_request["current_business_stage"]})
+        return {"id":approval_id,"status":body.status,"payload_sha256":row["payload_sha256"],"expires_at":row["expires_at"],"published_sop_id":row["sop_id"] if sop_to_publish and body.status=="approved" else None,"venture_stage":gate_request["proposed_business_stage"] if gate_request and body.status=="approved" else None,"note":"Review decision recorded. SOP publication occurs only after an independent approval; no external action was performed."}
 
 @app.get("/api/audit")
 def audit_events(workspace_id:str,user=Depends(get_user)):
@@ -1961,6 +3058,18 @@ def require_finance_operator(x_mifounders_finance_admin: Optional[str] = Header(
     expected=os.getenv("MIFOUNDERS_FINANCE_ADMIN_KEY","")
     if len(expected)<32 or not x_mifounders_finance_admin or not hmac.compare_digest(expected,x_mifounders_finance_admin):
         raise HTTPException(403,"Finance operator access is not configured or authorized")
+    return os.getenv("MIFOUNDERS_FINANCE_ADMIN_USER_ID","").strip() or None
+
+def finance_operator_audit(conn, operator_id: Optional[str], event_type: str, details: dict):
+    """Require a real, attributable finance operator and append an organization audit event."""
+    if not operator_id:
+        raise HTTPException(503,"A named finance operator identity must be configured before this change can be made.")
+    actor=one(conn,"SELECT id FROM users WHERE id=?",(operator_id,))
+    membership=one(conn,"SELECT organization_id FROM memberships WHERE user_id=? AND role IN ('owner','admin') ORDER BY CASE role WHEN 'owner' THEN 0 ELSE 1 END,organization_id LIMIT 1",(operator_id,))
+    if not actor or not membership:
+        raise HTTPException(503,"The configured finance operator must be an existing organization owner or admin.")
+    audit(conn,operator_id,membership["organization_id"],None,event_type,details)
+
 
 @app.post("/api/admin/ai/models")
 def admin_register_ai_model(body: dict, _operator=Depends(require_finance_operator)):
@@ -1974,6 +3083,7 @@ def admin_register_ai_model(body: dict, _operator=Depends(require_finance_operat
     with connect() as conn:
         conn.execute("INSERT INTO model_catalog(id,provider,model_name,model_tier,status,data_policy,max_input_tokens,created_at) VALUES(?,?,?,?, 'disabled',?,?,?)",
             (model_id,provider,model_name,tier,str(body.get("data_policy","standard"))[:80],max_input_tokens,now()))
+        finance_operator_audit(conn,_operator,"finance.ai_model_registered",{"model_id":model_id,"provider":provider,"model_name":model_name})
     return {"id":model_id,"provider":provider,"model_name":model_name,"max_input_tokens":max_input_tokens,"status":"disabled","note":"Model is disabled until a current price version is configured and separately enabled."}
 
 @app.post("/api/admin/ai/models/{model_id}/prices")
@@ -1990,16 +3100,58 @@ def admin_add_ai_model_price(model_id: str, body: dict, _operator=Depends(requir
         conn.execute("UPDATE model_price_versions SET effective_to=? WHERE model_id=? AND effective_to IS NULL",(stamp,model_id))
         conn.execute("INSERT INTO model_price_versions(id,model_id,input_micro_usd_per_million,output_micro_usd_per_million,cached_input_micro_usd_per_million,effective_from,source_url,created_at) VALUES(?,?,?,?,?,?,?,?)",
             (price_id,model_id,input_rate,output_rate,cached_rate,stamp,str(body.get("source_url",""))[:500],stamp))
+        finance_operator_audit(conn,_operator,"finance.ai_model_price_created",{"model_id":model_id,"price_version_id":price_id,"source_url_present":bool(str(body.get("source_url","")).strip())})
     return {"id":price_id,"model_id":model_id,"effective_from":stamp,"cached_input_micro_usd_per_million":cached_rate,"status":"configured_disabled"}
+
+@app.post("/api/admin/ai/models/{model_id}/privacy-approvals")
+def admin_approve_ai_model_privacy(model_id: str, body: dict, _operator=Depends(require_finance_operator)):
+    terms_url=str(body.get("terms_url","")).strip()
+    terms_version=str(body.get("terms_version","")).strip()
+    retention_policy=str(body.get("retention_policy","")).strip()
+    residency_region=str(body.get("residency_region","")).strip()
+    training_use=str(body.get("training_use","")).strip()
+    attribution_method=str(body.get("attribution_method","")).strip()
+    attribution_evidence_ref=str(body.get("attribution_evidence_ref","")).strip()
+    subprocessors_reviewed=body.get("subprocessors_reviewed") is True
+    if (not terms_url.startswith("https://") or len(terms_url)>1000 or not terms_version or len(terms_version)>120
+        or not retention_policy or len(retention_policy)>1000 or not residency_region or len(residency_region)>120
+        or training_use not in {"no_training","training_opt_in"} or not subprocessors_reviewed
+        or attribution_method!="provider_usage" or not attribution_evidence_ref or len(attribution_evidence_ref)>500):
+        raise HTTPException(422,"Complete provider terms, retention, residency, training, subprocessor, and provider-usage attribution evidence is required")
+    approval_id=uid(); stamp=now()
+    with connect() as conn:
+        model=one(conn,"SELECT id,provider,model_name FROM model_catalog WHERE id=?",(model_id,))
+        if not model: raise HTTPException(404,"Model not found")
+        superseded=conn.execute("UPDATE ai_model_privacy_approvals SET status='revoked',revoked_by=?,revoked_at=? WHERE model_id=? AND status='approved'",(_operator,stamp,model_id)).rowcount
+        if superseded:
+            finance_operator_audit(conn,_operator,"finance.ai_model_privacy_superseded",{"model_id":model_id,"superseded_approval_count":superseded})
+        conn.execute("INSERT INTO ai_model_privacy_approvals(id,model_id,status,terms_url,terms_version,retention_policy,residency_region,training_use,subprocessors_reviewed,attribution_method,attribution_evidence_ref,approved_by,approved_at,created_at) VALUES(?,?,'approved',?,?,?,?,?,1,?,?,?, ?,?)",
+            (approval_id,model_id,terms_url,terms_version,retention_policy,residency_region,training_use,attribution_method,attribution_evidence_ref,_operator,stamp,stamp))
+        finance_operator_audit(conn,_operator,"finance.ai_model_privacy_approved",{"model_id":model_id,"approval_id":approval_id,"terms_version":terms_version,"residency_region":residency_region,"training_use":training_use,"attribution_method":attribution_method})
+    return {"id":approval_id,"model_id":model_id,"status":"approved","approved_at":stamp,"attribution_method":attribution_method}
+
+@app.post("/api/admin/ai/models/{model_id}/privacy-approvals/{approval_id}/revoke")
+def admin_revoke_ai_model_privacy(model_id: str, approval_id: str, _operator=Depends(require_finance_operator)):
+    stamp=now()
+    with connect() as conn:
+        approval=one(conn,"SELECT id FROM ai_model_privacy_approvals WHERE id=? AND model_id=? AND status='approved'",(approval_id,model_id))
+        if not approval: raise HTTPException(404,"Active privacy approval not found")
+        conn.execute("UPDATE ai_model_privacy_approvals SET status='revoked',revoked_by=?,revoked_at=? WHERE id=? AND status='approved'",(_operator,stamp,approval_id))
+        conn.execute("UPDATE model_catalog SET status='disabled' WHERE id=? AND status='enabled'",(model_id,))
+        finance_operator_audit(conn,_operator,"finance.ai_model_privacy_revoked",{"model_id":model_id,"approval_id":approval_id})
+    return {"id":approval_id,"model_id":model_id,"status":"revoked","revoked_at":stamp}
 
 @app.post("/api/admin/ai/models/{model_id}/enable")
 def admin_enable_ai_model(model_id: str, _operator=Depends(require_finance_operator)):
     with connect() as conn:
         current=one(conn,"SELECT id FROM model_price_versions WHERE model_id=? AND effective_from<=? AND (effective_to IS NULL OR effective_to>?) ORDER BY effective_from DESC LIMIT 1",(model_id,now(),now()))
         if not current: raise HTTPException(409,"A current approved price version is required")
+        privacy=one(conn,"SELECT id,terms_version,residency_region,training_use,attribution_method FROM ai_model_privacy_approvals WHERE model_id=? AND status='approved' ORDER BY approved_at DESC LIMIT 1",(model_id,))
+        if not privacy: raise HTTPException(409,"A current model-specific privacy and provider-usage attribution approval is required")
+        finance_operator_audit(conn,_operator,"finance.ai_model_enabled",{"model_id":model_id,"price_version_id":current["id"],"privacy_approval_id":privacy["id"]})
         changed=conn.execute("UPDATE model_catalog SET status='enabled' WHERE id=? AND status='disabled'",(model_id,))
         if changed.rowcount!=1: raise HTTPException(404,"Disabled model not found")
-    return {"id":model_id,"status":"enabled","price_version_id":current["id"]}
+    return {"id":model_id,"status":"enabled","price_version_id":current["id"],"privacy_approval_id":privacy["id"]}
 
 @app.post("/api/admin/ai/platform-budgets")
 def admin_create_platform_ai_budget(body: dict, _operator=Depends(require_finance_operator)):
@@ -2012,6 +3164,7 @@ def admin_create_platform_ai_budget(body: dict, _operator=Depends(require_financ
         conn.execute("INSERT INTO ai_cost_budgets(id,scope_type,scope_id,period_type,period_start,limit_micro_usd,updated_at) VALUES(?,'platform','global',?,?,?,?) ON CONFLICT(scope_type,scope_id,period_type,period_start) DO UPDATE SET limit_micro_usd=excluded.limit_micro_usd,updated_at=excluded.updated_at,status='active'",
             (budget_id,period_type,period_start,limit,now()))
         row=one(conn,"SELECT * FROM ai_cost_budgets WHERE scope_type='platform' AND scope_id='global' AND period_type=? AND period_start=?",(period_type,period_start))
+        finance_operator_audit(conn,_operator,"finance.ai_platform_budget_updated",{"budget_id":row["id"],"limit_micro_usd":limit,"period_type":period_type,"period_start":period_start})
         return row
 
 # Whop billing — server-created checkout and verified, idempotent event processing.
@@ -2064,6 +3217,33 @@ def _post_billing_receipt(conn, order, payment, amount_minor):
         lines=[{"account_id":clearing,"debit_minor":amount_minor,"credit_minor":0,"memo":"Gross customer payment"},
                {"account_id":offset,"debit_minor":0,"credit_minor":amount_minor,"memo":"Deferred until earned or consumed"}])
 
+def _grant_subscription_ai_allowance(conn, order, membership_id, period_start, period_end):
+    """Grant one idempotent, plan-configured allowance lot that expires with its billing period."""
+    if not isinstance(period_start,str) or not period_start or not isinstance(period_end,str) or not period_end:
+        return "period_unavailable"
+    env_by_product={
+        "founder_monthly":"MIFOUNDERS_AI_ALLOWANCE_FOUNDER_MONTHLY_MICRO_USD",
+        "professional_monthly":"MIFOUNDERS_AI_ALLOWANCE_PROFESSIONAL_MONTHLY_MICRO_USD",
+        "business_monthly":"MIFOUNDERS_AI_ALLOWANCE_BUSINESS_MONTHLY_MICRO_USD",
+    }
+    env_name=env_by_product.get(order["product_key"])
+    if not env_name:
+        return "not_configured"
+    try:
+        units=int(os.getenv(env_name,"0") or "0")
+    except ValueError as exc:
+        raise ValueError("Invalid subscription AI allowance configuration for "+order["product_key"]) from exc
+    if units<=0:
+        return "not_configured"
+    grant_credit_lot(
+        conn,workspace_id=order["workspace_id"],user_id=order["user_id"],units=units,
+        source_type="subscription_allowance",source_id=membership_id,
+        idempotency_key="subscription-allowance:"+membership_id+":"+period_start,
+        expires_at=period_end,source_order_id=order["id"],source_period_start=period_start,
+    )
+    return "granted"
+
+
 def _process_whop_event(conn, event):
     event_type=event["type"]; data=event["data"]; metadata=data.get("metadata") if isinstance(data.get("metadata"),dict) else {}
     if event_type=="payment.succeeded":
@@ -2094,18 +3274,21 @@ def _process_whop_event(conn, event):
         conn.execute("UPDATE billing_orders SET amount_minor=?,currency='USD',status='paid',whop_payment_id=?,whop_membership_id=?,updated_at=? WHERE id=?",
             (amount_minor,data["id"],data.get("membership_id"),now(),order["id"]))
         if order["order_type"]=="ai_credits":
-            current=one(conn,"SELECT * FROM ai_credit_accounts WHERE workspace_id=? AND user_id=?",(order["workspace_id"],order["user_id"]))
-            balance=(current["balance_units"] if current else 0)+order["credit_units"]
-            if current: conn.execute("UPDATE ai_credit_accounts SET balance_units=?,updated_at=? WHERE id=?",(balance,now(),current["id"]))
-            else: conn.execute("INSERT INTO ai_credit_accounts(id,workspace_id,user_id,balance_units,updated_at) VALUES(?,?,?,?,?)",(uid(),order["workspace_id"],order["user_id"],balance,now()))
-            conn.execute("INSERT INTO ai_credit_events(id,workspace_id,user_id,event_type,units,balance_after,order_id,idempotency_key,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
-                (uid(),order["workspace_id"],order["user_id"],"purchase_grant",order["credit_units"],balance,order["id"],"whop-credit-grant:"+data["id"],now()))
+            expiry_days=int(os.getenv("MIFOUNDERS_AI_PURCHASE_CREDIT_EXPIRY_DAYS","0") or "0")
+            if expiry_days<0 or expiry_days>3650:
+                raise ValueError("MIFOUNDERS_AI_PURCHASE_CREDIT_EXPIRY_DAYS must be between 0 and 3650")
+            expires_at=(datetime.now(timezone.utc)+timedelta(days=expiry_days)).isoformat() if expiry_days else None
+            grant_credit_lot(conn,workspace_id=order["workspace_id"],user_id=order["user_id"],
+                units=int(order["credit_units"]),source_type="purchase",source_id=order["id"],
+                idempotency_key="whop-credit-grant:"+data["id"],expires_at=expires_at)
         return "processed"
     if event_type in {"membership.activated","membership.updated","membership.deactivated"}:
         membership_id=data.get("id")
         membership_metadata=data.get("metadata") if isinstance(data.get("metadata"),dict) else {}
         order_id=membership_metadata.get("mifounders_order_id")
-        order=one(conn,"SELECT * FROM billing_orders WHERE id=?",(order_id,)) if isinstance(order_id,str) else one(conn,"SELECT * FROM billing_orders WHERE whop_membership_id=?",(membership_id,))
+        order=one(conn,"SELECT * FROM billing_orders WHERE whop_membership_id=? AND status='paid' ORDER BY updated_at DESC LIMIT 1",(membership_id,)) if membership_id else None
+        if not order and isinstance(order_id,str):
+            order=one(conn,"SELECT * FROM billing_orders WHERE id=?",(order_id,))
         if not order or order["order_type"]!="subscription" or not membership_id: return "ignored"
         raw_status=str(data.get("status","active")).lower()
         status="active" if event_type=="membership.activated" else ("cancelled" if event_type=="membership.deactivated" else (raw_status if raw_status in {"active","trialing","past_due","cancelled","expired"} else "unknown"))
@@ -2119,6 +3302,10 @@ def _process_whop_event(conn, event):
         else:
             conn.execute("INSERT INTO billing_entitlements(id,workspace_id,user_id,product_key,status,source_membership_id,starts_at,ends_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
                 (uid(),order["workspace_id"],order["user_id"],order["product_key"],entitlement_status,membership_id,data.get("created_at") or now(),data.get("cancel_at"),now()))
+        if status in {"active","trialing"}:
+            period_start=data.get("current_period_start") or data.get("renewal_period_start")
+            period_end=data.get("current_period_end") or data.get("renewal_period_end")
+            _grant_subscription_ai_allowance(conn,order,membership_id,period_start,period_end)
         conn.execute("UPDATE billing_orders SET whop_membership_id=?,updated_at=? WHERE id=?",(membership_id,now(),order["id"]))
         return "processed"
     if event_type in {"refund.created","refund.updated"}:
@@ -2183,18 +3370,23 @@ def _process_whop_event(conn, event):
             previous_events=one(conn,"SELECT COALESCE(SUM(units),0) AS units FROM ai_credit_events WHERE order_id=? AND event_type='refund_reversal'",(order["id"],))
             already_reversed=int(previous_events["units"] or 0)
             units_to_reverse=target_reversed-already_reversed
-            credit=one(conn,"SELECT * FROM ai_credit_accounts WHERE workspace_id=? AND user_id=?",(order["workspace_id"],order["user_id"]))
-            if units_to_reverse>0 and credit:
-                units_deducted=min(int(credit["balance_units"]),units_to_reverse)
-                if units_deducted>0:
-                    balance=credit["balance_units"]-units_deducted
-                    conn.execute("UPDATE ai_credit_accounts SET balance_units=?,updated_at=? WHERE id=?",(balance,now(),credit["id"]))
-                    conn.execute("INSERT INTO ai_credit_events(id,workspace_id,user_id,event_type,units,balance_after,order_id,idempotency_key,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
-                        (uid(),order["workspace_id"],order["user_id"],"refund_reversal",units_deducted,balance,order["id"],"whop-credit-refund:"+refund_id,now()))
+            if units_to_reverse>0:
+                units_deducted=reverse_purchased_credit_lots(
+                    conn,workspace_id=order["workspace_id"],user_id=order["user_id"],
+                    order_id=order["id"],units=units_to_reverse,
+                    idempotency_key="whop-credit-refund:"+refund_id)
                 if units_deducted<units_to_reverse:
                     credit_reconciliation=True
-            elif units_to_reverse>0:
+        if order["order_type"]=="subscription":
+            if cumulative_refunded<order["amount_minor"]:
+                # Partial subscription refunds need an explicit proration policy; do not guess.
                 credit_reconciliation=True
+            elif order["whop_membership_id"]:
+                allowance_result=revoke_subscription_allowances(
+                    conn,workspace_id=order["workspace_id"],user_id=order["user_id"],
+                    membership_id=order["whop_membership_id"],order_id=order["id"])
+                if allowance_result["used_or_reserved_units"]>0:
+                    credit_reconciliation=True
 
         conn.execute("INSERT INTO billing_refunds(id,provider_refund_id,order_id,amount_minor,currency,status,created_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(provider_refund_id) DO UPDATE SET amount_minor=excluded.amount_minor,status=excluded.status",
             (uid(),refund_id,order["id"],refund_minor,"USD","succeeded",now()))
@@ -2241,19 +3433,25 @@ def _process_whop_event(conn, event):
                 payout_minor=_minor_units(raw_amount,amount_currency,amount_decimals)
             fee_minor=payout_minor_field("fee_amount")
             markup_fee_minor=payout_minor_field("markup_fee")
-            # Whop's withdrawal contract defines fee_type, not fee_paid_by/net_amount.
-            # Inclusive fees reduce the recipient's deposit; exclusive fees are added
-            # on top, so the recipient receives the full requested withdrawal amount.
+            provider_net_minor=payout_minor_field("net_amount")
             fee_type=data.get("fee_type") if data.get("fee_type") in {"inclusive","exclusive"} else None
-            fee_paid_by=None  # Retained as a legacy nullable column; not a Whop contract field.
-            net_minor=None
+            fee_paid_by=data.get("fee_paid_by") if data.get("fee_paid_by") in {"self","platform"} else None
+            derived_net=None
             if payout_minor is not None and fee_minor is not None and markup_fee_minor is not None:
-                if fee_type=="inclusive":
-                    net_minor=payout_minor-fee_minor-markup_fee_minor
-                elif fee_type=="exclusive":
-                    net_minor=payout_minor
-                elif fee_minor==0 and markup_fee_minor==0:
-                    net_minor=payout_minor
+                fees=fee_minor+markup_fee_minor
+                if fee_type=="inclusive" or fee_paid_by=="self":
+                    derived_net=payout_minor-fees
+                elif fee_type=="exclusive" or fee_paid_by=="platform":
+                    derived_net=payout_minor
+                elif fees==0:
+                    derived_net=payout_minor
+            # Prefer Whop's explicit net_amount when supplied, but reject contradictory
+            # fee semantics rather than silently reconciling an inconsistent payload.
+            net_minor=provider_net_minor if provider_net_minor is not None else derived_net
+            if provider_net_minor is not None and derived_net is not None and provider_net_minor!=derived_net:
+                raise ValueError("Whop payout net conflicts with fee fields")
+            if fee_type=="inclusive" and fee_paid_by=="platform" or fee_type=="exclusive" and fee_paid_by=="self":
+                raise ValueError("Whop payout fee fields conflict")
             if net_minor is not None and net_minor<0:
                 raise ValueError("negative payout net")
             payout_currency="USD" if amount_currency=="USD" else amount_currency
@@ -2328,7 +3526,7 @@ async def whop_webhook(request: Request):
     except WhopBillingError as exc: raise HTTPException(401,str(exc)) from exc
     delivery_id=request.headers.get("webhook-id") or event["id"]
     if not isinstance(delivery_id,str) or not delivery_id: raise HTTPException(400,"Missing Whop delivery ID.")
-    safe_data={k:event["data"].get(k) for k in ("id","payment_id","membership_id","amount","currency","decimals","status","renewal_period_start","renewal_period_end","created_at","cancel_at") if k in event["data"]}
+    safe_data={k:event["data"].get(k) for k in ("id","payment_id","membership_id","amount","currency","decimals","status","renewal_period_start","renewal_period_end","created_at","cancel_at","fee_amount","markup_fee","fee_type","fee_paid_by","net_amount","payout_request_id","trace_code","status_detail") if k in event["data"]}
     event_metadata=event["data"].get("metadata")
     if isinstance(event_metadata,dict):
         safe_data["metadata"]={k:event_metadata[k] for k in ("mifounders_order_id","mifounders_user_id") if k in event_metadata}
@@ -2345,11 +3543,59 @@ async def whop_webhook(request: Request):
             (status,now(),None if status=="processed" else outcome,delivery_id))
     return {"received":True,"outcome":outcome}
 
+@app.get("/api/ai/credits/balance")
+def ai_credit_balance(workspace_id: str, user=Depends(get_user)):
+    with connect() as conn:
+        member_workspace(conn,user["id"],workspace_id)
+        expire_credit_lots(conn,workspace_id=workspace_id,user_id=user["id"])
+        account=one(conn,"SELECT balance_units,updated_at FROM ai_credit_accounts WHERE workspace_id=? AND user_id=?",(workspace_id,user["id"]))
+        reservations=many(conn,"SELECT request_id,reserved_micro_usd,captured_micro_usd,released_micro_usd,status,created_at,settled_at FROM ai_credit_reservations WHERE workspace_id=? AND user_id=? ORDER BY created_at DESC LIMIT 50",(workspace_id,user["id"]))
+        return {"workspace_id":workspace_id,"available_micro_usd":int(account["balance_units"]) if account else 0,
+                "credit_unit":"1 unit = 1 micro-USD","currency":"USD","updated_at":account["updated_at"] if account else None,
+                "reservations":reservations,
+                "credit_lots":many(conn,"SELECT source_type,granted_units,remaining_units,expires_at,status,created_at FROM ai_credit_lots WHERE workspace_id=? AND user_id=? ORDER BY CASE WHEN expires_at IS NULL THEN 1 ELSE 0 END,expires_at,created_at DESC LIMIT 100",(workspace_id,user["id"])),
+                "note":"1 unit equals 1 micro-USD of provider cost. Subscription allowance lots expire at the end of their billing period; purchased lots expire only when a purchase-expiry policy is configured. Uncertain provider outcomes remain held for reconciliation."}
+
+
 @app.get("/api/billing/entitlements")
 def billing_entitlements(workspace_id: str, user=Depends(get_user)):
     with connect() as conn:
         member_workspace(conn,user["id"],workspace_id)
         return many(conn,"SELECT product_key,status,starts_at,ends_at,updated_at FROM billing_entitlements WHERE workspace_id=? AND user_id=? ORDER BY updated_at DESC",(workspace_id,user["id"]))
+
+@app.post("/api/finance/revenue-events", status_code=201)
+def finance_create_revenue_event(body: dict, user=Depends(get_user)):
+    workspace_id=str(body.get("workspace_id","")).strip()
+    if not workspace_id:
+        raise HTTPException(422,"workspace_id is required.")
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id)
+        owner_required(ws)
+        try:
+            return record_revenue_event(
+                conn,workspace_id=workspace_id,actor_id=user["id"],
+                source_type=body.get("source_type"),source_id=body.get("source_id"),
+                idempotency_key=body.get("idempotency_key"),
+                gross_amount_minor=body.get("gross_amount_minor"),
+                platform_revenue_minor=body.get("platform_revenue_minor"),
+                partner_payable_minor=body.get("partner_payable_minor",0),
+                tax_liability_minor=body.get("tax_liability_minor",0),
+                settlement_state=body.get("settlement_state","collected"),
+                venture_id=body.get("venture_id"),approval_reference=body.get("approval_reference"),
+                currency=body.get("currency","USD"))
+        except LedgerError as exc:
+            raise HTTPException(422,str(exc)) from exc
+
+
+@app.get("/api/finance/revenue-events")
+def finance_list_revenue_events(workspace_id: str, user=Depends(get_user)):
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id)
+        owner_required(ws)
+        return many(conn,"SELECT m.id,m.venture_id,m.source_type,m.source_id,m.currency,m.gross_amount_minor,m.platform_revenue_minor,"
+                    "m.partner_payable_minor,m.tax_liability_minor,m.settlement_state,m.approval_reference,m.journal_entry_id,e.status AS journal_status,m.created_at "
+                    "FROM monetization_revenue_events m JOIN finance_journal_entries e ON e.id=m.journal_entry_id WHERE m.workspace_id=? ORDER BY m.created_at DESC LIMIT 250",(workspace_id,))
+
 
 @app.get("/api/finance/dashboard")
 def finance_dashboard(workspace_id: str, user=Depends(get_user)):
@@ -2365,21 +3611,48 @@ def finance_dashboard(workspace_id: str, user=Depends(get_user)):
         venture_refunds=many(conn,"SELECT COALESCE(o.venture_id,'unassigned') AS venture_id,COALESCE(SUM(r.amount_minor),0) AS refunds_minor FROM billing_refunds r JOIN billing_orders o ON o.id=r.order_id WHERE o.workspace_id=? AND r.status='succeeded' GROUP BY o.venture_id",(workspace_id,))
         subs=many(conn,"SELECT product_key,status,COUNT(*) AS count FROM billing_subscriptions WHERE workspace_id=? GROUP BY product_key,status",(workspace_id,))
         credits=one(conn,"SELECT COALESCE(SUM(balance_units),0) AS outstanding_credit_units FROM ai_credit_accounts WHERE workspace_id=?",(workspace_id,))
+        payout_fees=one(conn,"SELECT COALESCE(SUM(fee_minor+markup_fee_minor),0) AS total FROM billing_payout_allocations WHERE workspace_id=?",(workspace_id,))
+        monetization=one(conn,"SELECT COALESCE(SUM(gross_amount_minor),0) AS gross_minor,"
+            "COALESCE(SUM(m.platform_revenue_minor),0) AS platform_revenue_minor,"
+            "COALESCE(SUM(m.partner_payable_minor),0) AS partner_payable_minor,"
+            "COALESCE(SUM(tax_liability_minor),0) AS tax_liability_minor,COUNT(*) AS events "
+            "FROM monetization_revenue_events m JOIN finance_journal_entries e ON e.id=m.journal_entry_id WHERE m.workspace_id=? AND e.status='posted'",(workspace_id,))
+        monetization_by_source=many(conn,"SELECT m.source_type,COUNT(*) AS events,COALESCE(SUM(m.gross_amount_minor),0) AS gross_minor,"
+            "COALESCE(SUM(m.platform_revenue_minor),0) AS platform_revenue_minor,"
+            "COALESCE(SUM(m.partner_payable_minor),0) AS partner_payable_minor,"
+            "COALESCE(SUM(m.tax_liability_minor),0) AS tax_liability_minor "
+            "FROM monetization_revenue_events m JOIN finance_journal_entries e ON e.id=m.journal_entry_id WHERE m.workspace_id=? AND e.status='posted' GROUP BY m.source_type ORDER BY m.source_type",(workspace_id,))
+        payout_fees_by_venture=many(conn,"SELECT COALESCE(o.venture_id,'unassigned') AS venture_id,COALESCE(SUM(a.fee_minor+a.markup_fee_minor),0) AS fees_minor FROM billing_payout_allocations a JOIN billing_orders o ON o.id=a.order_id WHERE a.workspace_id=? GROUP BY o.venture_id",(workspace_id,))
         order_rows=many(conn,"SELECT order_type,status,COUNT(*) AS count,COALESCE(SUM(amount_minor),0) AS amount_minor FROM billing_orders WHERE workspace_id=? GROUP BY order_type,status",(workspace_id,))
         venture_cost_map={row["venture_id"]:row["cost_micro_usd"] for row in by_venture}
         venture_revenue_map={row["venture_id"]:row["gross_minor"] for row in venture_revenue}
         venture_refund_map={row["venture_id"]:row["refunds_minor"] for row in venture_refunds}
-        venture_keys=sorted(set(venture_cost_map)|set(venture_revenue_map)|set(venture_refund_map))
+        venture_payout_fee_map={row["venture_id"]:row["fees_minor"] for row in payout_fees_by_venture}
+        venture_keys=sorted(set(venture_cost_map)|set(venture_revenue_map)|set(venture_refund_map)|set(venture_payout_fee_map))
         venture_profitability=[{"venture_id":key,"gross_cash_receipts_minor":venture_revenue_map.get(key,0),"refunds_minor":venture_refund_map.get(key,0),
-            "net_cash_receipts_minor":venture_revenue_map.get(key,0)-venture_refund_map.get(key,0),"ai_cost_micro_usd":venture_cost_map.get(key,0),
-            "cash_contribution_before_processor_fees_tax_and_recognition_usd":round((venture_revenue_map.get(key,0)-venture_refund_map.get(key,0))/100-venture_cost_map.get(key,0)/1000000,6)} for key in venture_keys]
+            "net_cash_receipts_minor":venture_revenue_map.get(key,0)-venture_refund_map.get(key,0),"payout_fees_minor":venture_payout_fee_map.get(key,0),"ai_cost_micro_usd":venture_cost_map.get(key,0),
+            "cash_contribution_before_tax_and_revenue_recognition_usd":round((venture_revenue_map.get(key,0)-venture_refund_map.get(key,0)-venture_payout_fee_map.get(key,0))/100-venture_cost_map.get(key,0)/1000000,6)} for key in venture_keys]
+        # Workspace-scoped source records reuse existing billing, ledger and AI meter rows.
+        source_orders=many(conn,"SELECT o.id,o.venture_id,o.order_type,o.product_key,o.amount_minor,o.currency,o.status,o.whop_payment_id,o.whop_membership_id,o.created_at,o.updated_at,j.id AS journal_entry_id,j.status AS journal_status FROM billing_orders o LEFT JOIN finance_journal_entries j ON j.workspace_id=o.workspace_id AND j.source_type='whop_payment' AND j.source_id=o.whop_payment_id WHERE o.workspace_id=? ORDER BY o.created_at DESC LIMIT 100",(workspace_id,))
+        source_refunds=many(conn,"SELECT r.id,r.provider_refund_id,r.order_id,r.amount_minor,r.currency,r.status,r.created_at,o.product_key,o.whop_payment_id,j.id AS refund_journal_entry_id,j.status AS refund_journal_status,(SELECT p.status FROM finance_journal_entries p WHERE p.workspace_id=o.workspace_id AND p.source_type='whop_payment' AND p.source_id=o.whop_payment_id ORDER BY p.posted_at DESC LIMIT 1) AS payment_journal_status FROM billing_refunds r JOIN billing_orders o ON o.id=r.order_id LEFT JOIN finance_journal_entries j ON j.workspace_id=o.workspace_id AND j.source_type='whop_refund' AND j.source_id=r.provider_refund_id WHERE o.workspace_id=? ORDER BY r.created_at DESC LIMIT 100",(workspace_id,))
+        source_ai_usage=many(conn,"SELECT r.id AS request_id,r.agent_id,r.venture_id,r.status,r.actual_input_tokens,r.actual_output_tokens,r.actual_micro_usd,r.created_at,r.settled_at,m.provider,m.model_name,s.provider_receipt_id,s.reconciled AS settlement_reconciled,s.created_at AS settlement_created_at FROM ai_model_requests r JOIN model_catalog m ON m.id=r.model_id LEFT JOIN ai_usage_settlements s ON s.request_id=r.id WHERE r.workspace_id=? ORDER BY r.created_at DESC LIMIT 100",(workspace_id,))
+        source_revenue_events=many(conn,"SELECT m.id,m.venture_id,m.source_type,m.source_id,m.gross_amount_minor,m.platform_revenue_minor,m.partner_payable_minor,m.tax_liability_minor,m.settlement_state,m.currency,m.journal_entry_id,e.status AS journal_status,m.created_at FROM monetization_revenue_events m JOIN finance_journal_entries e ON e.id=m.journal_entry_id WHERE m.workspace_id=? ORDER BY m.created_at DESC LIMIT 100",(workspace_id,))
+        source_payout_allocations=many(conn,"SELECT a.id,a.whop_payout_id,a.order_id,a.gross_amount_minor,a.fee_minor,a.markup_fee_minor,a.net_amount_minor,a.journal_entry_id,e.status AS journal_status,p.status AS payout_status,p.reconciliation_status,p.bank_reference,p.bank_amount_minor,p.bank_currency,p.net_amount_minor AS expected_payout_net_minor,p.updated_at FROM billing_payout_allocations a JOIN billing_payouts p ON p.whop_payout_id=a.whop_payout_id JOIN finance_journal_entries e ON e.id=a.journal_entry_id WHERE a.workspace_id=? ORDER BY a.created_at DESC LIMIT 100",(workspace_id,))
+        monetization_collected=one(conn,"SELECT COALESCE(SUM(m.gross_amount_minor),0) AS gross_minor,COALESCE(SUM(m.platform_revenue_minor),0) AS platform_minor FROM monetization_revenue_events m JOIN finance_journal_entries e ON e.id=m.journal_entry_id WHERE m.workspace_id=? AND e.status='posted' AND m.settlement_state='collected'",(workspace_id,))
+        monetization_receivable=one(conn,"SELECT COALESCE(SUM(m.gross_amount_minor),0) AS gross_minor,COALESCE(SUM(m.platform_revenue_minor),0) AS platform_minor FROM monetization_revenue_events m JOIN finance_journal_entries e ON e.id=m.journal_entry_id WHERE m.workspace_id=? AND e.status='posted' AND m.settlement_state='receivable'",(workspace_id,))
+        reconciliation_summary={
+            "orders":one(conn,"SELECT COUNT(*) AS count FROM billing_orders WHERE workspace_id=? AND status IN ('reconciliation_required','disputed')",(workspace_id,))["count"],
+            "refunds":one(conn,"SELECT COUNT(*) AS count FROM billing_refunds r JOIN billing_orders o ON o.id=r.order_id WHERE o.workspace_id=? AND r.status<>'succeeded'",(workspace_id,))["count"],
+            "allocated_payouts":one(conn,"SELECT COUNT(DISTINCT p.whop_payout_id) AS count FROM billing_payouts p JOIN billing_payout_allocations a ON a.whop_payout_id=p.whop_payout_id WHERE a.workspace_id=? AND p.reconciliation_status<>'matched'",(workspace_id,))["count"],
+            "ai_usage":one(conn,"SELECT COUNT(*) AS count FROM ai_model_requests r LEFT JOIN ai_usage_settlements s ON s.request_id=r.id WHERE r.workspace_id=? AND (r.status='unreconciled' OR (r.status='succeeded' AND (s.id IS NULL OR s.reconciled=0)))",(workspace_id,))["count"]
+        }
         return {"workspace_id":workspace_id,"currency":"USD","gross_cash_receipts_minor":revenue["gross_minor"],"refunds_minor":refunds["refunded_minor"],
             "net_cash_receipts_minor":revenue["gross_minor"]-refunds["refunded_minor"],"paid_orders":revenue["paid_orders"],
-            "ai_provider_cost_micro_usd":ai["ai_cost_micro_usd"],"ai_provider_cost_usd":round(ai["ai_cost_micro_usd"]/1000000,6),
-            "cash_contribution_before_processor_fees_tax_and_revenue_recognition_usd":round((revenue["gross_minor"]-refunds["refunded_minor"])/100-ai["ai_cost_micro_usd"]/1000000,6),
+            "processor_payout_fees_minor":payout_fees["total"],"recognized_monetization_gross_minor":monetization["gross_minor"],"recognized_platform_revenue_minor":monetization["platform_revenue_minor"],"monetization_partner_payables_minor":monetization["partner_payable_minor"],"monetization_tax_liability_minor":monetization["tax_liability_minor"],"monetization_events":monetization["events"],"monetization_by_source":monetization_by_source,"recognized_monetization_collected_gross_minor":monetization_collected["gross_minor"],"recognized_monetization_collected_platform_minor":monetization_collected["platform_minor"],"recognized_monetization_receivable_gross_minor":monetization_receivable["gross_minor"],"recognized_monetization_receivable_platform_minor":monetization_receivable["platform_minor"],"source_orders":source_orders,"source_refunds":source_refunds,"source_ai_usage":source_ai_usage,"source_revenue_events":source_revenue_events,"source_payout_allocations":source_payout_allocations,"reconciliation_summary":reconciliation_summary,"ai_provider_cost_micro_usd":ai["ai_cost_micro_usd"],"ai_provider_cost_usd":round(ai["ai_cost_micro_usd"]/1000000,6),
+            "cash_contribution_before_tax_and_revenue_recognition_usd":round((revenue["gross_minor"]-refunds["refunded_minor"]-payout_fees["total"])/100-ai["ai_cost_micro_usd"]/1000000,6),
             "settled_ai_requests":ai["settled_requests"],"ai_cost_by_agent":by_agent,"ai_cost_by_venture":by_venture,"venture_profitability":venture_profitability,
             "budgets":budgets,"subscriptions":subs,"outstanding_ai_credit_units":credits["outstanding_credit_units"],"orders_by_type_and_status":order_rows,
-            "accounting_note":"Cash contribution is not GAAP profit. It excludes processor fees, tax, infrastructure, deferred revenue recognition, and other operating costs."}
+            "accounting_note":"Cash contribution is not GAAP profit. It is after recorded processor payout fees and attributed AI provider costs; it excludes taxes, infrastructure, other operating costs, and deferred revenue recognition."}
 
 
 @app.get("/api/billing/catalog")
@@ -2409,9 +3682,10 @@ def admin_billing_reconciliation(_operator=Depends(require_finance_operator)):
     with connect() as conn:
         orders=many(conn,"SELECT id,workspace_id,user_id,order_type,product_key,amount_minor,currency,status,whop_payment_id,whop_membership_id,updated_at FROM billing_orders WHERE status IN ('reconciliation_required','disputed') ORDER BY updated_at DESC LIMIT 250")
         events=many(conn,"SELECT provider_event_id,event_type,processing_status,received_at,processed_at,error_code FROM billing_provider_events WHERE processing_status IN ('failed','received') ORDER BY received_at DESC LIMIT 250")
-        payouts=many(conn,"SELECT whop_payout_id,amount_minor,fee_minor,markup_fee_minor,net_amount_minor,fee_paid_by,fee_type,currency,status,status_detail,payout_request_id,trace_code,reconciliation_status,bank_reference,bank_amount_minor,bank_currency,updated_at FROM billing_payouts WHERE reconciliation_status<>'matched' ORDER BY updated_at DESC LIMIT 250")
+        payouts=many(conn,"SELECT whop_payout_id,amount_minor,fee_minor,markup_fee_minor,net_amount_minor,fee_paid_by,fee_type,currency,status,status_detail,payout_request_id,trace_code,reconciliation_status,bank_reference,bank_amount_minor,bank_currency,allocated_gross_minor,allocated_at,updated_at FROM billing_payouts WHERE reconciliation_status<>'matched' OR allocated_at IS NULL ORDER BY updated_at DESC LIMIT 250")
+        payout_allocations=many(conn,"SELECT a.whop_payout_id,a.order_id,a.workspace_id,a.gross_amount_minor,a.fee_minor,a.markup_fee_minor,a.net_amount_minor,a.journal_entry_id,a.created_at FROM billing_payout_allocations a ORDER BY a.created_at DESC LIMIT 250")
         refunds=many(conn,"SELECT r.provider_refund_id,r.order_id,r.amount_minor,r.currency,r.status,r.created_at,o.workspace_id,o.user_id,o.product_key FROM billing_refunds r JOIN billing_orders o ON o.id=r.order_id WHERE r.status<>'succeeded' ORDER BY r.created_at DESC LIMIT 250")
-        return {"orders":orders,"events":events,"payouts":payouts,"refunds":refunds,"note":"Payouts are account-level and may aggregate many workspaces; match to bank evidence before allocating them to workspace ledgers."}
+        return {"orders":orders,"events":events,"payouts":payouts,"payout_allocations":payout_allocations,"refunds":refunds,"note":"Payout allocations are immutable workspace ledger transfers created only after bank matching and source-payment validation."}
 
 
 @app.post("/api/admin/billing/payouts/{payout_id}/reconcile")
@@ -2431,6 +3705,7 @@ def admin_reconcile_whop_payout(payout_id: str, body: dict, _operator=Depends(re
         if payout["net_amount_minor"] is None or payout["currency"]!="USD":
             raise HTTPException(409,"Payout net deposit/currency requires manual review; it cannot be auto-matched.")
         mismatch=payout["net_amount_minor"]!=bank_amount
+        finance_operator_audit(conn,_operator,"finance.whop_payout_reconciled",{"payout_id":payout_id,"reconciliation_status":"mismatch" if mismatch else "matched","bank_reference_present":True,"bank_amount_minor":bank_amount})
         conn.execute("UPDATE billing_payouts SET reconciliation_status=?,bank_reference=?,bank_amount_minor=?,bank_currency=?,reconciled_by='finance_operator',reconciled_at=?,updated_at=? WHERE whop_payout_id=?",
             ("mismatch" if mismatch else "matched",bank_reference,bank_amount,currency,now(),now(),payout_id))
     if mismatch: raise HTTPException(409,"Bank amount does not match Whop payout amount; exception recorded.")
@@ -2438,3 +3713,117 @@ def admin_reconcile_whop_payout(payout_id: str, body: dict, _operator=Depends(re
             "gross_amount_minor":payout["amount_minor"],"fee_minor":payout["fee_minor"],
             "markup_fee_minor":payout["markup_fee_minor"],"net_amount_minor":payout["net_amount_minor"],
             "note":"Matched the net payout deposit to operator-supplied bank evidence; workspace allocation and ledger cash transfers remain separate controls."}
+
+@app.post("/api/admin/billing/payouts/{payout_id}/allocate")
+def admin_allocate_whop_payout(payout_id: str, body: dict, _operator=Depends(require_finance_operator)):
+    """Allocate a bank-matched aggregate withdrawal to its source workspace receipts."""
+    if not _operator:
+        raise HTTPException(503,"Set MIFOUNDERS_FINANCE_ADMIN_USER_ID to the authenticated finance operator user before posting ledger allocations.")
+    allocations=body.get("allocations")
+    if not isinstance(allocations,list) or not 1<=len(allocations)<=100:
+        raise HTTPException(422,"allocations must contain between 1 and 100 source orders.")
+    normalized=[]
+    seen=set()
+    for item in allocations:
+        if not isinstance(item,dict):
+            raise HTTPException(422,"Each allocation must be an object.")
+        order_id=item.get("order_id")
+        gross=item.get("gross_amount_minor")
+        fee=item.get("fee_minor",0)
+        markup=item.get("markup_fee_minor",0)
+        if not isinstance(order_id,str) or not order_id or order_id in seen:
+            raise HTTPException(422,"Each source order must be unique and valid.")
+        if any(isinstance(v,bool) or not isinstance(v,int) or v<0 for v in (gross,fee,markup)) or gross<=0:
+            raise HTTPException(422,"Allocation amounts must be non-negative integer minor units; gross must be positive.")
+        seen.add(order_id)
+        normalized.append({"order_id":order_id,"gross":gross,"fee":fee,"markup":markup})
+    with connect() as conn:
+        if getattr(conn,"is_postgres",False):
+            conn.execute("SELECT whop_payout_id FROM billing_payouts WHERE whop_payout_id=? FOR UPDATE",(payout_id,)).fetchone()
+        operator=one(conn,"SELECT id FROM users WHERE id=?",(_operator,))
+        if not operator: raise HTTPException(503,"Configured finance operator user is unavailable.")
+        payout=one(conn,"SELECT * FROM billing_payouts WHERE whop_payout_id=?",(payout_id,))
+        if not payout: raise HTTPException(404,"Whop payout not found.")
+        if payout["reconciliation_status"]!="matched" or payout["bank_amount_minor"] is None:
+            raise HTTPException(409,"Match the completed payout to bank evidence before allocating it.")
+        if payout["status"] not in {"completed","paid","succeeded"} or payout["currency"]!="USD":
+            raise HTTPException(409,"Only completed USD payouts can be allocated.")
+        existing=many(conn,"SELECT order_id,gross_amount_minor,fee_minor,markup_fee_minor,net_amount_minor,journal_entry_id FROM billing_payout_allocations WHERE whop_payout_id=? ORDER BY order_id",(payout_id,))
+        if existing:
+            requested=sorted((x["order_id"],x["gross"],x["fee"],x["markup"]) for x in normalized)
+            recorded=sorted((x["order_id"],x["gross_amount_minor"],x["fee_minor"],x["markup_fee_minor"]) for x in existing)
+            if requested!=recorded:
+                raise HTTPException(409,"This payout already has a different immutable allocation.")
+            return {"whop_payout_id":payout_id,"allocated":True,"idempotent_replay":True,
+                    "allocations":[{"order_id":x["order_id"],"journal_entry_id":x["journal_entry_id"]} for x in existing]}
+        if sum(x["gross"] for x in normalized)!=int(payout["amount_minor"] or 0):
+            raise HTTPException(409,"Allocated gross must equal the Whop payout amount exactly.")
+        fee_type=payout["fee_type"]
+        fee_paid_by=payout["fee_paid_by"]
+        if fee_type not in {None,"inclusive","exclusive"} or fee_paid_by not in {None,"self","platform"}:
+            raise HTTPException(409,"Unknown Whop fee treatment requires manual review.")
+        if fee_type=="inclusive" and fee_paid_by=="platform":
+            raise HTTPException(409,"Conflicting Whop fee treatment fields require manual review.")
+        workspace_bears_fees=(fee_paid_by=="self" or (fee_paid_by is None and fee_type in {"inclusive","exclusive"}))
+        if not workspace_bears_fees and (sum(x["fee"] for x in normalized) or sum(x["markup"] for x in normalized)):
+            raise HTTPException(422,"Platform-paid fees must not be allocated to workspace expenses.")
+        if workspace_bears_fees:
+            if sum(x["fee"] for x in normalized)!=int(payout["fee_minor"] or 0) or sum(x["markup"] for x in normalized)!=int(payout["markup_fee_minor"] or 0):
+                raise HTTPException(409,"Workspace fee allocations must equal the Whop fee and markup totals.")
+        elif int(payout["fee_minor"] or 0)+int(payout["markup_fee_minor"] or 0)>0 and fee_paid_by!="platform":
+            raise HTTPException(409,"Fee payer is unknown; workspace fee allocation is blocked.")
+        inclusive=(fee_type=="inclusive" or (fee_type is None and fee_paid_by=="self"))
+        if fee_type=="exclusive" and fee_paid_by=="self":
+            raise HTTPException(409,"Whop fee_type and fee_paid_by conflict; manual review is required.")
+        if fee_type=="exclusive":
+            inclusive=False
+        expected_net=sum(x["gross"]-(x["fee"]+x["markup"]) if inclusive and workspace_bears_fees else x["gross"] for x in normalized)
+        if expected_net!=int(payout["bank_amount_minor"]):
+            raise HTTPException(409,"Allocation net does not equal the matched bank deposit.")
+        workspace_totals={}
+        prepared=[]
+        for item in normalized:
+            order=one(conn,"SELECT * FROM billing_orders WHERE id=?",(item["order_id"],))
+            if not order or order["currency"]!="USD" or order["status"] not in {"paid","refunded"} or not order["whop_payment_id"]:
+                raise HTTPException(409,"Every allocation must reference a confirmed USD payment order.")
+            refunded=one(conn,"SELECT COALESCE(SUM(amount_minor),0) AS amount FROM billing_refunds WHERE order_id=? AND status='succeeded'",(order["id"],))
+            already=one(conn,"SELECT COALESCE(SUM(gross_amount_minor),0) AS amount FROM billing_payout_allocations WHERE order_id=?",(order["id"],))
+            available=int(order["amount_minor"])-int(refunded["amount"] or 0)-int(already["amount"] or 0)
+            if item["gross"]>available:
+                raise HTTPException(409,"An allocation exceeds the unrefunded, unallocated source payment balance.")
+            fees=item["fee"]+item["markup"] if workspace_bears_fees else 0
+            net=item["gross"]-fees if inclusive else item["gross"]
+            clearing_credit=item["gross"] if inclusive or not workspace_bears_fees else item["gross"]+fees
+            workspace_totals.setdefault(order["workspace_id"],{"clearing_credit":0})
+            workspace_totals[order["workspace_id"]]["clearing_credit"]+=clearing_credit
+            prepared.append((item,order,net,clearing_credit,fees))
+        for workspace_id,total in workspace_totals.items():
+            clearing=_ledger_account(conn,workspace_id,"1010","Whop processor clearing","asset",_operator)
+            balance=one(conn,"SELECT COALESCE(SUM(l.debit_minor-l.credit_minor),0) AS amount FROM finance_journal_lines l WHERE l.workspace_id=? AND l.account_id=?",(workspace_id,clearing))
+            if int(balance["amount"] or 0)<total["clearing_credit"]:
+                raise HTTPException(409,"Workspace processor-clearing balance is insufficient for this allocation.")
+        posted=[]
+        for item,order,net,clearing_credit,fees in prepared:
+            wid=order["workspace_id"]
+            clearing=_ledger_account(conn,wid,"1010","Whop processor clearing","asset",_operator)
+            bank=_ledger_account(conn,wid,"1000","Bank cash","asset",_operator)
+            lines=[{"account_id":bank,"debit_minor":net,"credit_minor":0,"memo":"Matched Whop withdrawal deposit"}]
+            if item["fee"] and workspace_bears_fees:
+                fee_account=_ledger_account(conn,wid,"5200","Processor withdrawal fee expense","expense",_operator)
+                lines.append({"account_id":fee_account,"debit_minor":item["fee"],"credit_minor":0,"memo":"Whop withdrawal fee"})
+            if item["markup"] and workspace_bears_fees:
+                markup_account=_ledger_account(conn,wid,"5210","Processor withdrawal markup expense","expense",_operator)
+                lines.append({"account_id":markup_account,"debit_minor":item["markup"],"credit_minor":0,"memo":"Whop withdrawal markup"})
+            lines.append({"account_id":clearing,"debit_minor":0,"credit_minor":clearing_credit,"memo":"Clear allocated Whop payment balance"})
+            entry=post_journal_entry(conn,workspace_id=wid,actor_id=_operator,source_type="whop_payout_allocation",
+                source_id=payout_id+":"+order["id"],idempotency_key="whop-payout-allocation:"+payout_id+":"+order["id"],
+                description="Allocate matched Whop withdrawal "+payout_id,currency="USD",lines=lines)
+            allocation_id=uid()
+            conn.execute("INSERT INTO billing_payout_allocations(id,whop_payout_id,order_id,workspace_id,gross_amount_minor,fee_minor,markup_fee_minor,net_amount_minor,journal_entry_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (allocation_id,payout_id,order["id"],wid,item["gross"],item["fee"] if workspace_bears_fees else 0,item["markup"] if workspace_bears_fees else 0,net,entry,now()))
+            posted.append({"order_id":order["id"],"workspace_id":wid,"gross_amount_minor":item["gross"],"net_amount_minor":net,"journal_entry_id":entry})
+        finance_operator_audit(conn,_operator,"finance.whop_payout_allocated",{"payout_id":payout_id,"allocation_count":len(normalized),"gross_amount_minor":sum(x["gross"] for x in normalized)})
+        conn.execute("UPDATE billing_payouts SET allocated_at=?,allocated_gross_minor=?,updated_at=? WHERE whop_payout_id=?",
+            (now(),sum(x["gross"] for x in normalized),now(),payout_id))
+    return {"whop_payout_id":payout_id,"allocated":True,"idempotent_replay":False,"allocations":posted,
+            "note":"Workspace bank cash, processor clearing, and workspace-borne withdrawal fees were posted as balanced immutable journal entries."}
