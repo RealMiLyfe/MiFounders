@@ -406,7 +406,7 @@ def main():
             page.locator('#proj-name').fill('QA launch project updated')
             page.locator('[data-project-save]').click()
             wait_for(lambda: page.locator('#proj-name').input_value()=='QA launch project updated', 'project edit save')
-            page.locator('[data-action="new-sop"]').click()
+            page.locator('[data-action="new-sop"]').first.click()
             page.locator('#mf-title').fill('QA intake procedure')
             page.locator('#mf-content').fill('Receive the request, confirm its scope, assign an owner, and record the next step.')
             page.locator('#modal-submit').click()
