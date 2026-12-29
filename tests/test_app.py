@@ -430,7 +430,7 @@ def test_migrations_are_versioned(client):
     from app.db import connect, many, DATABASE_URL
     with connect() as db:
         versions=many(db,'SELECT version FROM schema_migrations ORDER BY version')
-        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps','0023_whop_payout_fee_and_net_fields','0024_whop_withdrawal_fee_type','0025_whop_payout_workspace_allocations','0026_ai_credit_usage_reservations','0027_verified_provider_model_ids_and_prices','0028_current_anthropic_model_aliases','0029_ai_agent_model_outputs','0030_ai_credit_lots_and_expiry','0031_agent_worker_heartbeats','0032_monetization_revenue_events','0033_current_provider_catalog_refresh','0034_correct_openai_standard_model_and_price','0035_agent_capability_matrix','0036_agent_job_delegation','0037_daily_retention_lease','0038_workspace_retention_holds','0039_marketing_campaign_lifecycle','0040_workspace_teams','0041_venture_validation_assessments','0042_business_operating_blueprints','0043_sop_publication_approvals']
+        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps','0023_whop_payout_fee_and_net_fields','0024_whop_withdrawal_fee_type','0025_whop_payout_workspace_allocations','0026_ai_credit_usage_reservations','0027_verified_provider_model_ids_and_prices','0028_current_anthropic_model_aliases','0029_ai_agent_model_outputs','0030_ai_credit_lots_and_expiry','0031_agent_worker_heartbeats','0032_monetization_revenue_events','0033_current_provider_catalog_refresh','0034_correct_openai_standard_model_and_price','0035_agent_capability_matrix','0036_agent_job_delegation','0037_daily_retention_lease','0038_workspace_retention_holds','0039_marketing_campaign_lifecycle','0040_workspace_teams','0041_venture_validation_assessments','0042_business_operating_blueprints','0043_sop_publication_approvals','0044_sales_growth_pipeline_activity','0045_automation_workflow_builder','0046_automation_trigger_outbox','0047_ai_model_privacy_approvals']
         if DATABASE_URL.startswith(("postgresql://", "postgres://")):
             table= db.execute("SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='auth_rate_limits'").fetchone()
         else:
@@ -1138,7 +1138,7 @@ def test_migrations_are_idempotent_and_add_pending_invitation_index(client):
         else:
             index_row=db.execute("SELECT name FROM sqlite_master WHERE type='index' AND name='uq_org_invitations_pending_email'").fetchone()
         assert index_row is not None
-        assert len(versions)==len(set(versions)) and versions[-1]=='0043_sop_publication_approvals'
+        assert len(versions)==len(set(versions)) and versions[-1]=='0047_ai_model_privacy_approvals'
         organization_id=db.execute('SELECT organization_id FROM workspaces WHERE id=?',(workspace_id,)).fetchone()['organization_id']
         owner_id=db.execute("SELECT id FROM users WHERE email='founder@example.com'").fetchone()['id']
         stamp='2026-12-09T00:00:00+00:00'
@@ -1375,7 +1375,11 @@ def test_whop_subscription_renewal_creates_a_distinct_receipt_and_journal(client
 
 def test_whop_payout_event_is_tracked_and_reconciled_against_bank_evidence(client,monkeypatch):
     from app import main as main_module
+    register(client,"payout-reconcile-operator@example.com")
+    with connect() as conn:
+        operator_id=conn.execute("SELECT id FROM users WHERE email='payout-reconcile-operator@example.com'").fetchone()["id"]
     monkeypatch.setenv("MIFOUNDERS_FINANCE_ADMIN_KEY","a"*48)
+    monkeypatch.setenv("MIFOUNDERS_FINANCE_ADMIN_USER_ID",operator_id)
     pending={"id":"msg_payout_pending","type":"payout.created","data":{"id":"po_sandbox_pending","status":"requested","amount":"10.00","currency":"usd","fee_amount":"0.00","markup_fee":"0.00","fee_type":"inclusive"}}
     monkeypatch.setattr(main_module,"verify_whop_webhook",lambda raw,headers:pending)
     assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":"msg_payout_pending"}).status_code==200
@@ -1629,7 +1633,7 @@ def test_subscription_ai_allowance_is_period_expiring_and_idempotent(client,monk
         balance=conn.execute("SELECT balance_units FROM ai_credit_accounts WHERE workspace_id=? AND user_id=?",(workspace_id,user_id)).fetchone()["balance_units"]
     assert balance==7500 and len(lots)==1
     assert lots[0]["source_type"]=="subscription_allowance" and lots[0]["source_id"]=="mem_allowance"
-    assert lots[0]["granted_units"]==7500 and lots[0]["remaining_units"]==7500 and lots[0]["expires_at"]==period_end
+    assert lots[0]["granted_units"]==7500 and lots[0]["remaining_units"]==7500 and lots[0]["expires_at"]==period_end.replace("Z","+00:00")
     assert lots[0]["source_order_id"]==order_id and lots[0]["source_period_start"]==period_start
     main_module.verify_whop_webhook=lambda raw,headers: {"id":"msg_allowance_membership_update","type":"membership.updated","data":membership}
     assert client.post("/api/webhooks/whop",content=b"x",headers={"webhook-id":"msg_allowance_membership_update"}).json()["outcome"]=="processed"
@@ -2618,3 +2622,431 @@ def test_rejected_venture_stage_gate_does_not_advance_business(client):
     assert current["stage"]=="idea"
     stage_gate=client.get("/api/venture/assessments",params={"workspace_id":workspace_id}).json()[0]["stage_gate_requests"][0]
     assert stage_gate["status"]=="rejected"
+
+
+def test_sales_growth_opportunity_owner_followup_activity_and_stage_history(client):
+    from app.db import connect
+    workspace_id=register(client,"sales-owner@example.com")["workspace_id"]
+    owner_id=client.get("/api/auth/me").json()["user"]["id"]
+    contact=client.post("/api/contacts",json={"workspace_id":workspace_id,"name":"Morgan Buyer","relationship":"lead"})
+    assert contact.status_code==201,contact.text
+    opportunity=client.post("/api/opportunities",json={
+        "workspace_id":workspace_id,"name":"Pilot service agreement","contact_id":contact.json()["id"],
+        "stage":"qualification","estimated_value_cents":125000,"currency":"USD",
+        "owner_user_id":owner_id,"next_step":"Confirm service scope and delivery window.",
+        "follow_up_date":"2027-01-15","expected_close_date":"2027-02-01","notes":"Manual pipeline estimate."
+    })
+    assert opportunity.status_code==201,opportunity.text
+    oid=opportunity.json()["id"]
+    listed=client.get("/api/opportunities",params={"workspace_id":workspace_id})
+    assert listed.status_code==200
+    row=listed.json()[0]
+    assert row["owner_user_id"]==owner_id and row["next_step"].startswith("Confirm service")
+    assert row["follow_up_date"]=="2027-01-15" and row["stage_history"][0]["to_stage"]=="qualification"
+    activity=client.post(f"/api/opportunities/{oid}/activities",json={"activity_type":"call","subject":"Discovery call","body":"Discussed current process and next step."})
+    assert activity.status_code==201,activity.text
+    changed=client.patch(f"/api/opportunities/{oid}",json={"name":"Pilot service agreement — revised","stage":"proposal","follow_up_date":"2027-01-20","next_step":"Send a written scope summary."})
+    assert changed.status_code==200 and changed.json()["name"].endswith("revised")
+    history=client.get(f"/api/opportunities/{oid}/stage-history")
+    assert history.status_code==200 and len(history.json())==2
+    activities=client.get(f"/api/opportunities/{oid}/activities")
+    assert activities.status_code==200 and activities.json()[0]["subject"]=="Discovery call"
+    export=client.get(f"/api/workspaces/{workspace_id}/export")
+    assert export.status_code==200
+    assert export.json()["opportunities"][0]["owner_user_id"]==owner_id
+    assert export.json()["opportunity_activities"][0]["opportunity_id"]==oid
+    assert len(export.json()["opportunity_stage_history"])==2
+    with connect() as db:
+        events={r["event_type"] for r in db.execute("SELECT event_type FROM audit_events WHERE workspace_id=?",(workspace_id,)).fetchall()}
+    assert {"opportunity.created","opportunity.activity_created","opportunity.stage_changed"}<=events
+
+
+def test_sales_growth_validates_followup_dates_and_activity_tenant_scope(client):
+    workspace_id=register(client,"sales-date-owner@example.com")["workspace_id"]
+    opportunity=client.post("/api/opportunities",json={"workspace_id":workspace_id,"name":"Date validation opportunity","follow_up_date":"15-01-2027"})
+    assert opportunity.status_code==422
+    opportunity=client.post("/api/opportunities",json={"workspace_id":workspace_id,"name":"Date validation opportunity"})
+    assert opportunity.status_code==201
+    oid=opportunity.json()["id"]
+    assert client.post(f"/api/opportunities/{oid}/activities",json={"activity_type":"email","subject":"Draft follow-up","occurred_at":"2027-01-01T10:00:00"}).status_code==422
+    outsider=TestClient(app)
+    try:
+        register(outsider,"sales-outsider@example.com")
+        assert outsider.get(f"/api/opportunities/{oid}/activities").status_code==404
+        assert outsider.post(f"/api/opportunities/{oid}/activities",json={"activity_type":"note","subject":"Not authorized"}).status_code==404
+    finally:
+        outsider.close()
+
+
+def test_intelligence_analytics_is_workspace_scoped_and_excludes_financial_claims(client):
+    wid=register(client)['workspace_id']
+    business=client.post('/api/businesses',json={'workspace_id':wid,'name':'Analytics venture','stage':'validating'})
+    assert business.status_code==200
+    task=client.post('/api/tasks',json={'workspace_id':wid,'title':'Overdue analytics task','due_date':'2020-01-01'})
+    assert task.status_code==200
+    overview=client.get('/api/analytics/overview',params={'workspace_id':wid})
+    assert overview.status_code==200,overview.text
+    data=overview.json()
+    assert data['totals']['businesses']==1
+    assert data['totals']['tasks']==1 and data['totals']['open_tasks']==1
+    assert data['attention']['overdue_tasks']==1
+    assert {'label':'validating','count':1} in data['breakdowns']['business_stages']
+    assert data['data_quality']['opportunity_values']=='excluded'
+    assert data['data_quality']['financial_performance']=='not_provided'
+    with TestClient(app) as outsider:
+        register(outsider,'analytics-outsider@example.com')
+        assert outsider.get('/api/analytics/overview',params={'workspace_id':wid}).status_code==404
+    assert client.get('/api/analytics/overview',params={'workspace_id':'not-a-workspace'}).status_code==404
+
+
+def test_automation_workflow_builder_versions_conditions_and_approval_are_governed(client):
+    from app.db import connect
+    from fastapi.testclient import TestClient
+    wid=register(client)['workspace_id']
+    config={
+        'workspace_id':wid,'name':'New customer intake','description':'Draft an internal intake task after qualification.',
+        'trigger_type':'manual','trigger_config':{},
+        'conditions':[{'field':'input.priority','operator':'equals','value':'high'}],
+        'actions':[{'type':'draft_task','title':'Review new customer intake','description':'Prepare a founder review.','division_id':'sales-growth'},
+                   {'type':'request_approval','summary':'Review the proposed intake follow-up.'}]
+    }
+    created=client.post('/api/automation/workflows',json=config)
+    assert created.status_code==201,created.text
+    workflow_id=created.json()['id']
+    assert created.json()['execution_enabled'] is False
+    assert client.get('/api/automation/workflows',params={'workspace_id':wid}).json()[0]['version_state']=='draft'
+    before=client.get('/api/tasks',params={'workspace_id':wid}).json()
+    premature=client.post(f'/api/automation/workflows/{workflow_id}/runs',json={'workspace_id':wid,'inputs':{'priority':'high'}})
+    assert premature.status_code==409
+    published=client.post(f'/api/automation/workflows/{workflow_id}/publish',params={'workspace_id':wid})
+    assert published.status_code==200 and published.json()['status']=='published'
+    skipped=client.post(f'/api/automation/workflows/{workflow_id}/runs',json={'workspace_id':wid,'inputs':{'priority':'low'}})
+    assert skipped.status_code==201 and skipped.json()['status']=='skipped_condition'
+    run=client.post(f'/api/automation/workflows/{workflow_id}/runs',headers={'Idempotency-Key':'intake-run-001'},
+                    json={'workspace_id':wid,'inputs':{'priority':'high'}})
+    assert run.status_code==201,run.text
+    run_id=run.json()['id']
+    assert run.json()['status']=='awaiting_approval' and run.json()['approval_required'] is True
+    replay=client.post(f'/api/automation/workflows/{workflow_id}/runs',headers={'Idempotency-Key':'intake-run-001'},
+                       json={'workspace_id':wid,'inputs':{'priority':'high'}})
+    assert replay.status_code==201 and replay.json()['idempotent_replay'] is True
+    conflict=client.post(f'/api/automation/workflows/{workflow_id}/runs',headers={'Idempotency-Key':'intake-run-001'},
+                         json={'workspace_id':wid,'inputs':{'priority':'normal'}})
+    assert conflict.status_code==409
+    self_review=client.post(f'/api/automation/runs/{run_id}/review',json={'decision':'approve','notes':'Self approval'})
+    assert self_review.status_code==403
+    reviewer=TestClient(app)
+    register(reviewer,'automation-reviewer@example.com')
+    reviewer_id=reviewer.get('/api/auth/me').json()['user']['id']
+    with connect() as db:
+        org=db.execute('SELECT organization_id FROM workspaces WHERE id=?',(wid,)).fetchone()['organization_id']
+        db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,'admin')",(reviewer_id,org))
+    approved=reviewer.post(f'/api/automation/runs/{run_id}/review',json={'decision':'approve','notes':'Reviewed exact workflow snapshot.'})
+    assert approved.status_code==200,approved.text
+    assert approved.json()['status']=='approved_not_executed'
+    assert approved.json()['execution_enabled'] is False
+    after=client.get('/api/tasks',params={'workspace_id':wid}).json()
+    assert len(after)==len(before),'Approval must not execute the configured draft-task action.'
+    runs=client.get('/api/automation/runs',params={'workspace_id':wid})
+    assert runs.status_code==200
+    statuses={item['id']:item['status'] for item in runs.json()}
+    assert statuses[run_id]=='approved_not_executed'
+    assert statuses[skipped.json()['id']]=='skipped_condition'
+
+
+def test_automation_workflow_new_version_supersedes_prior_without_changing_run_snapshot(client):
+    wid=register(client)['workspace_id']
+    config={'workspace_id':wid,'name':'Weekly operations review','description':'First version',
+        'trigger_type':'manual','conditions':[],
+        'actions':[{'type':'draft_task','title':'Review weekly operations','description':'','division_id':'operations-center'}]}
+    created=client.post('/api/automation/workflows',json=config)
+    assert created.status_code==201,created.text
+    workflow_id=created.json()['id']
+    assert client.post(f'/api/automation/workflows/{workflow_id}/publish',params={'workspace_id':wid}).status_code==200
+    run=client.post(f'/api/automation/workflows/{workflow_id}/runs',json={'workspace_id':wid,'inputs':{}})
+    assert run.status_code==201
+    changed={**config,'description':'Revised version','actions':[{'type':'draft_task','title':'Review revised operations','description':'Updated plan only.','division_id':'operations-center'}]}
+    version=client.post(f'/api/automation/workflows/{workflow_id}/versions',json=changed)
+    assert version.status_code==201 and version.json()['version']==2
+    assert client.post(f'/api/automation/workflows/{workflow_id}/publish',params={'workspace_id':wid}).status_code==200
+    history=client.get(f'/api/automation/workflows/{workflow_id}/versions',params={'workspace_id':wid})
+    assert history.status_code==200
+    assert [item['state'] for item in history.json()]==['published','superseded']
+    run_after=client.get('/api/automation/runs',params={'workspace_id':wid}).json()
+    saved=next(item for item in run_after if item['id']==run.json()['id'])
+    assert saved['snapshot']['version']==1
+    assert saved['snapshot']['actions'][0]['title']=='Review weekly operations'
+
+
+def test_automation_workflow_rejects_unreviewed_actions_and_isolates_workspaces(client):
+    wid=register(client)['workspace_id']
+    invalid={'workspace_id':wid,'name':'Unsafe automation','trigger_type':'manual','conditions':[],
+        'actions':[{'type':'run_shell','command':'echo no'}]}
+    assert client.post('/api/automation/workflows',json=invalid).status_code==422
+    other=TestClient(app)
+    other_wid=register(other,'automation-outsider@example.com')['workspace_id']
+    response=other.get('/api/automation/workflows',params={'workspace_id':wid})
+    assert response.status_code==404
+    assert client.get('/api/automation/workflows',params={'workspace_id':other_wid}).status_code==404
+
+
+def test_automation_event_trigger_uses_audit_outbox_and_recovers_expired_claim(client):
+    from app.db import connect
+    from app.automation_engine import process_automation_events
+    wid=register(client)['workspace_id']
+    config={'workspace_id':wid,'name':'Task intake event','description':'React to a task record event.',
+        'trigger_type':'event','trigger_config':{'event_type':'task.created'},'conditions':[],
+        'actions':[{'type':'draft_task','title':'Review triggered task','description':'Plan only.','division_id':'operations-center'}],
+        'approval_policy':'always'}
+    created=client.post('/api/automation/workflows',json=config)
+    assert created.status_code==201,created.text
+    workflow_id=created.json()['id']
+    assert client.post(f'/api/automation/workflows/{workflow_id}/publish',params={'workspace_id':wid}).status_code==200
+    assert client.post(f'/api/automation/workflows/{workflow_id}/runs',json={'workspace_id':wid,'inputs':{}}).status_code==409
+    task=client.post('/api/tasks',json={'workspace_id':wid,'title':'QA event source task','description':'Trigger test','division_id':'operations-center'})
+    assert task.status_code==200,task.text
+    changed={**config,'name':'Task intake event revised','actions':[{'type':'draft_task','title':'Revised event action','description':'New version plan only.','division_id':'operations-center'}]}
+    v2=client.post(f'/api/automation/workflows/{workflow_id}/versions',json=changed)
+    assert v2.status_code==201 and v2.json()['version']==2
+    assert client.post(f'/api/automation/workflows/{workflow_id}/publish',params={'workspace_id':wid}).status_code==200
+    with connect() as db:
+        outbox=db.execute("SELECT id,status,attempts,workflow_version_id,workflow_name FROM automation_event_outbox WHERE workspace_id=? AND event_type='task.created'",(wid,)).fetchone()
+        assert outbox and outbox['status']=='pending'
+        assert outbox['workflow_version_id']==created.json()['version_id']
+        assert outbox['workflow_name']=='Task intake event'
+        db.execute("UPDATE automation_event_outbox SET status='processing',claimed_by='crashed-worker',lease_expires_at='2000-01-01T00:00:00+00:00' WHERE id=?",(outbox['id'],))
+    result=process_automation_events(worker_id='automation-test-worker')
+    assert result['claimed']==1 and result['processed']==1 and result['runs_created']==1
+    assert result['dead_lettered']==0
+    runs=client.get('/api/automation/runs',params={'workspace_id':wid}).json()
+    assert len(runs)==1
+    run=runs[0]
+    assert run['status']=='awaiting_approval'
+    assert run['snapshot']['trigger_type']=='event'
+    assert run['snapshot']['version']==1
+    assert run['snapshot']['workflow_name']=='Task intake event'
+    assert run['snapshot']['actions'][0]['title']=='Review triggered task'
+    assert run['inputs']['event_type']=='task.created'
+    assert run['inputs']['task_id']==task.json()['id']
+    exported=client.get(f'/api/workspaces/{wid}/export')
+    assert exported.status_code==200
+    bundle=exported.json()
+    assert len(bundle['automation_workflows'])==1
+    assert len(bundle['automation_workflow_versions'])==2
+    assert len(bundle['automation_workflow_runs'])==1
+    assert len(bundle['automation_event_outbox'])==1
+    with connect() as db:
+        final=db.execute("SELECT status,attempts,claimed_by,lease_expires_at FROM automation_event_outbox WHERE id=?",(outbox['id'],)).fetchone()
+        assert final['status']=='processed' and final['attempts']==1
+        assert final['claimed_by'] is None and final['lease_expires_at'] is None
+    again=process_automation_events(worker_id='automation-test-worker')
+    assert again['claimed']==0 and again['runs_created']==0
+    assert len(client.get('/api/automation/runs',params={'workspace_id':wid}).json())==1
+
+
+
+def test_automation_dead_letter_event_can_be_requeued_by_workspace_owner(client):
+    from app.db import connect
+    from app.automation_engine import process_automation_events
+    wid=register(client)['workspace_id']
+    config={'workspace_id':wid,'name':'Project event','description':'React to project creation.',
+        'trigger_type':'event','trigger_config':{'event_type':'project.created'},'conditions':[],
+        'actions':[{'type':'request_approval','summary':'Review the newly created project workflow plan.'}],
+        'approval_policy':'always'}
+    created=client.post('/api/automation/workflows',json=config)
+    assert created.status_code==201,created.text
+    workflow_id=created.json()['id']
+    assert client.post(f'/api/automation/workflows/{workflow_id}/publish',params={'workspace_id':wid}).status_code==200
+    project=client.post('/api/projects',json={'workspace_id':wid,'name':'QA project event','description':'Trigger outbox'})
+    assert project.status_code==201,project.text
+    with connect() as db:
+        outbox=db.execute("SELECT id FROM automation_event_outbox WHERE workspace_id=? AND event_type='project.created'",(wid,)).fetchone()
+        assert outbox
+        db.execute("UPDATE automation_event_outbox SET status='dead_letter',attempts=5,last_error='RuntimeError' WHERE id=?",(outbox['id'],))
+    visible=client.get('/api/automation/events',params={'workspace_id':wid})
+    assert visible.status_code==200 and visible.json()[0]['status']=='dead_letter'
+    retry=client.post(f"/api/automation/events/{outbox['id']}/retry")
+    assert retry.status_code==200 and retry.json()['status']=='pending'
+    with connect() as db:
+        row=db.execute("SELECT status,attempts,last_error FROM automation_event_outbox WHERE id=?",(outbox['id'],)).fetchone()
+        assert row['status']=='pending' and row['attempts']==0 and row['last_error'] is None
+    result=process_automation_events(worker_id='dead-letter-recovery-test')
+    assert result['processed']==1 and result['runs_created']==1
+    run=client.get('/api/automation/runs',params={'workspace_id':wid}).json()[0]
+    assert run['status']=='awaiting_approval'
+    assert run['snapshot']['trigger_type']=='event'
+
+def test_automation_schedule_trigger_coalesces_due_tick_and_creates_approval_record(client):
+    from app.db import connect
+    from app.automation_engine import process_due_automation_schedules
+    wid=register(client)['workspace_id']
+    config={'workspace_id':wid,'name':'Hourly operations check','description':'Scheduled operations review.',
+        'trigger_type':'schedule','trigger_config':{'interval_minutes':60},'conditions':[],
+        'actions':[{'type':'draft_task','title':'Review scheduled operations','description':'Plan only.','division_id':'operations-center'}],
+        'approval_policy':'always'}
+    created=client.post('/api/automation/workflows',json=config)
+    assert created.status_code==201,created.text
+    workflow_id=created.json()['id']
+    assert client.post(f'/api/automation/workflows/{workflow_id}/publish',params={'workspace_id':wid}).status_code==200
+    with connect() as db:
+        db.execute("UPDATE automation_workflows SET next_trigger_at='2020-01-01T00:00:00+00:00' WHERE id=?",(workflow_id,))
+    result=process_due_automation_schedules(worker_id='automation-scheduler-test')
+    assert result['claimed']==1 and result['runs_created']==1
+    assert client.post(f'/api/automation/workflows/{workflow_id}/runs',json={'workspace_id':wid,'inputs':{}}).status_code==409
+    runs=client.get('/api/automation/runs',params={'workspace_id':wid}).json()
+    assert len(runs)==1 and runs[0]['status']=='awaiting_approval'
+    assert runs[0]['snapshot']['trigger_type']=='schedule'
+    assert runs[0]['inputs']['scheduled_for']=='2020-01-01T00:00:00+00:00'
+    with connect() as db:
+        schedule=db.execute("SELECT next_trigger_at,last_triggered_at FROM automation_workflows WHERE id=?",(workflow_id,)).fetchone()
+        assert schedule['next_trigger_at']>'2020-01-01T00:00:00+00:00'
+        assert schedule['last_triggered_at']=='2020-01-01T00:00:00+00:00'
+    again=process_due_automation_schedules(worker_id='automation-scheduler-test')
+    assert again['claimed']==0 and again['runs_created']==0
+    assert len(client.get('/api/automation/runs',params={'workspace_id':wid}).json())==1
+
+
+def test_automation_trigger_config_is_bounded_to_supported_event_and_schedule_types(client):
+    wid=register(client)['workspace_id']
+    base={'workspace_id':wid,'name':'Bad trigger','conditions':[],
+        'actions':[{'type':'request_approval','summary':'Review a proposed internal action.'}],
+        'approval_policy':'always'}
+    bad_event={**base,'trigger_type':'event','trigger_config':{'event_type':'user.password_reset'}}
+    bad_schedule={**base,'name':'Bad schedule','trigger_type':'schedule','trigger_config':{'interval_minutes':5}}
+    assert client.post('/api/automation/workflows',json=bad_event).status_code==422
+    assert client.post('/api/automation/workflows',json=bad_schedule).status_code==422
+
+
+def test_workspace_legal_hold_controls_are_audited_and_suspend_retention(client):
+    from app.db import one
+    owner=register(client,'retention-controls-owner@example.com')
+    user_id=client.get('/api/auth/me').json()['user']['id']
+    with connect() as db:
+        db.execute("INSERT INTO sessions(token_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)",
+            ('retention-controls-expired-session',user_id,'2000-01-01T00:00:00+00:00','1999-12-01T00:00:00+00:00'))
+    created=client.post(f"/api/workspaces/{owner['workspace_id']}/retention-holds",json={
+        'reason':'Litigation preservation hold','reference':'CASE-RET-2026'})
+    assert created.status_code==201,created.text
+    assert client.post(f"/api/workspaces/{owner['workspace_id']}/retention-holds",json={'reason':'     '}).status_code==422
+    hold_id=created.json()['id']
+    assert created.json()['status']=='active'
+    listing=client.get(f"/api/workspaces/{owner['workspace_id']}/retention-holds")
+    assert listing.status_code==200
+    assert listing.json()['items'][0]['id']==hold_id and listing.json()['items'][0]['status']=='active'
+    assert listing.json()['policy']['audit_events']=='not deleted by ephemeral cleanup'
+    invalid=client.post(f"/api/workspaces/{owner['workspace_id']}/retention-holds",json={
+        'reason':'Invalid date range','starts_at':'2026-12-27T12:00:00','ends_at':'2026-12-26T12:00:00Z'})
+    assert invalid.status_code==422
+    cleanup=client.post('/api/admin/data-retention/run',params={'workspace_id':owner['workspace_id']})
+    assert cleanup.status_code==200 and cleanup.json()['held'] is True
+    with connect() as db:
+        assert one(db,"SELECT token_hash FROM sessions WHERE token_hash=?",('retention-controls-expired-session',)) is not None
+    with TestClient(app) as member:
+        register(member,'retention-controls-member@example.com')
+        with connect() as db:
+            member_id=one(db,"SELECT id FROM users WHERE email=?",('retention-controls-member@example.com',))['id']
+            org_id=one(db,"SELECT organization_id FROM workspaces WHERE id=?",(owner['workspace_id'],))['organization_id']
+            db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,?)",(member_id,org_id,'member'))
+        assert member.get(f"/api/workspaces/{owner['workspace_id']}/retention-holds").status_code==403
+    released=client.post(f"/api/workspaces/{owner['workspace_id']}/retention-holds/{hold_id}/release",json={'release_note':'Preservation period ended'})
+    assert released.status_code==200 and released.json()['status']=='released'
+    assert client.post(f"/api/workspaces/{owner['workspace_id']}/retention-holds/{hold_id}/release",json={}).status_code==409
+    cleanup=client.post('/api/admin/data-retention/run',params={'workspace_id':owner['workspace_id']})
+    assert cleanup.status_code==200 and cleanup.json()['held'] is False
+    with connect() as db:
+        assert one(db,"SELECT token_hash FROM sessions WHERE token_hash=?",('retention-controls-expired-session',)) is None
+    export=client.get(f"/api/workspaces/{owner['workspace_id']}/export").json()
+    assert len(export['workspace_retention_holds'])==1
+    audit_events=client.get('/api/audit',params={'workspace_id':owner['workspace_id']}).json()
+    assert {'workspace.retention_hold_created','workspace.retention_hold_released'} <= {item['event_type'] for item in audit_events}
+
+
+
+
+def test_workspace_creation_requires_explicit_admin_organization_when_multiple(client):
+    from app.db import connect, one
+    registered=register(client,"multi-org-owner@example.com")
+    user_id=registered["user"]["id"] if "user" in registered else None
+    with connect() as db:
+        if not user_id:
+            user_id=one(db,"SELECT id FROM users WHERE email=?",("multi-org-owner@example.com",))["id"]
+        second_org="org-"+uuid.uuid4().hex
+        db.execute("INSERT INTO organizations(id,name,created_at) VALUES(?,?,?)",(second_org,"Second Organization","2026-12-26T00:00:00+00:00"))
+        db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,'admin')",(user_id,second_org))
+        first_org=one(db,"SELECT organization_id FROM memberships WHERE user_id=? AND organization_id<>?",(user_id,second_org))["organization_id"]
+    ambiguous=client.post("/api/workspaces",json={"name":"Ambiguous Workspace"})
+    assert ambiguous.status_code==422 and "organization_id is required" in ambiguous.text
+    created=client.post("/api/workspaces",json={"name":"Second Org Workspace","organization_id":second_org})
+    assert created.status_code==200 and created.json()["organization_id"]==second_org
+    with TestClient(app) as outsider:
+        register(outsider,"unrelated-org@example.com")
+        denied=outsider.post("/api/workspaces",json={"name":"Foreign Workspace","organization_id":second_org})
+        assert denied.status_code==404
+    legacy_single_org=client.post("/api/workspaces",json={"name":"Explicit First Org Workspace","organization_id":first_org})
+    assert legacy_single_org.status_code==200 and legacy_single_org.json()["organization_id"]==first_org
+
+
+def test_global_ai_model_mutations_require_named_operator_and_emit_audit(client,monkeypatch):
+    register(client,"finance-control-operator@example.com")
+    with connect() as conn:
+        operator_id=conn.execute("SELECT id FROM users WHERE email='finance-control-operator@example.com'").fetchone()["id"]
+    monkeypatch.setenv("MIFOUNDERS_FINANCE_ADMIN_KEY","z"*48)
+    monkeypatch.delenv("MIFOUNDERS_FINANCE_ADMIN_USER_ID",raising=False)
+    headers={"X-Mifounders-Finance-Admin":"z"*48}
+    blocked=client.post("/api/admin/ai/models",json={"provider":"test-provider","model_name":"test-model"},headers=headers)
+    assert blocked.status_code==503
+    with connect() as conn:
+        assert conn.execute("SELECT COUNT(*) AS n FROM model_catalog WHERE provider='test-provider' AND model_name='test-model'").fetchone()["n"]==0
+    monkeypatch.setenv("MIFOUNDERS_FINANCE_ADMIN_USER_ID",operator_id)
+    created=client.post("/api/admin/ai/models",json={"provider":"test-provider","model_name":"test-model"},headers=headers)
+    assert created.status_code==200,created.text
+    with connect() as conn:
+        event=conn.execute("SELECT actor_id,event_type,details FROM audit_events WHERE event_type='finance.ai_model_registered' ORDER BY created_at DESC LIMIT 1").fetchone()
+    assert event is not None and event["actor_id"]==operator_id
+    assert event["event_type"]=="finance.ai_model_registered"
+    assert created.json()["status"]=="disabled"
+    model_id=created.json()["id"]
+    price=client.post(f"/api/admin/ai/models/{model_id}/prices",json={
+        "input_micro_usd_per_million":1000000,"output_micro_usd_per_million":2000000,
+        "cached_input_micro_usd_per_million":100000,"source_url":"https://provider.example/pricing"
+    },headers=headers)
+    assert price.status_code==200,price.text
+    blocked_enable=client.post(f"/api/admin/ai/models/{model_id}/enable",headers=headers)
+    assert blocked_enable.status_code==409 and "privacy" in blocked_enable.text.lower()
+    incomplete=client.post(f"/api/admin/ai/models/{model_id}/privacy-approvals",headers=headers,json={
+        "terms_url":"https://provider.example/terms","terms_version":"2026-12",
+        "retention_policy":"30 days","residency_region":"US",
+        "training_use":"no_training","subprocessors_reviewed":True,
+        "attribution_method":"estimated","attribution_evidence_ref":"test-evidence"
+    })
+    assert incomplete.status_code==422
+    approval=client.post(f"/api/admin/ai/models/{model_id}/privacy-approvals",headers=headers,json={
+        "terms_url":"https://provider.example/terms","terms_version":"2026-12",
+        "retention_policy":"Provider confirms 30-day abuse-monitoring retention; no prompt retention thereafter.",
+        "residency_region":"US-only processing and storage",
+        "training_use":"no_training","subprocessors_reviewed":True,
+        "attribution_method":"provider_usage","attribution_evidence_ref":"provider usage schema + test receipt fixture v1"
+    })
+    assert approval.status_code==200,approval.text
+    enabled=client.post(f"/api/admin/ai/models/{model_id}/enable",headers=headers)
+    assert enabled.status_code==200,enabled.text
+    assert enabled.json()["privacy_approval_id"]==approval.json()["id"]
+    replacement=client.post(f"/api/admin/ai/models/{model_id}/privacy-approvals",headers=headers,json={
+        "terms_url":"https://provider.example/terms","terms_version":"2026-12-rev2",
+        "retention_policy":"30 days maximum","residency_region":"US-only",
+        "training_use":"no_training","subprocessors_reviewed":True,
+        "attribution_method":"provider_usage","attribution_evidence_ref":"provider usage schema + second receipt fixture"
+    })
+    assert replacement.status_code==200,replacement.text
+    with connect() as conn:
+        prior=conn.execute("SELECT status FROM ai_model_privacy_approvals WHERE id=?",(approval.json()["id"],)).fetchone()
+    assert prior["status"]=="revoked"
+    revoked=client.post(f"/api/admin/ai/models/{model_id}/privacy-approvals/{replacement.json()['id']}/revoke",headers=headers)
+    assert revoked.status_code==200 and revoked.json()["status"]=="revoked"
+    with connect() as conn:
+        model=conn.execute("SELECT status FROM model_catalog WHERE id=?",(model_id,)).fetchone()
+        privacy_event=conn.execute("SELECT actor_id FROM audit_events WHERE event_type='finance.ai_model_privacy_approved' ORDER BY created_at DESC LIMIT 1").fetchone()
+    assert model["status"]=="disabled"
+    assert privacy_event is not None and privacy_event["actor_id"]==operator_id
+    reenable=client.post(f"/api/admin/ai/models/{model_id}/enable",headers=headers)
+    assert reenable.status_code==409
