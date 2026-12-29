@@ -566,3 +566,28 @@ def test_insufficient_credit_lots_do_not_leave_a_partial_reservation(db):
     assert db.execute("SELECT balance_units FROM ai_credit_accounts WHERE id='credit'").fetchone()[0] == 100
     assert db.execute("SELECT remaining_units FROM ai_credit_lots WHERE id=?", (lot_id,)).fetchone()[0] == 100
     assert db.execute("SELECT COUNT(*) FROM ai_credit_reservations WHERE request_id='credit-insufficient-request'").fetchone()[0] == 0
+
+def test_postgres_credit_expiry_locks_accounts_before_lots():
+    class Cursor:
+        rowcount = 0
+
+        def fetchall(self):
+            return []
+
+    class PostgresLockOrderProbe:
+        is_postgres = True
+
+        def __init__(self):
+            self.statements = []
+
+        def execute(self, sql, params=()):
+            self.statements.append(" ".join(sql.split()))
+            return Cursor()
+
+    conn = PostgresLockOrderProbe()
+    assert credit_meter.expire_credit_lots(conn, workspace_id="ws", user_id="u") == 0
+    assert len(conn.statements) == 2
+    assert "FROM ai_credit_accounts" in conn.statements[0]
+    assert "ORDER BY workspace_id,user_id,id FOR UPDATE" in conn.statements[0]
+    assert "FROM ai_credit_lots" in conn.statements[1]
+    assert conn.statements[1].endswith("FOR UPDATE")

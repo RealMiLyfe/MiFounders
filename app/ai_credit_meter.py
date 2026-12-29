@@ -35,6 +35,24 @@ def expire_credit_lots(conn, *, workspace_id: str | None = None, user_id: str | 
         clauses.append("workspace_id=?"); params.append(workspace_id)
     if user_id:
         clauses.append("user_id=?"); params.append(user_id)
+    if getattr(conn, "is_postgres", False):
+        # All credit mutations lock the aggregate account before touching its lots.
+        # Keep the same order here: otherwise a balance read/expiry can lock a lot
+        # while a reservation/capture holds the account and waits for that lot.
+        account_clauses = []
+        account_params = []
+        if workspace_id:
+            account_clauses.append("workspace_id=?")
+            account_params.append(workspace_id)
+        if user_id:
+            account_clauses.append("user_id=?")
+            account_params.append(user_id)
+        account_query = "SELECT id FROM ai_credit_accounts"
+        if account_clauses:
+            account_query += " WHERE " + " AND ".join(account_clauses)
+        account_query += " ORDER BY workspace_id,user_id,id FOR UPDATE"
+        conn.execute(account_query, tuple(account_params)).fetchall()
+
     query = "SELECT * FROM ai_credit_lots WHERE " + " AND ".join(clauses) + " ORDER BY created_at,id"
     if getattr(conn, "is_postgres", False):
         query += " FOR UPDATE"
