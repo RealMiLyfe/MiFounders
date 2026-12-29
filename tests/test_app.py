@@ -418,7 +418,7 @@ def test_migrations_are_versioned(client):
     from app.db import connect, many, DATABASE_URL
     with connect() as db:
         versions=many(db,'SELECT version FROM schema_migrations ORDER BY version')
-        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps','0023_whop_payout_fee_and_net_fields','0024_whop_withdrawal_fee_type','0025_whop_payout_workspace_allocations','0026_ai_credit_usage_reservations','0027_verified_provider_model_ids_and_prices','0028_current_anthropic_model_aliases','0029_ai_agent_model_outputs','0030_ai_credit_lots_and_expiry','0031_agent_worker_heartbeats','0032_monetization_revenue_events','0033_current_provider_catalog_refresh','0034_correct_openai_standard_model_and_price','0035_agent_capability_matrix','0036_agent_job_delegation','0037_daily_retention_lease','0038_workspace_retention_holds','0039_marketing_campaign_lifecycle','0040_workspace_teams']
+        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps','0023_whop_payout_fee_and_net_fields','0024_whop_withdrawal_fee_type','0025_whop_payout_workspace_allocations','0026_ai_credit_usage_reservations','0027_verified_provider_model_ids_and_prices','0028_current_anthropic_model_aliases','0029_ai_agent_model_outputs','0030_ai_credit_lots_and_expiry','0031_agent_worker_heartbeats','0032_monetization_revenue_events','0033_current_provider_catalog_refresh','0034_correct_openai_standard_model_and_price','0035_agent_capability_matrix','0036_agent_job_delegation','0037_daily_retention_lease','0038_workspace_retention_holds','0039_marketing_campaign_lifecycle','0040_workspace_teams','0041_venture_validation_assessments']
         if DATABASE_URL.startswith(("postgresql://", "postgres://")):
             table= db.execute("SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='auth_rate_limits'").fetchone()
         else:
@@ -1126,7 +1126,7 @@ def test_migrations_are_idempotent_and_add_pending_invitation_index(client):
         else:
             index_row=db.execute("SELECT name FROM sqlite_master WHERE type='index' AND name='uq_org_invitations_pending_email'").fetchone()
         assert index_row is not None
-        assert len(versions)==len(set(versions)) and versions[-1]=='0040_workspace_teams'
+        assert len(versions)==len(set(versions)) and versions[-1]=='0041_venture_validation_assessments'
         organization_id=db.execute('SELECT organization_id FROM workspaces WHERE id=?',(workspace_id,)).fetchone()['organization_id']
         owner_id=db.execute("SELECT id FROM users WHERE email='founder@example.com'").fetchone()['id']
         stamp='2026-12-09T00:00:00+00:00'
@@ -2282,3 +2282,71 @@ def test_people_teams_are_workspace_scoped_audited_and_exported(client):
             "SELECT event_type FROM audit_events WHERE workspace_id=? AND substr(event_type,1,7)='people.' ORDER BY created_at",
             (workspace_id,)).fetchall()]
     assert {"people.team_created","people.team_member_assigned","people.team_assignment_updated","people.team_member_removed","people.team_updated","people.team_archived"}<=set(events)
+
+
+def test_venture_assessment_is_workspace_scoped_audited_and_exported(client):
+    owner=register(client)
+    wid=owner["workspace_id"]
+    business=client.post("/api/businesses",json={
+        "workspace_id":wid,"name":"Neighborhood Meal Prep",
+        "description":"Prepared meals for busy local households"
+    })
+    assert business.status_code==200,business.text
+    bid=business.json()["id"]
+    payload={
+        "customer_problem":"Busy households struggle to plan affordable weekday meals.",
+        "target_customer":"Working adults within the initial service area.",
+        "proposed_solution":"A weekly preorder menu with scheduled pickup.",
+        "value_proposition":"Predictable meals with transparent weekly pricing.",
+        "alternatives":"Grocery meal kits, restaurants, cooking at home.",
+        "evidence_summary":"Three informal conversations; no market-size claim.",
+        "assumptions":"Customers will preorder and collect on a fixed schedule.",
+        "risks":"Food safety, demand variability, and delivery/pickup logistics.",
+        "experiment":"Offer a small paid preorder pilot after required permits are confirmed.",
+        "success_metric":"At least 10 completed paid preorders with positive contribution margin.",
+        "decision":"validate"
+    }
+    saved=client.put(f"/api/businesses/{bid}/venture-assessment",json=payload)
+    assert saved.status_code==200,saved.text
+    record=saved.json()
+    assert record["business_id"]==bid and record["decision"]=="validate"
+    assert record["updated_by"]==client.get("/api/auth/me").json()["user"]["id"]
+    fetched=client.get(f"/api/businesses/{bid}/venture-assessment")
+    assert fetched.status_code==200 and fetched.json()["customer_problem"]==payload["customer_problem"]
+    assert len(client.get("/api/venture/assessments",params={"workspace_id":wid}).json())==1
+    changed={**payload,"decision":"hold","risks":"Permits and food-safety requirements need confirmation first."}
+    revised=client.put(f"/api/businesses/{bid}/venture-assessment",json=changed)
+    assert revised.status_code==200 and revised.json()["id"]==record["id"]
+    assert revised.json()["decision"]=="hold"
+    assert len(client.get("/api/venture/assessments",params={"workspace_id":wid}).json())==1
+    events=client.get("/api/audit",params={"workspace_id":wid})
+    assert events.status_code==200
+    event_types=[e["event_type"] for e in events.json()]
+    assert "venture.assessment_created" in event_types and "venture.assessment_updated" in event_types
+    exported=client.get(f"/api/workspaces/{wid}/export")
+    assert exported.status_code==200
+    assert exported.json()["venture_assessments"][0]["decision"]=="hold"
+    with TestClient(app) as outsider:
+        register(outsider,"venture-outsider@example.com")
+        assert outsider.get("/api/venture/assessments",params={"workspace_id":wid}).status_code==404
+        assert outsider.get(f"/api/businesses/{bid}/venture-assessment").status_code==404
+
+
+def test_venture_assessment_requires_editor_and_valid_decision(client):
+    owner=register(client)
+    wid=owner["workspace_id"]
+    business=client.post("/api/businesses",json={"workspace_id":wid,"name":"Access Test Venture"})
+    assert business.status_code==200,business.text
+    bid=business.json()["id"]
+    assert client.put(f"/api/businesses/{bid}/venture-assessment",json={"decision":"not-a-decision"}).status_code==422
+    from app.db import connect
+    with connect() as db:
+        org=db.execute("SELECT organization_id FROM workspaces WHERE id=?",(wid,)).fetchone()["organization_id"]
+        member_id="venture_viewer_"+uuid.uuid4().hex
+        db.execute("INSERT INTO users(id,email,name,password_hash,created_at) VALUES(?,?,?,?,?)",
+                   (member_id,member_id+"@example.com","Viewer","not-a-password-hash", "2026-12-26T00:00:00+00:00"))
+        db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,'viewer')",(member_id,org))
+    with connect() as db:
+        db.execute("UPDATE memberships SET role='viewer' WHERE organization_id=? AND user_id=?",
+                   (org,client.get("/api/auth/me").json()["user"]["id"]))
+    assert client.put(f"/api/businesses/{bid}/venture-assessment",json={"decision":"explore"}).status_code==403
