@@ -79,3 +79,7 @@ The inventory's previously blank test-evidence fields for authenticated verifica
 ## Workspace finance and AI budget API regression coverage
 
 The API inventory now maps the workspace financial account/journal lifecycle (API-150 through API-154) to a new owner-scoped integration test that creates accounts, posts a balanced journal entry, lists it, verifies the finance audit chain, reverses it, verifies the reversed state, and rejects a foreign workspace. Workspace AI budget create/list and usage visibility (API-155 through API-157) are mapped to a new test that verifies budget persistence, audit event, empty usage response and workspace isolation. These tests add route-level evidence but do not replace full object-ownership and role-negative coverage for every handler.
+
+## Agent tool proposal API boundary
+
+API-042 (`POST /api/agent-tools/jobs`) now has a route-level integration test. An operations agent with the explicit task-creation capability can propose a job, but the response remains `awaiting_approval`, `approval_required=true` and `execution_enabled=false`; no task is created. A people agent without that capability receives 403, unlisted arguments receive 422, and a foreign workspace receives 404. The test maps to API-042. This confirms proposal-only behavior; actual approved execution remains governed by the separate worker/approval path.
