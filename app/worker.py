@@ -19,6 +19,7 @@ from app.agent_job_store import (
 )
 from app.tool_executor import execute_approved_job, ToolExecutionError
 from app.retention_scheduler import run_scheduled_retention
+from app.automation_engine import process_automation_events, process_due_automation_schedules
 
 LOG = logging.getLogger("mifounders.worker")
 _STOP = False
@@ -141,8 +142,19 @@ def main():
     record_worker_heartbeat(worker_id=worker_id, status="idle", new_process=True)
     processed = 0
     next_maintenance_check = 0.0
+    next_automation_check = 0.0
     while not _STOP:
         monotonic_now = time.monotonic()
+        if monotonic_now >= next_automation_check:
+            next_automation_check = monotonic_now + 5.0
+            try:
+                event_result = process_automation_events(worker_id=worker_id, limit=25)
+                schedule_result = process_due_automation_schedules(worker_id=worker_id, limit=25)
+                if event_result.get("processed") or schedule_result.get("runs_created"):
+                    LOG.info("automation triggers processed events=%s scheduled_runs=%s",
+                             event_result.get("processed", 0), schedule_result.get("runs_created", 0))
+            except Exception:
+                LOG.exception("automation trigger processing failed; pending events/schedules remain recoverable")
         if monotonic_now >= next_maintenance_check:
             next_maintenance_check = monotonic_now + 60.0
             try:
