@@ -1633,6 +1633,7 @@ def analytics_overview(workspace_id: str, user=Depends(get_user)):
 def export_workspace(workspace_id:str,user=Depends(get_user)):
     with connect() as conn:
         ws=member_workspace(conn,user["id"],workspace_id)
+        owner_required(ws)
         bundle={
             "format":"mifounders-workspace-export-v2",
             "generated_at":now(),
