@@ -602,13 +602,13 @@ def main():
             assert sop_approval, approvals
             wait_for(lambda: page.locator(f'[data-review="{sop_approval["id"]}"][data-decision="approved"]').count() > 0, "SOP approval action rendered")
             page.locator(f'[data-review="{sop_approval["id"]}"][data-decision="approved"]').click()
-            wait_for(lambda: page.evaluate("(args)=>fetch('/api/sops?workspace_id='+args.wid).then(r=>r.json()).then(rows=>rows.some(x=>x.id===args.sopId&&x.status==='published'))",{wid:owner_workspace_id,sopId:sop_id}), "independent SOP publication review")
+            wait_for(lambda: page.evaluate("(args)=>fetch('/api/sops?workspace_id='+args.wid).then(r=>r.json()).then(rows=>rows.some(x=>x.id===args.sopId&&x.status==='published'))",{"wid":owner_workspace_id,"sopId":sop_id}), "independent SOP publication review")
             page.locator('[data-division="legal-governance"]').click()
             venture_approval=next((item for item in page.evaluate("(wid)=>fetch('/api/approvals?workspace_id='+wid).then(r=>r.json())", owner_workspace_id) if item.get('id')==venture_stage_gate_approval_id and item.get('status')=='pending'),None)
             assert venture_approval, "Venture stage-gate approval must be present for an independent reviewer"
             wait_for(lambda: page.locator(f'[data-review="{venture_stage_gate_approval_id}"][data-decision="approved"]').count() > 0, "Venture stage-gate approval action rendered")
             page.locator(f'[data-review="{venture_stage_gate_approval_id}"][data-decision="approved"]').click()
-            wait_for(lambda: page.evaluate("(args)=>fetch('/api/businesses?workspace_id='+args.wid).then(r=>r.json()).then(rows=>rows.some(x=>x.id===args.businessId&&x.stage==='validating'))",{wid:owner_workspace_id,businessId:venture_business_id}), "approved Venture Studio stage transition")
+            wait_for(lambda: page.evaluate("(args)=>fetch('/api/businesses?workspace_id='+args.wid).then(r=>r.json()).then(rows=>rows.some(x=>x.id===args.businessId&&x.stage==='validating'))",{"wid":owner_workspace_id,"businessId":venture_business_id}), "approved Venture Studio stage transition")
             print("PASS: SOP publication and Venture Studio stage changes require separate independent admin approvals")
             page.get_by_text("qa-invitee@example.test").wait_for()
             wait_for(lambda: page.locator("#workspace-select").input_value() == invitation[0]["workspace_id"], "invited workspace selection")
