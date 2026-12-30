@@ -419,6 +419,9 @@ def main():
                     break
                 page.wait_for_timeout(150)
             assert venture_assessment and venture_assessment.get("stage_gate_requests"), f"Venture stage-gate request was not readable after persistence poll: {venture_bundle}"
+            assert venture_assessment.get("evidence") and venture_assessment["evidence"][0]["title"]=="QA interview evidence"
+            assert venture_assessment["evidence"][0]["status"]=="draft"
+            assert venture_assessment["evidence"][0]["provenance"]["capture_method"]=="Structured discovery interview"
             venture_stage_gate_approval_id=venture_assessment['stage_gate_requests'][0]['approval_id']
             venture_business_id=venture_assessment['business_id']
             assert venture_assessment['experiments'][0]['outcome']=='validated'
