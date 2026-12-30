@@ -8,7 +8,7 @@ Format: `mifounders-workspace-export-v2`
 
 The export is scoped to the requested workspace and its owning organization. It includes operational records, governance records, AI workforce execution history, finance/ledger records, AI usage/cost records, billing/subscription records, and linked provider payout records.
 
-The export response is marked `Cache-Control: no-store` and includes a warning that exported workspace data may be confidential. Do not place exports in public or shared locations without authorization.
+The export response is marked `Cache-Control: no-store` and includes a warning that exported workspace data may be confidential. Only workspace owners and admins may export the complete workspace bundle; ordinary members and viewers are denied. Do not place exports in public or shared locations without authorization.
 
 ## Included records
 
