@@ -180,7 +180,7 @@ def main():
             assert computed_hash == saved_hash, f"Captured email token mismatch (length={len(mail_token)}, URL-safe={bool(re.fullmatch(r'[A-Za-z0-9_-]+', mail_token))})"
             page.goto(verification_link, wait_until="networkidle")
             page.get_by_role("button", name="Verify email").click()
-            page.wait_for_function("document.querySelector('#action-result').innerText.includes('Email verified')", timeout=5000)
+            page.locator("#action-result").filter(has_text="Email verified").wait_for(timeout=5000)
             if "Email verified" not in page.locator("#action-result").inner_text():
                 raise AssertionError(f"Verification link rejected: {page.locator('#action-result').inner_text()}")
             page.wait_for_url(base + "/")
@@ -382,6 +382,24 @@ def main():
             result_form.locator('textarea[name="result_notes"]').fill('QA record only: four of five interviewees confirmed the problem.')
             result_form.locator('button[type="submit"]').click()
             page.get_by_text('Experiment outcome and evidence saved.').wait_for()
+            evidence_form=page.locator('[data-mf-venture-evidence-create]')
+            evidence_form.wait_for()
+            assert evidence_form.locator("xpath=ancestor::form").count()==0, "Venture evidence form must not be nested inside another form"
+            evidence_form.locator('input[name="title"]').fill('QA interview evidence')
+            evidence_form.locator('select[name="evidence_type"]').select_option('customer_interview')
+            evidence_form.locator('input[name="source_name"]').fill('QA discovery interview notes')
+            evidence_form.locator('input[name="source_reference"]').fill('QA-DISCOVERY-001')
+            evidence_form.locator('textarea[name="summary"]').fill('Four of five test participants described the same coordination problem.')
+            evidence_form.locator('input[name="capture_method"]').fill('Structured discovery interview')
+            evidence_form.locator('input[name="source_owner"]').fill('QA research workspace')
+            evidence_form.locator('input[name="consent_basis"]').fill('Synthetic test data only')
+            evidence_form.locator('input[name="provenance_notes"]').fill('No real participant data is included.')
+            evidence_form.locator('button[data-mf-venture-evidence-save]').click()
+            evidence_toast=page.locator('#toast').filter(has_text='Evidence record created. Submit it for independent review when ready.')
+            evidence_toast.wait_for(state='visible',timeout=10000)
+            evidence_toast_text=evidence_toast.inner_text()
+            assert evidence_toast_text=='Evidence record created. Submit it for independent review when ready.', f'Evidence create failed in browser: {evidence_toast_text}'
+            page.get_by_text('QA interview evidence', exact=True).wait_for()
             page.locator('[data-mf-venture-stage-gate]').locator('textarea[name="rationale"]').fill('Founder-entered evidence supports a structured validation phase.')
             page.locator('[data-mf-venture-stage-gate] button[type="submit"]').click()
             venture_workspace_id = page.locator("#workspace-select").input_value()
@@ -405,6 +423,9 @@ def main():
                     break
                 page.wait_for_timeout(150)
             assert venture_assessment and venture_assessment.get("stage_gate_requests"), f"Venture stage-gate request was not readable after persistence poll: {venture_bundle}"
+            assert venture_assessment.get("evidence") and venture_assessment["evidence"][0]["title"]=="QA interview evidence"
+            assert venture_assessment["evidence"][0]["status"]=="draft"
+            assert venture_assessment["evidence"][0]["provenance"]["capture_method"]=="Structured discovery interview"
             venture_stage_gate_approval_id=venture_assessment['stage_gate_requests'][0]['approval_id']
             venture_business_id=venture_assessment['business_id']
             assert venture_assessment['experiments'][0]['outcome']=='validated'

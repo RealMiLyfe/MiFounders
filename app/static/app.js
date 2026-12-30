@@ -154,13 +154,34 @@ function ventureStudioPanel(){
   }else html+='<p class="muted">No experiments recorded yet.</p>';
   if(canEdit&&!pending)html+='<form data-mf-venture-experiment-create="'+esc(assessment.id)+'" class="mf-venture-create-experiment"><h3>Design an experiment</h3><div class="field"><label>Experiment title</label><input name="title" required minlength="2" maxlength="160" placeholder="e.g. Five customer discovery interviews"></div><div class="field"><label>Hypothesis</label><textarea name="hypothesis" maxlength="1500"></textarea></div><div class="field"><label>Method</label><textarea name="method" maxlength="2000"></textarea></div><div class="field"><label>Success criteria</label><textarea name="success_criteria" maxlength="1500"></textarea></div><div class="field"><label>Owner</label><select name="owner_user_id"><option value="">Unassigned</option>'+state.members.map(m=>'<option value="'+esc(m.id)+'">'+esc(m.name)+'</option>').join('')+'</select></div><div class="field"><label>Due date</label><input name="due_date" type="date"></div><button class="button primary small" type="submit">Add experiment</button></form>';
   html+='<p class="help-note">Experiments are plans and evidence records only. MiFounders does not contact customers or independently verify outcomes.</p></section>';
+  const evidence=assessment.evidence||[],acceptedEvidence=evidence.filter(e=>e.status==='accepted'),validatedExperimentIds=new Set(experiments.filter(x=>x.outcome==='validated').map(x=>x.id));
+  const evidenceTypes=['customer_interview','survey','prototype_test','market_research','usage_analytics','financial_record','regulatory','other'];
+  const evidenceForm=item=>{
+   const e=item||{},observed=e.observed_at?e.observed_at.slice(0,16):'';
+   const action=item?'data-mf-venture-evidence-edit="'+esc(e.id)+'"':'data-mf-venture-evidence-create="'+esc(assessment.id)+'"';
+   return '<div '+action+' class="mf-venture-evidence-form"><div class="mf-venture-evidence-form-head"><strong>'+(item?'Edit draft evidence':'Record evidence')+'</strong><span class="help-note">No file is uploaded; record a source reference and provenance.</span></div><div class="mf-venture-evidence-form-grid"><div class="field"><label>Evidence title</label><input name="title" required minlength="2" maxlength="180" value="'+esc(e.title||'')+'" placeholder="e.g. Interview findings — round one"></div><div class="field"><label>Evidence type</label><select name="evidence_type">'+evidenceTypes.map(t=>'<option value="'+t+'" '+(e.evidence_type===t?'selected':'')+'>'+t.replaceAll('_',' ')+'</option>').join('')+'</select></div><div class="field"><label>Source name</label><input name="source_name" required minlength="2" maxlength="160" value="'+esc(e.source_name||'')+'" placeholder="Research source or system"></div><div class="field"><label>Source reference</label><input name="source_reference" maxlength="1000" value="'+esc(e.source_reference||'')+'" placeholder="Document ID, interview code, report name"></div><div class="field"><label>Source URL</label><input name="source_url" type="url" maxlength="2048" value="'+esc(e.source_url||'')+'" placeholder="https://..."></div><div class="field"><label>Observed at</label><input name="observed_at" type="datetime-local" value="'+esc(observed)+'"></div><div class="field"><label>Linked experiment</label><select name="experiment_id"><option value="">Not linked</option>'+experiments.map(x=>'<option value="'+esc(x.id)+'" '+(e.experiment_id===x.id?'selected':'')+'>'+esc(x.title)+'</option>').join('')+'</select></div><div class="field"><label>SHA-256 checksum (optional)</label><input name="checksum_sha256" maxlength="64" value="'+esc(e.checksum_sha256||'')+'" placeholder="64 hexadecimal characters"></div></div><div class="field"><label>Evidence summary</label><textarea name="summary" required minlength="5" maxlength="4000" placeholder="What does this source establish, and what are its limitations?">'+esc(e.summary||'')+'</textarea></div><div class="mf-venture-provenance-grid"><div class="field"><label>Capture method</label><input name="capture_method" maxlength="1000" value="'+esc(e.provenance?.capture_method||'')+'" placeholder="Interview, survey, prototype test..."></div><div class="field"><label>Source owner</label><input name="source_owner" maxlength="1000" value="'+esc(e.provenance?.source_owner||'')+'" placeholder="Person or organization responsible"></div><div class="field"><label>Consent / lawful basis</label><input name="consent_basis" maxlength="1000" value="'+esc(e.provenance?.consent_basis||'')+'" placeholder="Consent, public source, contract..."></div><div class="field"><label>Provenance notes</label><input name="provenance_notes" maxlength="1000" value="'+esc(e.provenance?.notes||'')+'" placeholder="Redactions, capture context, limitations"></div></div><button class="button '+(item?'ghost':'primary')+' small" type="button" data-mf-venture-evidence-save>'+(item?'Save evidence changes':'Add evidence record')+'</button></div>';
+  };
+  html+='<section class="mf-venture-section mf-venture-evidence-section"><div class="panel-head"><div><div class="panel-title">Evidence register</div><div class="panel-sub">'+evidence.length+' record(s) · '+acceptedEvidence.length+' accepted · '+evidence.filter(e=>e.status==='pending_review').length+' awaiting independent review</div></div></div><p class="help-note">Track where evidence came from, how it was collected, what it supports, and who independently accepted or rejected it. Accepted records are locked; corrections create a new version or record.</p>';
+  if(evidence.length){
+   for(const e of evidence){
+    const provenance=e.provenance||{},events=e.events||[];
+    let actions='';
+    if(canEdit&&!pending&&['draft','changes_requested'].includes(e.status))actions+=evidenceForm(e)+'<button class="button primary small" data-mf-venture-evidence-submit="'+esc(e.id)+'">Submit for independent review</button>';
+    if(canEdit&&!pending&&e.status==='pending_review'&&e.submitted_by!==state.user?.id&&e.created_by!==state.user?.id)actions+='<div class="mf-venture-evidence-actions"><button class="button primary small" data-mf-venture-evidence-review="'+esc(e.id)+'" data-decision="accepted">Accept evidence</button><button class="button ghost small" data-mf-venture-evidence-review="'+esc(e.id)+'" data-decision="changes_requested">Request changes</button><button class="button danger small" data-mf-venture-evidence-review="'+esc(e.id)+'" data-decision="rejected">Reject evidence</button></div>';
+    else if(e.status==='pending_review')actions+='<p class="help-note">Awaiting review by someone other than the submitter.</p>';
+    if(e.status==='accepted')actions+='<p class="help-note">Accepted and locked. Add a new record for corrections; the accepted trail is preserved.</p>';
+    html+='<article class="mf-venture-evidence-card"><div class="panel-head"><div><strong>'+esc(e.title)+'</strong><small>'+esc(e.evidence_type.replaceAll('_',' '))+' · '+esc(e.source_name)+(e.source_reference?' · '+esc(e.source_reference):'')+'</small></div><span class="badge">'+esc(e.status.replaceAll('_',' '))+'</span></div><p>'+esc(e.summary)+'</p><div class="mf-venture-evidence-meta"><span>Recorded by '+esc(e.creator_name||'Workspace member')+'</span>'+(e.observed_at?'<span>Observed '+esc(e.observed_at)+'</span>':'')+(e.reviewer_name?'<span>Reviewed by '+esc(e.reviewer_name)+'</span>':'')+'</div>'+(e.source_url?'<p class="mf-venture-source-url">Source URL: '+esc(e.source_url)+'</p>':'')+(e.checksum_sha256?'<p class="mf-venture-source-url">SHA-256: <code>'+esc(e.checksum_sha256)+'</code></p>':'')+(e.review_notes?'<p class="mf-venture-review-notes"><strong>Review note:</strong> '+esc(e.review_notes)+'</p>':'')+'<details class="mf-venture-evidence-trail"><summary>Provenance and audit trail ('+events.length+' events)</summary><dl><dt>Capture method</dt><dd>'+esc(provenance.capture_method||'Not recorded')+'</dd><dt>Source owner</dt><dd>'+esc(provenance.source_owner||'Not recorded')+'</dd><dt>Consent / lawful basis</dt><dd>'+esc(provenance.consent_basis||'Not recorded')+'</dd><dt>Notes</dt><dd>'+esc(provenance.notes||'Not recorded')+'</dd></dl><ol>'+events.map(ev=>'<li><strong>'+esc(ev.event_type.replaceAll('_',' '))+'</strong> · '+esc(ev.actor_name||'Workspace member')+' · '+esc(new Date(ev.created_at).toLocaleString())+'<code title="'+esc(ev.event_hash||'')+'">'+esc((ev.event_hash||'').slice(0,16))+'</code></li>').join('')+'</ol></details>'+actions+'</article>';
+   }
+  }else html+='<div class="empty"><strong>No evidence records yet</strong><p>Capture a source and its provenance before using it in a stage-gate decision.</p></div>';
+  if(canEdit&&!pending)html+=evidenceForm(null);
+  html+='</section>';
   const gates=assessment.stage_gate_requests||[];
-  html+='<section class="mf-venture-section"><div class="panel-title">Stage-gate review</div><p class="help-note">Stage changes use the existing approval system. The requester cannot approve their own proposal. An approved review updates only the internal business stage.</p>';
+  html+='<section class="mf-venture-section"><div class="panel-title">Stage-gate review</div><p class="help-note">Stage changes use the existing approval system. The requester cannot approve their own proposal. Build and launch requests require accepted evidence linked to a validated experiment.</p>';
   if(pending)html+='<p class="help-note">A stage-gate request is pending independent review. Editing is locked.</p>';
-  else if(canEdit&&nextStages.length)html+='<form data-mf-venture-stage-gate="'+esc(assessment.id)+'"><div class="field"><label>Proposed next stage</label><select name="proposed_business_stage">'+nextStages.map(s=>'<option value="'+s+'">'+s+'</option>').join('')+'</select></div><div class="field"><label>Decision rationale</label><textarea name="rationale" required minlength="5" maxlength="1000" placeholder="Summarize the evidence supporting this transition."></textarea></div><button class="button primary small" type="submit">Submit for independent review</button></form>';
+  else if(canEdit&&nextStages.length)html+='<form data-mf-venture-stage-gate="'+esc(assessment.id)+'"><div class="field"><label>Proposed next stage</label><select name="proposed_business_stage">'+nextStages.map(s=>'<option value="'+s+'">'+s+'</option>').join('')+'</select></div><div class="field"><label>Decision rationale</label><textarea name="rationale" required minlength="5" maxlength="1000" placeholder="Summarize the evidence supporting this transition."></textarea></div><div class="mf-venture-gate-evidence"><strong>Attach accepted evidence to this decision</strong>'+(acceptedEvidence.length?acceptedEvidence.map(e=>'<label><input type="checkbox" name="evidence_ids" value="'+esc(e.id)+'"><span>'+esc(e.title)+'<small>'+(validatedExperimentIds.has(e.experiment_id)?'Linked to validated experiment':'Not linked to a validated experiment')+'</small></span></label>').join(''):'<p class="help-note">No accepted evidence is available yet. For building or launch, at least one selected record must be linked to a validated experiment.</p>')+'</div><button class="button primary small" type="submit">Submit for independent review</button></form>';
   else if(canEdit)html+='<p class="muted">No further stage transition is available from the current stage.</p>';
   else html+='<p class="muted">Owner/admin access is required to request a stage gate.</p>';
-  if(gates.length){html+='<div class="record-list">';for(const g of gates)html+='<div class="record"><div><strong>'+esc(g.current_business_stage)+' → '+esc(g.proposed_business_stage)+'</strong><small>'+esc(g.status)+' · requested '+new Date(g.created_at).toLocaleString()+(g.reviewer_name?' · reviewed by '+esc(g.reviewer_name):'')+'<br>'+esc(g.rationale)+'</small></div><span class="badge">'+esc(g.status)+'</span></div>';html+='</div>'}
+  if(gates.length){html+='<div class="record-list">';for(const g of gates){const attached=(g.evidence_ids||[]).map(id=>{const item=evidence.find(e=>e.id===id);return item?item.title:id});html+='<div class="record"><div><strong>'+esc(g.current_business_stage)+' → '+esc(g.proposed_business_stage)+'</strong><small>'+esc(g.status)+' · requested '+new Date(g.created_at).toLocaleString()+(g.reviewer_name?' · reviewed by '+esc(g.reviewer_name):'')+'<br>'+esc(g.rationale)+'</small>'+(attached.length?'<small>Evidence attached: '+esc(attached.join('; '))+'</small>':'<small>No evidence attached to this decision.</small>')+'</div><span class="badge">'+esc(g.status)+'</span></div>'}html+='</div>'}
   else html+='<p class="muted">No stage-gate decisions recorded.</p>';
   html+='</section>';
  }
@@ -1275,28 +1296,70 @@ document.addEventListener('change',event=>{
  if(select){state.ventureSelectedBusiness=select.value;render()}
 });
 document.addEventListener('submit',async event=>{
- const createExperiment=event.target.closest('[data-mf-venture-experiment-create]');
- const updateExperiment=event.target.closest('[data-mf-venture-experiment-update]');
- const stageGate=event.target.closest('[data-mf-venture-stage-gate]');
+ const submitTarget=event.submitter||event.target;
+ const createExperiment=submitTarget.closest('[data-mf-venture-experiment-create]');
+ const updateExperiment=submitTarget.closest('[data-mf-venture-experiment-update]');
+ const stageGate=submitTarget.closest('[data-mf-venture-stage-gate]');
  const form=createExperiment||updateExperiment||stageGate;
  if(!form)return;
  event.preventDefault();
  const data=new FormData(form);
  try{
+  let successMessage='';
   if(createExperiment){
    const body={title:data.get('title'),hypothesis:data.get('hypothesis'),method:data.get('method'),success_criteria:data.get('success_criteria'),owner_user_id:data.get('owner_user_id')||null,due_date:data.get('due_date')||null};
    await api('/venture/assessments/'+encodeURIComponent(createExperiment.dataset.mfVentureExperimentCreate)+'/experiments',{method:'POST',body:JSON.stringify(body)});
-   toast('Validation experiment added.');
+   successMessage='Validation experiment added.';
   }else if(updateExperiment){
    const body={outcome:data.get('outcome'),result_notes:data.get('result_notes')};
    await api('/venture/experiments/'+encodeURIComponent(updateExperiment.dataset.mfVentureExperimentUpdate),{method:'PATCH',body:JSON.stringify(body)});
-   toast('Experiment outcome and evidence saved.');
+   successMessage='Experiment outcome and evidence saved.';
   }else{
-   const body={proposed_business_stage:data.get('proposed_business_stage'),rationale:data.get('rationale')};
+   const body={proposed_business_stage:data.get('proposed_business_stage'),rationale:data.get('rationale'),evidence_ids:data.getAll('evidence_ids')};
    await api('/venture/assessments/'+encodeURIComponent(stageGate.dataset.mfVentureStageGate)+'/stage-gates',{method:'POST',body:JSON.stringify(body)});
-   toast('Stage gate submitted for independent review.');
+   successMessage='Stage gate submitted with its evidence references for independent review.';
   }
   await loadPage();
+  toast(successMessage);
+ }catch(err){toast(err.message)}
+},true);
+
+document.addEventListener('click',async event=>{
+ const saveEvidence=event.target.closest('[data-mf-venture-evidence-save]');
+ const submitEvidence=event.target.closest('[data-mf-venture-evidence-submit]');
+ const reviewEvidence=event.target.closest('[data-mf-venture-evidence-review]');
+ if(!saveEvidence&&!submitEvidence&&!reviewEvidence)return;
+ event.preventDefault();
+ try{
+  let successMessage='';
+  if(saveEvidence){
+   const evidenceForm=saveEvidence.closest('[data-mf-venture-evidence-create], [data-mf-venture-evidence-edit]');
+   if(!evidenceForm)throw new Error('Evidence form could not be identified.');
+   const read=name=>evidenceForm.querySelector('[name="'+name+'"]')?.value??'';
+   const title=read('title').trim(),sourceName=read('source_name').trim(),summary=read('summary').trim();
+   if(title.length<2||sourceName.length<2||summary.length<5){toast('Enter an evidence title, source name and meaningful summary.');return;}
+   const provenance={capture_method:read('capture_method'),source_owner:read('source_owner'),consent_basis:read('consent_basis'),notes:read('provenance_notes')};
+   const body={title,evidence_type:read('evidence_type'),source_name:sourceName,source_reference:read('source_reference'),source_url:read('source_url'),summary,experiment_id:read('experiment_id')||null,observed_at:read('observed_at')||null,checksum_sha256:read('checksum_sha256')||null,provenance};
+   if(evidenceForm.dataset.mfVentureEvidenceCreate){
+    await api('/venture/assessments/'+encodeURIComponent(evidenceForm.dataset.mfVentureEvidenceCreate)+'/evidence',{method:'POST',body:JSON.stringify(body)});
+    successMessage='Evidence record created. Submit it for independent review when ready.';
+   }else{
+    await api('/venture/evidence/'+encodeURIComponent(evidenceForm.dataset.mfVentureEvidenceEdit),{method:'PATCH',body:JSON.stringify(body)});
+    successMessage='Evidence draft updated.';
+   }
+  }else if(submitEvidence){
+   await api('/venture/evidence/'+encodeURIComponent(submitEvidence.dataset.mfVentureEvidenceSubmit)+'/submit',{method:'POST'});
+   successMessage='Evidence submitted for independent review.';
+  }else{
+   const decision=reviewEvidence.dataset.decision;
+   const promptText=decision==='accepted'?'Explain why this evidence is accepted.':(decision==='rejected'?'Explain why this evidence is rejected.':'Explain what needs to change before acceptance.');
+   const reason=(prompt(promptText)||'').trim();
+   if(reason.length<5)return;
+   await api('/venture/evidence/'+encodeURIComponent(reviewEvidence.dataset.mfVentureEvidenceReview)+'/review',{method:'POST',body:JSON.stringify({decision,reason})});
+   successMessage='Evidence review recorded in the audit trail.';
+  }
+  await loadPage();
+  toast(successMessage);
  }catch(err){toast(err.message)}
 },true);
 

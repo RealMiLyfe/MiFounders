@@ -406,9 +406,38 @@ class VentureExperimentUpdate(BaseModel):
     outcome: Optional[Literal["planned","in_progress","validated","invalidated","inconclusive"]] = None
     owner_user_id: Optional[str] = None
     due_date: Optional[str] = Field(default=None, max_length=10)
+class VentureEvidenceIn(BaseModel):
+    title: str = Field(min_length=2, max_length=180)
+    evidence_type: Literal["customer_interview","survey","prototype_test","market_research","usage_analytics","financial_record","regulatory","other"]
+    source_name: str = Field(min_length=2, max_length=160)
+    source_reference: str = Field(default="", max_length=1000)
+    source_url: str = Field(default="", max_length=2048)
+    summary: str = Field(min_length=5, max_length=4000)
+    experiment_id: Optional[str] = None
+    observed_at: Optional[str] = Field(default=None, max_length=40)
+    checksum_sha256: Optional[str] = Field(default=None, max_length=64)
+    provenance: dict[str, str] = Field(default_factory=dict)
+
+class VentureEvidenceUpdate(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=2, max_length=180)
+    evidence_type: Optional[Literal["customer_interview","survey","prototype_test","market_research","usage_analytics","financial_record","regulatory","other"]] = None
+    source_name: Optional[str] = Field(default=None, min_length=2, max_length=160)
+    source_reference: Optional[str] = Field(default=None, max_length=1000)
+    source_url: Optional[str] = Field(default=None, max_length=2048)
+    summary: Optional[str] = Field(default=None, min_length=5, max_length=4000)
+    experiment_id: Optional[str] = None
+    observed_at: Optional[str] = Field(default=None, max_length=40)
+    checksum_sha256: Optional[str] = Field(default=None, max_length=64)
+    provenance: Optional[dict[str, str]] = None
+
+class VentureEvidenceReviewIn(BaseModel):
+    decision: Literal["accepted","rejected","changes_requested"]
+    reason: str = Field(default="", max_length=2000)
+
 class VentureStageGateIn(BaseModel):
     proposed_business_stage: Literal["validating","building","launched","paused"]
     rationale: str = Field(min_length=5, max_length=1000)
+    evidence_ids: list[str] = Field(default_factory=list, max_length=25)
 
 class ContactIn(BaseModel):
     workspace_id: str
@@ -1646,7 +1675,9 @@ def export_workspace(workspace_id:str,user=Depends(get_user)):
             "venture_assessments":many(conn,"SELECT id,business_id,title,customer_problem,target_customer,proposed_solution,value_proposition,alternatives,evidence_summary,assumptions,risks,experiment,success_metric,decision,created_by,updated_by,created_at,updated_at FROM venture_assessments WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "business_blueprints":many(conn,"SELECT id,business_id,customer_segments,channels,revenue_model,cost_drivers,key_activities,key_resources,delivery_model,dependencies,operating_objectives,created_by,updated_by,created_at,updated_at FROM business_blueprints WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "venture_experiments":many(conn,"SELECT id,assessment_id,title,hypothesis,method,success_criteria,result_notes,outcome,owner_user_id,due_date,created_by,created_at,updated_at,completed_at FROM venture_experiments WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
-            "venture_stage_gate_requests":many(conn,"SELECT id,assessment_id,approval_id,current_business_stage,proposed_business_stage,rationale,requested_by,status,reviewed_by,reviewed_at,created_at FROM venture_stage_gate_requests WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "venture_stage_gate_requests":many(conn,"SELECT id,assessment_id,approval_id,current_business_stage,proposed_business_stage,rationale,evidence_ids_json,requested_by,status,reviewed_by,reviewed_at,created_at FROM venture_stage_gate_requests WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "venture_evidence":many(conn,"SELECT id,assessment_id,experiment_id,title,evidence_type,source_name,source_reference,source_url,summary,observed_at,checksum_sha256,provenance_json,status,review_notes,created_by,updated_by,submitted_by,submitted_at,reviewed_by,reviewed_at,created_at,updated_at FROM venture_evidence WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "venture_evidence_events":many(conn,"SELECT id,evidence_id,event_type,from_status,to_status,actor_user_id,reason,details_json,previous_hash,event_hash,created_at FROM venture_evidence_events WHERE workspace_id=? ORDER BY created_at,id",(workspace_id,)),
             "task_dependencies":many(conn,"SELECT task_id,depends_on_task_id,created_by,created_at FROM task_dependencies WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "project_status_history":many(conn,"SELECT id,project_id,from_status,to_status,changed_by,changed_at FROM project_status_events WHERE workspace_id=? ORDER BY changed_at",(workspace_id,)),
             "marketing_campaigns":many(conn,"SELECT id,name,objective,audience,channels_json,content_draft,measurement_plan,status,created_by,updated_by,submitted_at,submitted_by,reviewed_by,review_notes,reviewed_at,created_at,updated_at FROM marketing_campaigns WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
@@ -1830,6 +1861,56 @@ def save_business_blueprint(business_id:str,body:BusinessBlueprintIn,user=Depend
 def _venture_pending_stage_gate(conn, assessment_id: str):
     return one(conn,"SELECT id FROM venture_stage_gate_requests WHERE assessment_id=? AND status='pending'",(assessment_id,))
 
+def _normalize_venture_evidence_fields(fields: dict):
+    for key in ("title","source_name","source_reference","source_url","summary"):
+        if key in fields and fields[key] is None:
+            if key in {"source_reference","source_url"}: fields[key]=""
+            else: raise HTTPException(422,f"{key} cannot be null")
+        if key in fields and isinstance(fields[key],str): fields[key]=fields[key].strip()
+    for key,min_length in (("title",2),("source_name",2),("summary",5)):
+        if key in fields and (not isinstance(fields[key],str) or len(fields[key])<min_length):
+            raise HTTPException(422,f"{key} must contain at least {min_length} non-space characters")
+    if "evidence_type" in fields and not fields["evidence_type"]:
+        raise HTTPException(422,"evidence_type is required")
+    if "source_url" in fields and fields["source_url"]:
+        parsed=urlsplit(fields["source_url"])
+        if parsed.scheme not in {"http","https"} or not parsed.netloc:
+            raise HTTPException(422,"source_url must be an absolute HTTP or HTTPS URL")
+    if "observed_at" in fields and fields["observed_at"]:
+        try: datetime.fromisoformat(fields["observed_at"].replace("Z","+00:00"))
+        except ValueError: raise HTTPException(422,"observed_at must use an ISO 8601 date or timestamp")
+    if "checksum_sha256" in fields:
+        value=(fields["checksum_sha256"] or "").strip().lower()
+        if value and (len(value)!=64 or any(char not in "0123456789abcdef" for char in value)):
+            raise HTTPException(422,"checksum_sha256 must contain exactly 64 hexadecimal characters")
+        fields["checksum_sha256"]=value or None
+    if "experiment_id" in fields and fields["experiment_id"]=="": fields["experiment_id"]=None
+    if "provenance" in fields:
+        provenance=fields.pop("provenance") or {}
+        allowed={"capture_method","source_owner","consent_basis","notes"}
+        if not isinstance(provenance,dict) or set(provenance)-allowed:
+            raise HTTPException(422,"provenance may contain only capture_method, source_owner, consent_basis and notes")
+        normalized={str(key):str(value).strip() for key,value in provenance.items() if str(value).strip()}
+        if any(len(value)>1000 for value in normalized.values()):
+            raise HTTPException(422,"Each provenance field must be 1000 characters or fewer")
+        fields["provenance_json"]=json.dumps(normalized,sort_keys=True,separators=(",",":"))
+    return fields
+
+def _venture_evidence_event(conn,workspace_id,evidence_id,event_type,from_status,to_status,actor_user_id,reason="",details=None):
+    previous=one(conn,"SELECT event_hash FROM venture_evidence_events WHERE evidence_id=? ORDER BY created_at DESC,id DESC LIMIT 1",(evidence_id,))
+    previous_hash=previous["event_hash"] if previous else ""
+    event_id=uid(); stamp=now()
+    details_json=json.dumps(details or {},sort_keys=True,separators=(",",":"))
+    payload={"id":event_id,"workspace_id":workspace_id,"evidence_id":evidence_id,"event_type":event_type,
+             "from_status":from_status,"to_status":to_status,"actor_user_id":actor_user_id,"reason":reason,
+             "details_json":details_json,"previous_hash":previous_hash,"created_at":stamp}
+    event_hash=hashlib.sha256(json.dumps(payload,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+    conn.execute("""INSERT INTO venture_evidence_events
+      (id,workspace_id,evidence_id,event_type,from_status,to_status,actor_user_id,reason,details_json,previous_hash,event_hash,created_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+      (event_id,workspace_id,evidence_id,event_type,from_status,to_status,actor_user_id,reason,details_json,previous_hash,event_hash,stamp))
+    return {"id":event_id,"event_hash":event_hash,"previous_hash":previous_hash,"created_at":stamp}
+
 @app.get("/api/venture/assessments")
 def list_venture_assessments(workspace_id: str, user=Depends(get_user)):
     with connect() as conn:
@@ -1837,8 +1918,110 @@ def list_venture_assessments(workspace_id: str, user=Depends(get_user)):
         rows=many(conn,"SELECT a.*,b.name AS business_name,b.stage AS business_stage FROM venture_assessments a JOIN businesses b ON b.id=a.business_id WHERE a.workspace_id=? ORDER BY a.updated_at DESC",(workspace_id,))
         for row in rows:
             row["experiments"]=many(conn,"SELECT e.*,u.name AS owner_name FROM venture_experiments e LEFT JOIN users u ON u.id=e.owner_user_id WHERE e.assessment_id=? AND e.workspace_id=? ORDER BY COALESCE(e.due_date,'9999-12-31'),e.created_at",(row["id"],workspace_id))
+            row["evidence"]=many(conn,"""SELECT e.*,c.name AS creator_name,s.name AS submitter_name,r.name AS reviewer_name
+              FROM venture_evidence e LEFT JOIN users c ON c.id=e.created_by
+              LEFT JOIN users s ON s.id=e.submitted_by LEFT JOIN users r ON r.id=e.reviewed_by
+              WHERE e.assessment_id=? AND e.workspace_id=? ORDER BY e.created_at DESC""",(row["id"],workspace_id))
+            for evidence in row["evidence"]:
+                evidence["provenance"]=json.loads(evidence.pop("provenance_json") or "{}")
+                evidence["events"]=many(conn,"""SELECT ev.*,u.name AS actor_name FROM venture_evidence_events ev
+                  LEFT JOIN users u ON u.id=ev.actor_user_id WHERE ev.evidence_id=? AND ev.workspace_id=?
+                  ORDER BY ev.created_at,ev.id""",(evidence["id"],workspace_id))
+                for event in evidence["events"]: event["details"]=json.loads(event.pop("details_json") or "{}")
             row["stage_gate_requests"]=many(conn,"SELECT g.*,u.name AS reviewer_name FROM venture_stage_gate_requests g LEFT JOIN users u ON u.id=g.reviewed_by WHERE g.assessment_id=? AND g.workspace_id=? ORDER BY g.created_at DESC",(row["id"],workspace_id))
+            for gate in row["stage_gate_requests"]: gate["evidence_ids"]=json.loads(gate.pop("evidence_ids_json") or "[]")
         return rows
+
+@app.post("/api/venture/assessments/{assessment_id}/evidence",status_code=201)
+def create_venture_evidence(assessment_id:str,body:VentureEvidenceIn,user=Depends(get_user)):
+    fields=_normalize_venture_evidence_fields(body.model_dump())
+    if len(fields["title"])<2 or len(fields["source_name"])<2 or len(fields["summary"])<5:
+        raise HTTPException(422,"Evidence title, source and summary must contain meaningful text")
+    with connect() as conn:
+        assessment=one(conn,"SELECT a.id,a.workspace_id,w.organization_id FROM venture_assessments a JOIN workspaces w ON w.id=a.workspace_id WHERE a.id=?",(assessment_id,))
+        if not assessment: raise HTTPException(404,"Venture assessment not found")
+        ws=member_workspace(conn,user["id"],assessment["workspace_id"]); owner_required(ws)
+        if _venture_pending_stage_gate(conn,assessment_id): raise HTTPException(409,"Evidence is locked while stage-gate review is pending")
+        experiment_id=fields.get("experiment_id")
+        if experiment_id and not one(conn,"SELECT id FROM venture_experiments WHERE id=? AND assessment_id=? AND workspace_id=?",(experiment_id,assessment_id,assessment["workspace_id"])):
+            raise HTTPException(422,"Evidence experiment must belong to this assessment")
+        evidence_id=uid(); stamp=now()
+        conn.execute("""INSERT INTO venture_evidence
+          (id,workspace_id,assessment_id,experiment_id,title,evidence_type,source_name,source_reference,source_url,summary,
+           observed_at,checksum_sha256,provenance_json,status,created_by,updated_by,created_at,updated_at)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'draft',?,?,?,?)""",
+          (evidence_id,assessment["workspace_id"],assessment_id,experiment_id,fields["title"],fields["evidence_type"],
+           fields["source_name"],fields.get("source_reference",""),fields.get("source_url",""),fields["summary"],
+           fields.get("observed_at"),fields.get("checksum_sha256"),fields.get("provenance_json","{}"),
+           user["id"],user["id"],stamp,stamp))
+        event=_venture_evidence_event(conn,assessment["workspace_id"],evidence_id,"created",None,"draft",user["id"],details={"evidence_type":fields["evidence_type"],"source_name":fields["source_name"]})
+        audit(conn,user["id"],ws["organization_id"],assessment["workspace_id"],"venture.evidence_created",{"assessment_id":assessment_id,"evidence_id":evidence_id,"event_hash":event["event_hash"]})
+        result=one(conn,"SELECT * FROM venture_evidence WHERE id=?",(evidence_id,))
+        result["provenance"]=json.loads(result.pop("provenance_json") or "{}")
+        return result
+
+@app.patch("/api/venture/evidence/{evidence_id}")
+def update_venture_evidence(evidence_id:str,body:VentureEvidenceUpdate,user=Depends(get_user)):
+    fields=body.model_dump(exclude_unset=True)
+    if not fields: raise HTTPException(422,"At least one evidence field is required")
+    fields=_normalize_venture_evidence_fields(fields)
+    with connect() as conn:
+        row=one(conn,"SELECT e.*,w.organization_id FROM venture_evidence e JOIN workspaces w ON w.id=e.workspace_id WHERE e.id=?",(evidence_id,))
+        if not row: raise HTTPException(404,"Evidence record not found")
+        ws=member_workspace(conn,user["id"],row["workspace_id"]); owner_required(ws)
+        if _venture_pending_stage_gate(conn,row["assessment_id"]): raise HTTPException(409,"Evidence is locked while stage-gate review is pending")
+        if row["status"] not in {"draft","changes_requested"}: raise HTTPException(409,"Only draft or changes-requested evidence can be edited")
+        if fields.get("experiment_id") and not one(conn,"SELECT id FROM venture_experiments WHERE id=? AND assessment_id=? AND workspace_id=?",(fields["experiment_id"],row["assessment_id"],row["workspace_id"])):
+            raise HTTPException(422,"Evidence experiment must belong to this assessment")
+        values={key:(value.strip() if isinstance(value,str) else value) for key,value in fields.items()}
+        assignments=",".join(f"{key}=?" for key in values); stamp=now()
+        changed=conn.execute(f"UPDATE venture_evidence SET {assignments},updated_by=?,updated_at=? WHERE id=? AND status IN ('draft','changes_requested')",
+                     (*values.values(),user["id"],stamp,evidence_id))
+        if changed.rowcount!=1: raise HTTPException(409,"Evidence changed while the draft was being edited")
+        event=_venture_evidence_event(conn,row["workspace_id"],evidence_id,"updated",row["status"],row["status"],user["id"],details={"fields":sorted(values)})
+        audit(conn,user["id"],ws["organization_id"],row["workspace_id"],"venture.evidence_updated",{"assessment_id":row["assessment_id"],"evidence_id":evidence_id,"fields":sorted(values),"event_hash":event["event_hash"]})
+        result=one(conn,"SELECT * FROM venture_evidence WHERE id=?",(evidence_id,))
+        result["provenance"]=json.loads(result.pop("provenance_json") or "{}")
+        return result
+
+@app.post("/api/venture/evidence/{evidence_id}/submit")
+def submit_venture_evidence(evidence_id:str,user=Depends(get_user)):
+    with connect() as conn:
+        row=one(conn,"SELECT e.*,w.organization_id FROM venture_evidence e JOIN workspaces w ON w.id=e.workspace_id WHERE e.id=?",(evidence_id,))
+        if not row: raise HTTPException(404,"Evidence record not found")
+        ws=member_workspace(conn,user["id"],row["workspace_id"]); owner_required(ws)
+        if _venture_pending_stage_gate(conn,row["assessment_id"]): raise HTTPException(409,"Evidence is locked while stage-gate review is pending")
+        if row["status"] not in {"draft","changes_requested"}: raise HTTPException(409,"Only draft or changes-requested evidence can be submitted")
+        if len(row["source_name"].strip())<2 or len(row["summary"].strip())<5: raise HTTPException(422,"Evidence source and summary are required before review")
+        stamp=now()
+        changed=conn.execute("""UPDATE venture_evidence SET status='pending_review',submitted_by=?,submitted_at=?,
+          reviewed_by=NULL,reviewed_at=NULL,review_notes='',updated_by=?,updated_at=? WHERE id=? AND status IN ('draft','changes_requested')""",
+          (user["id"],stamp,user["id"],stamp,evidence_id))
+        if changed.rowcount!=1: raise HTTPException(409,"Evidence changed before it could be submitted")
+        event=_venture_evidence_event(conn,row["workspace_id"],evidence_id,"submitted",row["status"],"pending_review",user["id"])
+        audit(conn,user["id"],ws["organization_id"],row["workspace_id"],"venture.evidence_submitted",{"assessment_id":row["assessment_id"],"evidence_id":evidence_id,"event_hash":event["event_hash"]})
+        return {"id":evidence_id,"status":"pending_review","submitted_at":stamp}
+
+@app.post("/api/venture/evidence/{evidence_id}/review")
+def review_venture_evidence(evidence_id:str,body:VentureEvidenceReviewIn,user=Depends(get_user)):
+    reason=body.reason.strip()
+    if len(reason)<5:
+        raise HTTPException(422,"A review rationale of at least 5 characters is required for every evidence decision")
+    with connect() as conn:
+        row=one(conn,"SELECT e.*,w.organization_id FROM venture_evidence e JOIN workspaces w ON w.id=e.workspace_id WHERE e.id=?",(evidence_id,))
+        if not row: raise HTTPException(404,"Evidence record not found")
+        ws=member_workspace(conn,user["id"],row["workspace_id"]); owner_required(ws)
+        if _venture_pending_stage_gate(conn,row["assessment_id"]): raise HTTPException(409,"Evidence is locked while stage-gate review is pending")
+        if row["status"]!="pending_review": raise HTTPException(409,"Evidence is not awaiting review")
+        if row["submitted_by"]==user["id"] or row["created_by"]==user["id"]: raise HTTPException(403,"The evidence author or submitter cannot review their own evidence")
+        stamp=now()
+        changed=conn.execute("""UPDATE venture_evidence SET status=?,reviewed_by=?,reviewed_at=?,review_notes=?,updated_by=?,updated_at=?
+          WHERE id=? AND status='pending_review'""",
+          (body.decision,user["id"],stamp,reason,user["id"],stamp,evidence_id))
+        if changed.rowcount!=1: raise HTTPException(409,"Evidence review was already recorded by another reviewer")
+        event=_venture_evidence_event(conn,row["workspace_id"],evidence_id,body.decision,"pending_review",body.decision,user["id"],reason)
+        audit(conn,user["id"],ws["organization_id"],row["workspace_id"],"venture.evidence_reviewed",{"assessment_id":row["assessment_id"],"evidence_id":evidence_id,"decision":body.decision,"event_hash":event["event_hash"]})
+        return {"id":evidence_id,"status":body.decision,"reviewed_by":user["id"],"reviewed_at":stamp,"review_notes":reason}
 
 @app.get("/api/businesses/{business_id}/venture-assessment")
 def get_venture_assessment(business_id: str, user=Depends(get_user)):
@@ -1931,6 +2114,7 @@ def update_venture_experiment(experiment_id: str,body: VentureExperimentUpdate,u
 @app.post("/api/venture/assessments/{assessment_id}/stage-gates",status_code=201)
 def request_venture_stage_gate(assessment_id: str,body: VentureStageGateIn,user=Depends(get_user)):
     if len(body.rationale.strip())<5: raise HTTPException(422,"Stage-gate rationale must contain at least 5 non-space characters")
+    evidence_ids=list(dict.fromkeys(body.evidence_ids))
     with connect() as conn:
         assessment=one(conn,"SELECT a.*,w.organization_id,b.name AS business_name,b.stage AS business_stage FROM venture_assessments a JOIN workspaces w ON w.id=a.workspace_id JOIN businesses b ON b.id=a.business_id WHERE a.id=?",(assessment_id,))
         if not assessment: raise HTTPException(404,"Venture assessment not found")
@@ -1939,20 +2123,37 @@ def request_venture_stage_gate(assessment_id: str,body: VentureStageGateIn,user=
         allowed={"idea":{"validating","paused"},"validating":{"building","paused"},"building":{"launched","paused"},"paused":{"validating","building"},"launched":set()}
         if body.proposed_business_stage not in allowed.get(assessment["business_stage"],set()):
             raise HTTPException(409,f"Stage transition from {assessment['business_stage']} to {body.proposed_business_stage} is not allowed")
+        accepted=[]
+        if evidence_ids:
+            placeholders=",".join("?" for _ in evidence_ids)
+            accepted=many(conn,f"SELECT id,experiment_id FROM venture_evidence WHERE workspace_id=? AND assessment_id=? AND status='accepted' AND id IN ({placeholders})",
+                          (assessment["workspace_id"],assessment_id,*evidence_ids))
+            if {item["id"] for item in accepted}!=set(evidence_ids):
+                raise HTTPException(409,"Every attached stage-gate evidence record must be independently accepted for this assessment")
+        if body.proposed_business_stage in {"building","launched"}:
+            if not evidence_ids:
+                raise HTTPException(409,"Attach at least one independently accepted evidence record before requesting a build or launch stage")
+            validated_experiments=many(conn,"SELECT id FROM venture_experiments WHERE assessment_id=? AND workspace_id=? AND outcome='validated'",(assessment_id,assessment["workspace_id"]))
+            validated_ids={item["id"] for item in validated_experiments}
+            if not validated_ids:
+                raise HTTPException(409,"Complete at least one validated experiment before requesting a build or launch stage")
+            if not any(item["experiment_id"] in validated_ids for item in accepted):
+                raise HTTPException(409,"At least one attached accepted evidence record must be linked to a validated experiment")
         approval_id=uid(); request_id=uid(); stamp=now()
         summary=(f"Venture stage gate: {assessment['title']} — {assessment['business_stage']} → {body.proposed_business_stage}. "
-          f"Problem: {assessment['customer_problem'][:220]}. Customer: {assessment['target_customer'][:160]}. "
-          f"Solution: {assessment['proposed_solution'][:160]}. Evidence: {assessment['evidence_summary'][:220]}. "
+          f"Problem: {assessment['customer_problem'][:180]}. Customer: {assessment['target_customer'][:120]}. "
+          f"Accepted evidence records attached: {len(evidence_ids)}. "
           f"Rationale: {body.rationale.strip()}")[:1200]
         conn.execute("INSERT INTO approvals(id,workspace_id,action,summary,status,requested_by,reviewed_by,created_at,reviewed_at) VALUES(?,?,?,?,?,?,?,?,?)",
           (approval_id,assessment["workspace_id"],"venture.stage_gate",summary,"pending",user["id"],None,stamp,None))
         conn.execute("""INSERT INTO venture_stage_gate_requests
-          (id,workspace_id,assessment_id,approval_id,current_business_stage,proposed_business_stage,rationale,requested_by,status,created_at)
-          VALUES(?,?,?,?,?,?,?,?,?,?)""",
-          (request_id,assessment["workspace_id"],assessment_id,approval_id,assessment["business_stage"],body.proposed_business_stage,body.rationale.strip(),user["id"],"pending",stamp))
+          (id,workspace_id,assessment_id,approval_id,current_business_stage,proposed_business_stage,rationale,evidence_ids_json,requested_by,status,created_at)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+          (request_id,assessment["workspace_id"],assessment_id,approval_id,assessment["business_stage"],body.proposed_business_stage,body.rationale.strip(),
+           json.dumps(evidence_ids,separators=(",",":")),user["id"],"pending",stamp))
         audit(conn,user["id"],ws["organization_id"],assessment["workspace_id"],"approval.requested",{"approval_id":approval_id,"action":"venture.stage_gate","assessment_id":assessment_id})
-        audit(conn,user["id"],ws["organization_id"],assessment["workspace_id"],"venture.stage_gate_requested",{"assessment_id":assessment_id,"request_id":request_id,"approval_id":approval_id,"from_stage":assessment["business_stage"],"proposed_stage":body.proposed_business_stage})
-        return {"id":request_id,"approval_id":approval_id,"assessment_id":assessment_id,"status":"pending","current_business_stage":assessment["business_stage"],"proposed_business_stage":body.proposed_business_stage,"created_at":stamp}
+        audit(conn,user["id"],ws["organization_id"],assessment["workspace_id"],"venture.stage_gate_requested",{"assessment_id":assessment_id,"request_id":request_id,"approval_id":approval_id,"from_stage":assessment["business_stage"],"proposed_stage":body.proposed_business_stage,"evidence_ids":evidence_ids})
+        return {"id":request_id,"approval_id":approval_id,"assessment_id":assessment_id,"status":"pending","current_business_stage":assessment["business_stage"],"proposed_business_stage":body.proposed_business_stage,"evidence_ids":evidence_ids,"created_at":stamp}
 
 @app.get("/api/marketing/campaigns")
 def list_marketing_campaigns(workspace_id: str,user=Depends(get_user)):
@@ -3008,7 +3209,7 @@ def review_approval(approval_id:str,body:ApprovalUpdate,user=Depends(get_user)):
                 advanced=one(conn,"UPDATE businesses SET stage=?,updated_at=? WHERE id=? AND stage=? RETURNING id",(gate_request["proposed_business_stage"],stamp,gate_business["id"],gate_request["current_business_stage"]))
                 if not advanced: raise HTTPException(409,"Venture stage changed while the gate was being reviewed")
             conn.execute("UPDATE venture_stage_gate_requests SET status=?,reviewed_by=?,reviewed_at=? WHERE id=? AND status='pending'",(body.status,user["id"],stamp,gate_request["id"]))
-            audit(conn,user["id"],row["organization_id"],row["workspace_id"],"venture.stage_gate_reviewed",{"assessment_id":gate_request["assessment_id"],"request_id":gate_request["id"],"approval_id":approval_id,"decision":body.status,"business_stage":gate_request["proposed_business_stage"] if body.status=="approved" else gate_request["current_business_stage"]})
+            audit(conn,user["id"],row["organization_id"],row["workspace_id"],"venture.stage_gate_reviewed",{"assessment_id":gate_request["assessment_id"],"request_id":gate_request["id"],"approval_id":approval_id,"decision":body.status,"business_stage":gate_request["proposed_business_stage"] if body.status=="approved" else gate_request["current_business_stage"],"evidence_ids":json.loads(gate_request["evidence_ids_json"] or "[]")})
         return {"id":approval_id,"status":body.status,"payload_sha256":row["payload_sha256"],"expires_at":row["expires_at"],"published_sop_id":row["sop_id"] if sop_to_publish and body.status=="approved" else None,"venture_stage":gate_request["proposed_business_stage"] if gate_request and body.status=="approved" else None,"note":"Review decision recorded. SOP publication occurs only after an independent approval; no external action was performed."}
 
 @app.get("/api/audit")
