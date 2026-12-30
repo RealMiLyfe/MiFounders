@@ -3117,6 +3117,34 @@ def test_whop_resolution_case_merchant_win_restores_subscription_entitlement(cli
         },
     }) == "processed"
     with connect() as conn:
+        case = conn.execute(
+            "SELECT status,reason,last_event_id FROM billing_resolution_cases WHERE id='reso_resolution_merchant'"
+        ).fetchone()
+    assert case["status"] == "under_review"
+    assert case["reason"] == "product_not_received"
+    assert case["last_event_id"] == "msg_resolution_merchant_case_open"
+
+    assert deliver({
+        "id": "msg_resolution_merchant_case_updated",
+        "type": "resolution_center_case.updated",
+        "data": {
+            "id": "reso_resolution_merchant",
+            "payment": {"id": "pay_resolution_merchant"},
+            "amount": 20,
+            "currency": "usd",
+            "status": "awaiting_customer",
+            "reason": "product_not_received",
+            "created_at": "2026-12-11T00:00:00Z",
+            "updated_at": "2026-12-11T12:00:00Z",
+        },
+    }) == "processed"
+    with connect() as conn:
+        case = conn.execute(
+            "SELECT status,reason,last_event_id FROM billing_resolution_cases WHERE id='reso_resolution_merchant'"
+        ).fetchone()
+    assert case["status"] == "awaiting_customer"
+    assert case["last_event_id"] == "msg_resolution_merchant_case_updated"
+    with connect() as conn:
         assert conn.execute("SELECT status FROM billing_orders WHERE id=?", (order_id,)).fetchone()["status"] == "disputed"
         assert conn.execute("SELECT status FROM billing_entitlements WHERE source_membership_id='mem_resolution_merchant'").fetchone()["status"] == "suspended"
 
