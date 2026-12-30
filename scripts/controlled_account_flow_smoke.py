@@ -180,7 +180,7 @@ def main():
             assert computed_hash == saved_hash, f"Captured email token mismatch (length={len(mail_token)}, URL-safe={bool(re.fullmatch(r'[A-Za-z0-9_-]+', mail_token))})"
             page.goto(verification_link, wait_until="networkidle")
             page.get_by_role("button", name="Verify email").click()
-            page.wait_for_function("document.querySelector('#action-result').innerText.includes('Email verified')", timeout=5000)
+            page.locator("#action-result").filter(has_text="Email verified").wait_for(timeout=5000)
             if "Email verified" not in page.locator("#action-result").inner_text():
                 raise AssertionError(f"Verification link rejected: {page.locator('#action-result').inner_text()}")
             page.wait_for_url(base + "/")
