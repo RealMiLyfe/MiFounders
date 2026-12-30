@@ -519,9 +519,22 @@ def main():
             accept_dialog = lambda dialog: dialog.accept()
             page.on("dialog", accept_dialog)
             page.locator(f'[data-member-remove="{member_id}"]').click()
+            last_members_response = {}
             def member_absent_from_api():
-                remaining_members=page.evaluate("fetch('/api/workspaces/' + document.querySelector('#workspace-select').value + '/members').then(r => r.json())")
-                return all(member["id"] != member_id for member in remaining_members)
+                payload=page.evaluate("""async () => {
+                    const workspaceId = document.querySelector("#workspace-select")?.value;
+                    const response = await fetch("/api/workspaces/" + encodeURIComponent(workspaceId || "") + "/members", {cache: "no-store"});
+                    return {status: response.status, body: await response.json()};
+                }""")
+                last_members_response["value"] = payload
+                if payload["status"] != 200:
+                    return False
+                remaining_members = payload["body"]
+                if isinstance(remaining_members, dict):
+                    remaining_members = remaining_members.get("members")
+                if not isinstance(remaining_members, list):
+                    return False
+                return all((member.get("id") if isinstance(member, dict) else member) != member_id for member in remaining_members)
             wait_for(member_absent_from_api,"removed member disappears from authoritative membership API")
             wait_for(lambda: "Member access removed and audited." in page.locator("#toast").inner_text(), "member removal page refresh")
             page.remove_listener("dialog", accept_dialog)
