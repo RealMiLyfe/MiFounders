@@ -3033,7 +3033,7 @@ def finance_list_accounts(workspace_id: str, user=Depends(get_user)):
             END AS balance_minor
             FROM finance_accounts a
             LEFT JOIN finance_journal_lines l ON l.account_id=a.id AND l.workspace_id=a.workspace_id
-            LEFT JOIN finance_journal_entries e ON e.id=l.entry_id AND e.workspace_id=a.workspace_id AND e.status='posted'
+            LEFT JOIN finance_journal_entries e ON e.id=l.entry_id AND e.workspace_id=a.workspace_id 
             WHERE a.workspace_id=? GROUP BY a.id,a.code,a.name,a.account_type,a.currency,a.is_system,a.status,a.created_at
             ORDER BY a.code,a.currency""",(workspace_id,))
 
@@ -3066,7 +3066,7 @@ def finance_get_journal_entry(entry_id: str, workspace_id: str, user=Depends(get
 
 @app.get("/api/finance/trial-balance")
 def finance_trial_balance(workspace_id: str, user=Depends(get_user)):
-    """Compute trial balance from posted entries only; this is not bank reconciliation."""
+    """Compute trial balance from immutable entries including reversals; not bank reconciliation."""
     with connect() as conn:
         ws=member_workspace(conn,user["id"],workspace_id); owner_required(ws)
         rows=many(conn,"""SELECT a.id,a.code,a.name,a.account_type,a.currency,a.status,
@@ -3074,14 +3074,14 @@ def finance_trial_balance(workspace_id: str, user=Depends(get_user)):
             COALESCE(SUM(CASE WHEN e.id IS NOT NULL THEN l.credit_minor ELSE 0 END),0) AS credit_minor
             FROM finance_accounts a
             LEFT JOIN finance_journal_lines l ON l.account_id=a.id AND l.workspace_id=a.workspace_id
-            LEFT JOIN finance_journal_entries e ON e.id=l.entry_id AND e.workspace_id=a.workspace_id AND e.status='posted'
+            LEFT JOIN finance_journal_entries e ON e.id=l.entry_id AND e.workspace_id=a.workspace_id 
             WHERE a.workspace_id=? GROUP BY a.id,a.code,a.name,a.account_type,a.currency,a.status
             ORDER BY a.code,a.currency""",(workspace_id,))
         total_debits=sum(int(row["debit_minor"] or 0) for row in rows)
         total_credits=sum(int(row["credit_minor"] or 0) for row in rows)
         return {"workspace_id":workspace_id,"rows":rows,"total_debits_minor":total_debits,
             "total_credits_minor":total_credits,"balanced":total_debits==total_credits,
-            "note":"Ledger trial balance only; this does not verify bank or processor settlement."}
+            "note":"All immutable journal entries, including reversals, are included; this does not verify bank or processor settlement."}
 
 @app.get("/api/finance/audit/verify")
 def finance_verify_audit(workspace_id: str, user=Depends(get_user)):
@@ -3684,12 +3684,12 @@ def finance_dashboard(workspace_id: str, user=Depends(get_user)):
             "COALESCE(SUM(m.platform_revenue_minor),0) AS platform_revenue_minor,"
             "COALESCE(SUM(m.partner_payable_minor),0) AS partner_payable_minor,"
             "COALESCE(SUM(tax_liability_minor),0) AS tax_liability_minor,COUNT(*) AS events "
-            "FROM monetization_revenue_events m JOIN finance_journal_entries e ON e.id=m.journal_entry_id WHERE m.workspace_id=? AND e.status='posted'",(workspace_id,))
+            "FROM monetization_revenue_events m JOIN finance_journal_entries e ON e.id=m.journal_entry_id WHERE m.workspace_id=? ",(workspace_id,))
         monetization_by_source=many(conn,"SELECT m.source_type,COUNT(*) AS events,COALESCE(SUM(m.gross_amount_minor),0) AS gross_minor,"
             "COALESCE(SUM(m.platform_revenue_minor),0) AS platform_revenue_minor,"
             "COALESCE(SUM(m.partner_payable_minor),0) AS partner_payable_minor,"
             "COALESCE(SUM(m.tax_liability_minor),0) AS tax_liability_minor "
-            "FROM monetization_revenue_events m JOIN finance_journal_entries e ON e.id=m.journal_entry_id WHERE m.workspace_id=? AND e.status='posted' GROUP BY m.source_type ORDER BY m.source_type",(workspace_id,))
+            "FROM monetization_revenue_events m JOIN finance_journal_entries e ON e.id=m.journal_entry_id WHERE m.workspace_id=?  GROUP BY m.source_type ORDER BY m.source_type",(workspace_id,))
         payout_fees_by_venture=many(conn,"SELECT COALESCE(o.venture_id,'unassigned') AS venture_id,COALESCE(SUM(a.fee_minor+a.markup_fee_minor),0) AS fees_minor FROM billing_payout_allocations a JOIN billing_orders o ON o.id=a.order_id WHERE a.workspace_id=? GROUP BY o.venture_id",(workspace_id,))
         order_rows=many(conn,"SELECT order_type,status,COUNT(*) AS count,COALESCE(SUM(amount_minor),0) AS amount_minor FROM billing_orders WHERE workspace_id=? GROUP BY order_type,status",(workspace_id,))
         venture_cost_map={row["venture_id"]:row["cost_micro_usd"] for row in by_venture}
@@ -3706,8 +3706,8 @@ def finance_dashboard(workspace_id: str, user=Depends(get_user)):
         source_ai_usage=many(conn,"SELECT r.id AS request_id,r.agent_id,r.venture_id,r.status,r.actual_input_tokens,r.actual_output_tokens,r.actual_micro_usd,r.created_at,r.settled_at,m.provider,m.model_name,s.provider_receipt_id,s.reconciled AS settlement_reconciled,s.created_at AS settlement_created_at FROM ai_model_requests r JOIN model_catalog m ON m.id=r.model_id LEFT JOIN ai_usage_settlements s ON s.request_id=r.id WHERE r.workspace_id=? ORDER BY r.created_at DESC LIMIT 100",(workspace_id,))
         source_revenue_events=many(conn,"SELECT m.id,m.venture_id,m.source_type,m.source_id,m.gross_amount_minor,m.platform_revenue_minor,m.partner_payable_minor,m.tax_liability_minor,m.settlement_state,m.currency,m.journal_entry_id,e.status AS journal_status,m.created_at FROM monetization_revenue_events m JOIN finance_journal_entries e ON e.id=m.journal_entry_id WHERE m.workspace_id=? ORDER BY m.created_at DESC LIMIT 100",(workspace_id,))
         source_payout_allocations=many(conn,"SELECT a.id,a.whop_payout_id,a.order_id,a.gross_amount_minor,a.fee_minor,a.markup_fee_minor,a.net_amount_minor,a.journal_entry_id,e.status AS journal_status,p.status AS payout_status,p.reconciliation_status,p.bank_reference,p.bank_amount_minor,p.bank_currency,p.net_amount_minor AS expected_payout_net_minor,p.updated_at FROM billing_payout_allocations a JOIN billing_payouts p ON p.whop_payout_id=a.whop_payout_id JOIN finance_journal_entries e ON e.id=a.journal_entry_id WHERE a.workspace_id=? ORDER BY a.created_at DESC LIMIT 100",(workspace_id,))
-        monetization_collected=one(conn,"SELECT COALESCE(SUM(m.gross_amount_minor),0) AS gross_minor,COALESCE(SUM(m.platform_revenue_minor),0) AS platform_minor FROM monetization_revenue_events m JOIN finance_journal_entries e ON e.id=m.journal_entry_id WHERE m.workspace_id=? AND e.status='posted' AND m.settlement_state='collected'",(workspace_id,))
-        monetization_receivable=one(conn,"SELECT COALESCE(SUM(m.gross_amount_minor),0) AS gross_minor,COALESCE(SUM(m.platform_revenue_minor),0) AS platform_minor FROM monetization_revenue_events m JOIN finance_journal_entries e ON e.id=m.journal_entry_id WHERE m.workspace_id=? AND e.status='posted' AND m.settlement_state='receivable'",(workspace_id,))
+        monetization_collected=one(conn,"SELECT COALESCE(SUM(m.gross_amount_minor),0) AS gross_minor,COALESCE(SUM(m.platform_revenue_minor),0) AS platform_minor FROM monetization_revenue_events m JOIN finance_journal_entries e ON e.id=m.journal_entry_id WHERE m.workspace_id=?  AND m.settlement_state='collected'",(workspace_id,))
+        monetization_receivable=one(conn,"SELECT COALESCE(SUM(m.gross_amount_minor),0) AS gross_minor,COALESCE(SUM(m.platform_revenue_minor),0) AS platform_minor FROM monetization_revenue_events m JOIN finance_journal_entries e ON e.id=m.journal_entry_id WHERE m.workspace_id=?  AND m.settlement_state='receivable'",(workspace_id,))
         reconciliation_summary={
             "orders":one(conn,"SELECT COUNT(*) AS count FROM billing_orders WHERE workspace_id=? AND status IN ('reconciliation_required','disputed')",(workspace_id,))["count"],
             "refunds":one(conn,"SELECT COUNT(*) AS count FROM billing_refunds r JOIN billing_orders o ON o.id=r.order_id WHERE o.workspace_id=? AND r.status<>'succeeded'",(workspace_id,))["count"],
