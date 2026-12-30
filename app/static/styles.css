@@ -407,3 +407,27 @@ tr:hover td{background:#f9fcfb}
 #mf-division-workflow-launch form,#mf-division-workflow-launch .field{min-width:0;width:100%;max-width:100%;box-sizing:border-box}
 #mf-division-workflow-launch input,#mf-division-workflow-launch textarea,#mf-division-workflow-launch select{display:block;width:100%;min-width:0;max-width:100%;box-sizing:border-box}
 #mf-division-workflow-launch button{max-width:100%;white-space:normal}
+/* Venture Studio evidence register: provenance, independent review and decision traceability. */
+.mf-venture-evidence-section{display:grid;gap:14px;min-width:0}
+.mf-venture-evidence-form{display:grid;gap:12px;padding:14px;border:1px solid var(--line);border-radius:14px;background:var(--paper);min-width:0}
+.mf-venture-evidence-form-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.mf-venture-evidence-form-grid,.mf-venture-provenance-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;min-width:0}
+.mf-venture-evidence-card{display:grid;gap:10px;padding:14px;border:1px solid var(--line);border-radius:13px;background:var(--paper);min-width:0}
+.mf-venture-evidence-card .panel-head{align-items:flex-start}
+.mf-venture-evidence-card p{margin:0;overflow-wrap:anywhere}
+.mf-venture-evidence-meta{display:flex;gap:8px 14px;flex-wrap:wrap;color:var(--muted);font-size:12px}
+.mf-venture-source-url,.mf-venture-review-notes{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.mf-venture-evidence-trail{border-top:1px solid var(--line);padding-top:9px;min-width:0}
+.mf-venture-evidence-trail summary{cursor:pointer;color:var(--navy);font-weight:700}
+.mf-venture-evidence-trail dl{display:grid;grid-template-columns:minmax(120px,180px) minmax(0,1fr);gap:6px 12px;margin:12px 0}
+.mf-venture-evidence-trail dt{font-size:12px;color:var(--muted)}
+.mf-venture-evidence-trail dd{margin:0;font-size:12px;overflow-wrap:anywhere}
+.mf-venture-evidence-trail ol{display:grid;gap:7px;padding-left:20px;margin:10px 0 0}
+.mf-venture-evidence-trail li{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px}
+.mf-venture-evidence-trail code{font-size:10px;color:var(--teal);overflow-wrap:anywhere}
+.mf-venture-evidence-actions{display:flex;gap:8px;flex-wrap:wrap}
+.mf-venture-gate-evidence{display:grid;gap:8px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--bg)}
+.mf-venture-gate-evidence>strong{font-size:12px;color:var(--navy)}
+.mf-venture-gate-evidence label{display:flex;align-items:flex-start;gap:8px;font-size:13px;overflow-wrap:anywhere}
+.mf-venture-gate-evidence input{margin-top:3px;flex:0 0 auto}
+@media(max-width:760px){.mf-venture-evidence-form-grid,.mf-venture-provenance-grid{grid-template-columns:minmax(0,1fr)}.mf-venture-evidence-trail dl{grid-template-columns:minmax(0,1fr);gap:3px}.mf-venture-evidence-trail dd{margin-bottom:6px}.mf-venture-evidence-card .panel-head{flex-direction:column;align-items:flex-start}}
