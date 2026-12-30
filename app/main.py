@@ -1975,8 +1975,9 @@ def update_venture_evidence(evidence_id:str,body:VentureEvidenceUpdate,user=Depe
             raise HTTPException(422,"Evidence experiment must belong to this assessment")
         values={key:(value.strip() if isinstance(value,str) else value) for key,value in fields.items()}
         assignments=",".join(f"{key}=?" for key in values); stamp=now()
-        conn.execute(f"UPDATE venture_evidence SET {assignments},updated_by=?,updated_at=? WHERE id=? AND status IN ('draft','changes_requested')",
+        changed=conn.execute(f"UPDATE venture_evidence SET {assignments},updated_by=?,updated_at=? WHERE id=? AND status IN ('draft','changes_requested')",
                      (*values.values(),user["id"],stamp,evidence_id))
+        if changed.rowcount!=1: raise HTTPException(409,"Evidence changed while the draft was being edited")
         event=_venture_evidence_event(conn,row["workspace_id"],evidence_id,"updated",row["status"],row["status"],user["id"],details={"fields":sorted(values)})
         audit(conn,user["id"],ws["organization_id"],row["workspace_id"],"venture.evidence_updated",{"assessment_id":row["assessment_id"],"evidence_id":evidence_id,"fields":sorted(values),"event_hash":event["event_hash"]})
         result=one(conn,"SELECT * FROM venture_evidence WHERE id=?",(evidence_id,))
@@ -1993,9 +1994,10 @@ def submit_venture_evidence(evidence_id:str,user=Depends(get_user)):
         if row["status"] not in {"draft","changes_requested"}: raise HTTPException(409,"Only draft or changes-requested evidence can be submitted")
         if len(row["source_name"].strip())<2 or len(row["summary"].strip())<5: raise HTTPException(422,"Evidence source and summary are required before review")
         stamp=now()
-        conn.execute("""UPDATE venture_evidence SET status='pending_review',submitted_by=?,submitted_at=?,
-          reviewed_by=NULL,reviewed_at=NULL,review_notes='',updated_by=?,updated_at=? WHERE id=?""",
+        changed=conn.execute("""UPDATE venture_evidence SET status='pending_review',submitted_by=?,submitted_at=?,
+          reviewed_by=NULL,reviewed_at=NULL,review_notes='',updated_by=?,updated_at=? WHERE id=? AND status IN ('draft','changes_requested')""",
           (user["id"],stamp,user["id"],stamp,evidence_id))
+        if changed.rowcount!=1: raise HTTPException(409,"Evidence changed before it could be submitted")
         event=_venture_evidence_event(conn,row["workspace_id"],evidence_id,"submitted",row["status"],"pending_review",user["id"])
         audit(conn,user["id"],ws["organization_id"],row["workspace_id"],"venture.evidence_submitted",{"assessment_id":row["assessment_id"],"evidence_id":evidence_id,"event_hash":event["event_hash"]})
         return {"id":evidence_id,"status":"pending_review","submitted_at":stamp}
@@ -2013,9 +2015,10 @@ def review_venture_evidence(evidence_id:str,body:VentureEvidenceReviewIn,user=De
         if row["status"]!="pending_review": raise HTTPException(409,"Evidence is not awaiting review")
         if row["submitted_by"]==user["id"] or row["created_by"]==user["id"]: raise HTTPException(403,"The evidence author or submitter cannot review their own evidence")
         stamp=now()
-        conn.execute("""UPDATE venture_evidence SET status=?,reviewed_by=?,reviewed_at=?,review_notes=?,updated_by=?,updated_at=?
+        changed=conn.execute("""UPDATE venture_evidence SET status=?,reviewed_by=?,reviewed_at=?,review_notes=?,updated_by=?,updated_at=?
           WHERE id=? AND status='pending_review'""",
           (body.decision,user["id"],stamp,reason,user["id"],stamp,evidence_id))
+        if changed.rowcount!=1: raise HTTPException(409,"Evidence review was already recorded by another reviewer")
         event=_venture_evidence_event(conn,row["workspace_id"],evidence_id,body.decision,"pending_review",body.decision,user["id"],reason)
         audit(conn,user["id"],ws["organization_id"],row["workspace_id"],"venture.evidence_reviewed",{"assessment_id":row["assessment_id"],"evidence_id":evidence_id,"decision":body.decision,"event_hash":event["event_hash"]})
         return {"id":evidence_id,"status":body.decision,"reviewed_by":user["id"],"reviewed_at":stamp,"review_notes":reason}
