@@ -317,7 +317,7 @@ def main():
             page.locator('[data-finance-tab="ledger"]').click()
             page.get_by_text("General ledger").wait_for()
             page.locator('[data-finance-entry]').first.click()
-            page.get_by_text("QA balanced internal journal entry").wait_for()
+            page.locator("#finance-entry-detail").get_by_text("QA balanced internal journal entry",exact=True).wait_for()
             page.locator('[data-finance-tab="reconciliation"]').click()
             page.get_by_text("Ledger reconciliation").wait_for()
             page.get_by_text("Ledger checks pass").wait_for()
