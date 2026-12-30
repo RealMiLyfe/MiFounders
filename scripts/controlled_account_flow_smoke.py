@@ -215,16 +215,44 @@ def main():
             page.get_by_text("Tasks saved to workspace; no workflow or external action ran.").wait_for()
             after=page.evaluate("fetch(`/api/tasks?workspace_id=${document.querySelector('#workspace-select').value}`).then(r => r.json())")
             assert len(after)==5
-            # Capture the redesigned Founder HQ from the real browser build for visual review.
+            # Capture Founder HQ from a deterministic, quiet, page-top state at each viewport.
+            # Full-page screenshots must not retain scroll position or transient toast feedback
+            # from the account/planning flow that precedes this visual checkpoint.
             visual_dir = Path("artifacts")
             visual_dir.mkdir(parents=True, exist_ok=True)
             page.locator('[data-division="founder-hq"]').click()
             page.get_by_role("heading", name="Good morning, QA.").wait_for()
+            page.locator("#toast").evaluate("(el) => { el.classList.remove('show'); el.textContent = ''; }")
+            capture_style = page.add_style_tag(content="""
+                html { scroll-behavior: auto !important; }
+                *, *::before, *::after {
+                    animation-duration: 0s !important;
+                    animation-delay: 0s !important;
+                    transition-duration: 0s !important;
+                    scroll-behavior: auto !important;
+                }
+                #toast { display: none !important; }
+                .topbar { position: static !important; }
+                .sidebar {
+                    position: absolute !important;
+                    top: 0 !important;
+                    bottom: auto !important;
+                    height: 100vh !important;
+                }
+            """)
             for label, viewport in (("desktop", {"width": 1440, "height": 1000}), ("tablet", {"width": 1024, "height": 900}), ("mobile", {"width": 390, "height": 844})):
                 page.set_viewport_size(viewport)
-                page.wait_for_timeout(150)
+                page.evaluate("window.scrollTo({top: 0, left: 0, behavior: 'instant'})")
+                page.evaluate("document.fonts.ready")
+                page.wait_for_function("document.readyState === 'complete'")
+                page.wait_for_timeout(250)
+                scroll_state = page.evaluate("({x: window.scrollX, y: window.scrollY})")
+                assert scroll_state == {"x": 0, "y": 0}, f"{label} screenshot did not start at page top: {scroll_state}"
+                assert not page.locator("#toast").evaluate("(el) => getComputedStyle(el).display !== 'none'"), f"{label} screenshot has visible transient toast"
                 page.screenshot(path=str(visual_dir / f"fhq001-board23-{label}.png"), full_page=True, animations="disabled")
+            capture_style.evaluate("(el) => el.remove()")
             page.set_viewport_size({"width": 1280, "height": 800})
+            page.evaluate("window.scrollTo(0, 0)")
             print("PASS: captured FH Q-001 Board 23 desktop, tablet, and mobile visual evidence")
             for view, heading in (("portfolio", "Business portfolio"), ("venture", "Venture detail"), ("priorities", "Priorities"), ("plans", "Strategic plans"), ("decisions", "Decision center"), ("inbox", "Founder inbox"), ("activity", "Activity")):
                 page.locator(f'[data-fhq-view="{view}"]').first.click()
