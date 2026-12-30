@@ -535,7 +535,10 @@ def main():
                 if not isinstance(remaining_members, list):
                     return False
                 return all((member.get("id") if isinstance(member, dict) else member) != member_id for member in remaining_members)
-            wait_for(member_absent_from_api,"removed member disappears from authoritative membership API")
+            try:
+                wait_for(member_absent_from_api,"removed member disappears from authoritative membership API")
+            except AssertionError as exc:
+                raise AssertionError(f"{exc}; last membership API response: {last_members_response.get('value')}") from exc
             wait_for(lambda: "Member access removed and audited." in page.locator("#toast").inner_text(), "member removal page refresh")
             page.remove_listener("dialog", accept_dialog)
             print("PASS: browser governance roster, audited role change/removal, workspace JSON export, and session rotation/revocation controls")
