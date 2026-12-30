@@ -394,7 +394,7 @@ def main():
             evidence_form.locator('input[name="source_owner"]').fill('QA research workspace')
             evidence_form.locator('input[name="consent_basis"]').fill('Synthetic test data only')
             evidence_form.locator('input[name="provenance_notes"]').fill('No real participant data is included.')
-            evidence_form.locator('button[type="submit"]').click()
+            evidence_form.locator('button[data-mf-venture-evidence-save]').click()
             evidence_toast=page.locator('#toast')
             evidence_toast.wait_for(state='visible',timeout=5000)
             evidence_toast_text=evidence_toast.inner_text()
