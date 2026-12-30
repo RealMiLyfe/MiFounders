@@ -2689,7 +2689,7 @@ def test_venture_evidence_register_provenance_review_hash_chain_and_stage_gate(c
     assert updated.status_code==200,updated.text
     submitted=client.post(f"/api/venture/evidence/{evidence_id}/submit")
     assert submitted.status_code==200 and submitted.json()["status"]=="pending_review"
-    self_review=client.post(f"/api/venture/evidence/{evidence_id}/review",json={"decision":"accepted"})
+    self_review=client.post(f"/api/venture/evidence/{evidence_id}/review",json={"decision":"accepted","reason":"Attempted self review."})
     assert self_review.status_code==403,self_review.text
     pending_gate=client.post(f"/api/venture/assessments/{assessment_id}/stage-gates",json={
         "proposed_business_stage":"building","rationale":"Request a build stage based on the evidence.","evidence_ids":[evidence_id]
