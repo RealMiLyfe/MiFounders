@@ -150,4 +150,3 @@ def test_whop_sandbox_preflight_rejects_placeholder_url_and_malformed_ids(monkey
     assert "WHOP_VARIANT_FOUNDER_MONTHLY" in output
     assert "sandbox-secret" not in output and "webhook-secret" not in output
 
-
