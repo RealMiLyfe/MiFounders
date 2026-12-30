@@ -177,6 +177,8 @@ def main():
             page.get_by_role("heading", name="Good to have you here, QA.").wait_for()
             print("PASS: browser registration, verification gate, local SMTP delivery, and one-time verification link")
 
+            # The visual loop closes the mobile sidebar; reopen it before using its sign-out control.
+            page.locator("#menu-toggle").click()
             page.locator("#signout").click()
             page.locator("#auth-switch").click()
             page.locator("#auth-email").fill("qa-founder@example.test")
