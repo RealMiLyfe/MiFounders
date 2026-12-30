@@ -3573,12 +3573,14 @@ def test_workspace_export_includes_finance_and_model_usage_records(client):
 def test_workspace_export_requires_owner_or_admin_role(client):
     owner=register(client)
     workspace_id=owner["workspace_id"]
-    with TestClient(app) as member_client:
-        member=register(member_client,"workspace-export-member@example.com")
-        member_id=member_client.get("/api/auth/me").json()["user"]["id"]
-        from app.db import connect
-        with connect() as db:
-            organization_id=db.execute("SELECT organization_id FROM workspaces WHERE id=?",(workspace_id,)).fetchone()["organization_id"]
-            db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,'member')",(member_id,organization_id))
-        assert member_client.get(f"/api/workspaces/{workspace_id}/export").status_code==403
+    from app.db import connect
+    with connect() as db:
+        organization_id=db.execute("SELECT organization_id FROM workspaces WHERE id=?",(workspace_id,)).fetchone()["organization_id"]
+    for role,expected in (("member",403),("viewer",403),("admin",200)):
+        with TestClient(app) as role_client:
+            register(role_client,f"workspace-export-{role}@example.com")
+            user_id=role_client.get("/api/auth/me").json()["user"]["id"]
+            with connect() as db:
+                db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,?)",(user_id,organization_id,role))
+            assert role_client.get(f"/api/workspaces/{workspace_id}/export").status_code==expected
     assert client.get(f"/api/workspaces/{workspace_id}/export").status_code==200
