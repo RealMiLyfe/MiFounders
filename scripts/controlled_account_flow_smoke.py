@@ -384,6 +384,7 @@ def main():
             page.get_by_text('Experiment outcome and evidence saved.').wait_for()
             evidence_form=page.locator('[data-mf-venture-evidence-create]')
             evidence_form.wait_for()
+            assert evidence_form.locator("xpath=ancestor::form").count()==0, "Venture evidence form must not be nested inside another form"
             evidence_form.locator('input[name="title"]').fill('QA interview evidence')
             evidence_form.locator('select[name="evidence_type"]').select_option('customer_interview')
             evidence_form.locator('input[name="source_name"]').fill('QA discovery interview notes')
