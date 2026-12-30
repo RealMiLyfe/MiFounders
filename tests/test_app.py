@@ -3397,7 +3397,7 @@ def test_workspace_export_includes_finance_and_model_usage_records(client):
     import hashlib
     from app.db import connect
 
-    registered = register(client, "export-finance@example.com")
+    registered = register(client, "export-finance-" + uuid.uuid4().hex + "@example.com")
     workspace_id = registered["workspace_id"]
     user_id = client.get("/api/auth/me").json()["user"]["id"]
     suffix = uuid.uuid4().hex[:10]
@@ -3426,8 +3426,8 @@ def test_workspace_export_includes_finance_and_model_usage_records(client):
                      (request_id, "export-request-" + suffix, hashlib.sha256(request_id.encode()).hexdigest(), workspace_id, user_id, model_id, price_id, "provider-export-" + suffix, now, now))
         conn.execute("INSERT INTO ai_usage_settlements(id,request_id,provider_receipt_id,input_tokens,output_tokens,actual_micro_usd,price_version_id,reconciled,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
                      ("settle-" + suffix, request_id, "receipt-" + suffix, 10, 5, 15, price_id, 1, now))
-        conn.execute("INSERT INTO ai_cost_budgets(id,scope_type,scope_id,period_type,period_start,currency,limit_micro_usd,reserved_micro_usd,spent_micro_usd,status,updated_at) VALUES(?,'workspace',?,'daily','2026-12-30','USD',1000,0,15,'active',?)",
-                     ("budget-" + suffix, workspace_id, now))
+        conn.execute("INSERT INTO ai_cost_budgets(id,scope_type,scope_id,period_type,period_start,currency,limit_micro_usd,reserved_micro_usd,spent_micro_usd,status,updated_at) VALUES(?,'workspace',?,'daily',?,'USD',1000,0,15,'active',?)",
+                     ("budget-" + suffix, workspace_id, "2099-12-30-" + suffix, now))
 
     exported = client.get(f"/api/workspaces/{workspace_id}/export")
     assert exported.status_code == 200, exported.text
