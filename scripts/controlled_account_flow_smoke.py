@@ -541,6 +541,40 @@ def main():
             page.get_by_text("qa-invitee@example.test").wait_for()
             wait_for(lambda: len(captured_messages(smtp)) >= 4, "local workspace invitation notice")
             assert "invited to join" in captured_messages(smtp)[3].lower()
+
+            # Capture the populated owner workspace against the 12-division visual QA matrix.
+            visual_root = Path(os.environ.get("MIFOUNDERS_VISUAL_QA_DIR", "artifacts/visual-qa"))
+            visual_root.mkdir(parents=True, exist_ok=True)
+            visual_divisions = [
+                "founder-hq", "venture-studio", "business-builder", "financial-command",
+                "marketing-studio", "sales-growth", "operations-center", "people-teams",
+                "ai-workforce", "automation-engine", "legal-governance", "intelligence-analytics",
+            ]
+            visual_viewports = [
+                ("desktop", 1440, 1000),
+                ("tablet", 1024, 900),
+                ("mobile", 390, 844),
+            ]
+            for viewport_name, viewport_width, viewport_height in visual_viewports:
+                page.set_viewport_size({"width": viewport_width, "height": viewport_height})
+                for division_id in visual_divisions:
+                    nav_item = page.locator(f'[data-division="{division_id}"]')
+                    assert nav_item.count() == 1, f"Missing division navigation item: {division_id}"
+                    nav_item.evaluate("(element) => element.click()")
+                    page.wait_for_timeout(250)
+                    page.locator("#sidebar").evaluate("(element) => element.classList.remove('open')")
+                    page.locator("#scrim").evaluate("(element) => element.classList.remove('show')")
+                    overflow = page.evaluate("({width: document.documentElement.scrollWidth, viewport: window.innerWidth})")
+                    assert overflow["width"] <= overflow["viewport"] + 1, (
+                        f"Horizontal overflow in {division_id} at {viewport_name}: {overflow}"
+                    )
+                    page.screenshot(
+                        path=str(visual_root / f"{division_id}-{viewport_name}.png"),
+                        full_page=True,
+                        animations="disabled",
+                    )
+            print(f"PASS: captured {len(visual_divisions) * len(visual_viewports)} division/viewport screenshots with horizontal-overflow checks")
+
             page.locator("#signout").click()
             page.locator("#auth-screen").wait_for(state="visible")
             if page.locator("#auth-name").count() == 0:
