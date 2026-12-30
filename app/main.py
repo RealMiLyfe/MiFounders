@@ -2977,6 +2977,10 @@ def finance_create_account(body: dict, user=Depends(get_user)):
     workspace_id=str(body.get("workspace_id",""))
     with connect() as conn:
         ws=member_workspace(conn,user["id"],workspace_id); owner_required(ws)
+        code=str(body.get("code","")).strip()
+        currency=str(body.get("currency","USD")).upper()
+        if one(conn,"SELECT id FROM finance_accounts WHERE workspace_id=? AND code=? AND currency=?",(workspace_id,code,currency)):
+            raise HTTPException(409,"An account with this code and currency already exists in this workspace")
         try:
             account_id=create_finance_account(conn,workspace_id=workspace_id,actor_id=user["id"],code=str(body.get("code","")),
                 name=str(body.get("name","")),account_type=str(body.get("account_type","")),currency=str(body.get("currency","USD")))
