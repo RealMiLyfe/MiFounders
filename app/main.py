@@ -2005,8 +2005,8 @@ def submit_venture_evidence(evidence_id:str,user=Depends(get_user)):
 @app.post("/api/venture/evidence/{evidence_id}/review")
 def review_venture_evidence(evidence_id:str,body:VentureEvidenceReviewIn,user=Depends(get_user)):
     reason=body.reason.strip()
-    if body.decision in {"rejected","changes_requested"} and len(reason)<5:
-        raise HTTPException(422,"A review reason of at least 5 characters is required")
+    if len(reason)<5:
+        raise HTTPException(422,"A review rationale of at least 5 characters is required for every evidence decision")
     with connect() as conn:
         row=one(conn,"SELECT e.*,w.organization_id FROM venture_evidence e JOIN workspaces w ON w.id=e.workspace_id WHERE e.id=?",(evidence_id,))
         if not row: raise HTTPException(404,"Evidence record not found")
