@@ -215,6 +215,17 @@ def main():
             page.get_by_text("Tasks saved to workspace; no workflow or external action ran.").wait_for()
             after=page.evaluate("fetch(`/api/tasks?workspace_id=${document.querySelector('#workspace-select').value}`).then(r => r.json())")
             assert len(after)==5
+            # Capture the redesigned Founder HQ from the real browser build for visual review.
+            visual_dir = Path("artifacts")
+            visual_dir.mkdir(parents=True, exist_ok=True)
+            page.locator('[data-division="founder-hq"]').click()
+            page.get_by_role("heading", name="Good morning, QA.").wait_for()
+            for label, viewport in (("desktop", {"width": 1440, "height": 1000}), ("tablet", {"width": 1024, "height": 900}), ("mobile", {"width": 390, "height": 844})):
+                page.set_viewport_size(viewport)
+                page.wait_for_timeout(150)
+                page.screenshot(path=str(visual_dir / f"fhq001-board23-{label}.png"), full_page=True, animations="disabled")
+            page.set_viewport_size({"width": 1280, "height": 800})
+            print("PASS: captured FH Q-001 Board 23 desktop, tablet, and mobile visual evidence")
             page.locator('[data-division="legal-governance"]').click()
             page.locator('#mf-governance-hero').get_by_text('Make every important decision reviewable.').wait_for()
             assert page.locator('.mf-governance-metrics .stat').count()==4
