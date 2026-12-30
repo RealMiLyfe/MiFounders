@@ -1307,29 +1307,31 @@ document.addEventListener('submit',async event=>{
  const data=new FormData(form);
  const provenance={capture_method:data.get('capture_method')||'',source_owner:data.get('source_owner')||'',consent_basis:data.get('consent_basis')||'',notes:data.get('provenance_notes')||''};
  try{
+  let successMessage='';
   if(createExperiment){
    const body={title:data.get('title'),hypothesis:data.get('hypothesis'),method:data.get('method'),success_criteria:data.get('success_criteria'),owner_user_id:data.get('owner_user_id')||null,due_date:data.get('due_date')||null};
    await api('/venture/assessments/'+encodeURIComponent(createExperiment.dataset.mfVentureExperimentCreate)+'/experiments',{method:'POST',body:JSON.stringify(body)});
-   toast('Validation experiment added.');
+   successMessage='Validation experiment added.';
   }else if(updateExperiment){
    const body={outcome:data.get('outcome'),result_notes:data.get('result_notes')};
    await api('/venture/experiments/'+encodeURIComponent(updateExperiment.dataset.mfVentureExperimentUpdate),{method:'PATCH',body:JSON.stringify(body)});
-   toast('Experiment outcome and evidence saved.');
+   successMessage='Experiment outcome and evidence saved.';
   }else if(createEvidence||updateEvidence){
    const body={title:data.get('title'),evidence_type:data.get('evidence_type'),source_name:data.get('source_name'),source_reference:data.get('source_reference')||'',source_url:data.get('source_url')||'',summary:data.get('summary'),experiment_id:data.get('experiment_id')||null,observed_at:data.get('observed_at')||null,checksum_sha256:data.get('checksum_sha256')||null,provenance};
    if(createEvidence){
     await api('/venture/assessments/'+encodeURIComponent(createEvidence.dataset.mfVentureEvidenceCreate)+'/evidence',{method:'POST',body:JSON.stringify(body)});
-    toast('Evidence record created. Submit it for independent review when ready.');
+    successMessage='Evidence record created. Submit it for independent review when ready.';
    }else{
     await api('/venture/evidence/'+encodeURIComponent(updateEvidence.dataset.mfVentureEvidenceEdit),{method:'PATCH',body:JSON.stringify(body)});
-    toast('Evidence draft updated.');
+    successMessage='Evidence draft updated.';
    }
   }else{
    const body={proposed_business_stage:data.get('proposed_business_stage'),rationale:data.get('rationale'),evidence_ids:data.getAll('evidence_ids')};
    await api('/venture/assessments/'+encodeURIComponent(stageGate.dataset.mfVentureStageGate)+'/stage-gates',{method:'POST',body:JSON.stringify(body)});
-   toast('Stage gate submitted with its evidence references for independent review.');
+   successMessage='Stage gate submitted with its evidence references for independent review.';
   }
   await loadPage();
+  toast(successMessage);
  }catch(err){toast(err.message)}
 },true);
 
@@ -1339,18 +1341,20 @@ document.addEventListener('click',async event=>{
  if(!submitEvidence&&!reviewEvidence)return;
  event.preventDefault();
  try{
+  let successMessage='';
   if(submitEvidence){
    await api('/venture/evidence/'+encodeURIComponent(submitEvidence.dataset.mfVentureEvidenceSubmit)+'/submit',{method:'POST'});
-   toast('Evidence submitted for independent review.');
+   successMessage='Evidence submitted for independent review.';
   }else{
    const decision=reviewEvidence.dataset.decision;
    const promptText=decision==='accepted'?'Explain why this evidence is accepted.':(decision==='rejected'?'Explain why this evidence is rejected.':'Explain what needs to change before acceptance.');
    const reason=(prompt(promptText)||'').trim();
    if(reason.length<5)return;
    await api('/venture/evidence/'+encodeURIComponent(reviewEvidence.dataset.mfVentureEvidenceReview)+'/review',{method:'POST',body:JSON.stringify({decision,reason})});
-   toast('Evidence review recorded in the audit trail.');
+   successMessage='Evidence review recorded in the audit trail.';
   }
   await loadPage();
+  toast(successMessage);
  }catch(err){toast(err.message)}
 },true);
 
