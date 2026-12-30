@@ -42,14 +42,14 @@ The export response is marked `Cache-Control: no-store` and includes a warning t
 - AI model requests and usage settlements.
 - Model catalog entries and price versions referenced by this workspace's requests.
 - Model privacy approvals for models referenced by this workspace's requests.
-- Workspace, organization-member, venture and workspace-agent cost budgets; platform-wide budgets are excluded.
+- Workspace, venture and workspace-agent cost budgets. Account-wide user budgets and platform-wide budgets are excluded because they are not workspace-owned.
 - Cost reservations, AI credit accounts/events, credit reservations/events, credit lots, lot events and reservation-to-lot allocations.
 
 ## Scope and privacy rules
 
 - Workspace-owned tables are filtered by the requested `workspace_id`.
 - Tables without a workspace key are included only through an explicit join or subquery to workspace-owned records (for example refunds through billing orders, payout records through workspace payout allocations, and model/price/privacy records through model requests).
-- Platform-scoped budgets are excluded.
+- Platform-scoped and account-wide user-scoped budgets are excluded; only workspace-owned, venture-linked and workspace-agent-linked budgets are included.
 - Provider-global webhook payload records are excluded because they have no workspace key and may contain other workspaces' data.
 - Global worker heartbeat records are excluded because they are infrastructure liveness data, not workspace-owned records.
 - Authentication sessions, password material, email verification/reset token hashes, and rate-limit state are never exported.
