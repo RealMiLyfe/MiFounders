@@ -3015,6 +3015,70 @@ def finance_list_journal_entries(workspace_id: str, user=Depends(get_user)):
         ws=member_workspace(conn,user["id"],workspace_id); owner_required(ws)
         return many(conn,"SELECT id,source_type,source_id,description,currency,status,effective_at,posted_at,posted_by,reversal_of FROM finance_journal_entries WHERE workspace_id=? ORDER BY effective_at DESC LIMIT 200",(workspace_id,))
 
+@app.get("/api/finance/accounts")
+def finance_list_accounts(workspace_id: str, user=Depends(get_user)):
+    """Return workspace-scoped chart of accounts with posted-ledger balances."""
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id); owner_required(ws)
+        return many(conn,"""SELECT a.id,a.code,a.name,a.account_type,a.currency,a.is_system,a.status,a.created_at,
+            COALESCE(SUM(CASE WHEN e.id IS NOT NULL THEN l.debit_minor ELSE 0 END),0) AS total_debits_minor,
+            COALESCE(SUM(CASE WHEN e.id IS NOT NULL THEN l.credit_minor ELSE 0 END),0) AS total_credits_minor,
+            CASE WHEN a.account_type IN ('asset','expense')
+                THEN COALESCE(SUM(CASE WHEN e.id IS NOT NULL THEN l.debit_minor-l.credit_minor ELSE 0 END),0)
+                ELSE COALESCE(SUM(CASE WHEN e.id IS NOT NULL THEN l.credit_minor-l.debit_minor ELSE 0 END),0)
+            END AS balance_minor
+            FROM finance_accounts a
+            LEFT JOIN finance_journal_lines l ON l.account_id=a.id AND l.workspace_id=a.workspace_id
+            LEFT JOIN finance_journal_entries e ON e.id=l.entry_id AND e.workspace_id=a.workspace_id AND e.status='posted'
+            WHERE a.workspace_id=? GROUP BY a.id,a.code,a.name,a.account_type,a.currency,a.is_system,a.status,a.created_at
+            ORDER BY a.code,a.currency""",(workspace_id,))
+
+@app.get("/api/finance/ledger")
+def finance_list_ledger_lines(workspace_id: str, user=Depends(get_user)):
+    """Return posted and reversed journal history with workspace-scoped account labels."""
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id); owner_required(ws)
+        return many(conn,"""SELECT e.id AS entry_id,e.source_type,e.source_id,e.description,e.currency,e.status,
+            e.effective_at,e.posted_at,e.posted_by,e.reversal_of,
+            l.id AS line_id,l.account_id,a.code AS account_code,a.name AS account_name,a.account_type,
+            l.debit_minor,l.credit_minor,l.memo
+            FROM finance_journal_lines l
+            JOIN finance_journal_entries e ON e.id=l.entry_id AND e.workspace_id=l.workspace_id
+            JOIN finance_accounts a ON a.id=l.account_id AND a.workspace_id=l.workspace_id
+            WHERE l.workspace_id=? ORDER BY e.effective_at DESC,e.posted_at DESC,e.id,l.id LIMIT 500""",(workspace_id,))
+
+@app.get("/api/finance/journal-entries/{entry_id}")
+def finance_get_journal_entry(entry_id: str, workspace_id: str, user=Depends(get_user)):
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id); owner_required(ws)
+        entry=one(conn,"""SELECT id,workspace_id,source_type,source_id,description,currency,status,effective_at,
+            posted_at,posted_by,reversal_of FROM finance_journal_entries WHERE id=? AND workspace_id=?""",(entry_id,workspace_id))
+        if not entry: raise HTTPException(404,"Journal entry not found")
+        lines=many(conn,"""SELECT l.id,l.account_id,a.code AS account_code,a.name AS account_name,a.account_type,
+            l.currency,l.debit_minor,l.credit_minor,l.memo FROM finance_journal_lines l
+            JOIN finance_accounts a ON a.id=l.account_id AND a.workspace_id=l.workspace_id
+            WHERE l.entry_id=? AND l.workspace_id=? ORDER BY l.id""",(entry_id,workspace_id))
+        return {**entry,"lines":lines}
+
+@app.get("/api/finance/trial-balance")
+def finance_trial_balance(workspace_id: str, user=Depends(get_user)):
+    """Compute trial balance from posted entries only; this is not bank reconciliation."""
+    with connect() as conn:
+        ws=member_workspace(conn,user["id"],workspace_id); owner_required(ws)
+        rows=many(conn,"""SELECT a.id,a.code,a.name,a.account_type,a.currency,a.status,
+            COALESCE(SUM(CASE WHEN e.id IS NOT NULL THEN l.debit_minor ELSE 0 END),0) AS debit_minor,
+            COALESCE(SUM(CASE WHEN e.id IS NOT NULL THEN l.credit_minor ELSE 0 END),0) AS credit_minor
+            FROM finance_accounts a
+            LEFT JOIN finance_journal_lines l ON l.account_id=a.id AND l.workspace_id=a.workspace_id
+            LEFT JOIN finance_journal_entries e ON e.id=l.entry_id AND e.workspace_id=a.workspace_id AND e.status='posted'
+            WHERE a.workspace_id=? GROUP BY a.id,a.code,a.name,a.account_type,a.currency,a.status
+            ORDER BY a.code,a.currency""",(workspace_id,))
+        total_debits=sum(int(row["debit_minor"] or 0) for row in rows)
+        total_credits=sum(int(row["credit_minor"] or 0) for row in rows)
+        return {"workspace_id":workspace_id,"rows":rows,"total_debits_minor":total_debits,
+            "total_credits_minor":total_credits,"balanced":total_debits==total_credits,
+            "note":"Ledger trial balance only; this does not verify bank or processor settlement."}
+
 @app.get("/api/finance/audit/verify")
 def finance_verify_audit(workspace_id: str, user=Depends(get_user)):
     with connect() as conn:
