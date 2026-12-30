@@ -371,3 +371,13 @@ tr:hover td{background:#f9fcfb}
 @media(max-width:1050px){.fhq23-pulse{grid-template-columns:repeat(4,minmax(0,1fr));row-gap:14px}.fhq23-pulse-label{grid-column:1/-1}.fhq23-pulse-end{display:none}.fhq23-command{grid-template-columns:1fr;gap:14px}.fhq23-command-intro p{max-width:600px}.fhq23-division-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:760px){.fhq23-heading{display:block}.fhq23-heading-actions{justify-content:flex-start;margin-top:17px}.fhq23-heading h1{font-size:34px}.fhq23-pulse{padding:14px 12px}.fhq23-pulse-metric{padding:2px 9px}.fhq23-pulse-metric strong{font-size:22px}.fhq23-pulse-metric span{font-size:9px}.fhq23-workgrid{grid-template-columns:1fr}.fhq23-section{padding:17px 15px}.fhq23-section-head h2{font-size:19px}.fhq23-command{padding:18px 15px}.fhq23-priority-foot{align-items:flex-start;flex-direction:column}}
 @media(max-width:430px){.fhq23-heading-actions .button{flex:1;justify-content:center}.fhq23-pulse{grid-template-columns:repeat(2,minmax(0,1fr))}.fhq23-pulse-metric:nth-of-type(3){border-left:0}.fhq23-division-grid{grid-template-columns:1fr 1fr}.fhq23-division-grid button{min-height:125px;padding:11px}.fhq23-venture .badge{display:none}.fhq23-task{gap:8px}.fhq23-task .status-pill{display:none}}
+
+/* Founder HQ supporting workspaces */
+.fhq23-subnav{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 22px;padding:0 0 14px;border-bottom:1px solid var(--border,#e3eaed)}
+.fhq23-subnav button{min-height:42px;padding:9px 14px;border:1px solid var(--border,#e3eaed);border-radius:9px;background:var(--surface,#fff);color:var(--muted,#607180);font:inherit;font-size:13px;font-weight:650;cursor:pointer}
+.fhq23-subnav button.active{background:#102638;color:#fff;border-color:#102638}
+.fhq23-venture-detail{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px;padding:24px;border:1px solid var(--border,#e3eaed);border-radius:14px;background:linear-gradient(135deg,#fff,#f5f8fa)}
+.fhq23-venture-detail h2{margin:8px 0;font-size:26px;letter-spacing:-.03em}
+.fhq23-venture-detail>p{grid-column:1/-1;margin:0;color:var(--muted,#607180);font-size:14px;line-height:1.6}
+.fhq23-venture-detail .record-actions{grid-column:1/-1;display:flex;gap:10px;flex-wrap:wrap}
+@media(max-width:720px){.fhq23-subnav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.fhq23-subnav button{width:100%;text-align:left}.fhq23-venture-detail{padding:17px;grid-template-columns:minmax(0,1fr)}.fhq23-venture-detail>p,.fhq23-venture-detail .record-actions{grid-column:1}}
