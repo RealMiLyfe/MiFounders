@@ -1867,6 +1867,11 @@ def _normalize_venture_evidence_fields(fields: dict):
             if key in {"source_reference","source_url"}: fields[key]=""
             else: raise HTTPException(422,f"{key} cannot be null")
         if key in fields and isinstance(fields[key],str): fields[key]=fields[key].strip()
+    for key,min_length in (("title",2),("source_name",2),("summary",5)):
+        if key in fields and (not isinstance(fields[key],str) or len(fields[key])<min_length):
+            raise HTTPException(422,f"{key} must contain at least {min_length} non-space characters")
+    if "evidence_type" in fields and not fields["evidence_type"]:
+        raise HTTPException(422,"evidence_type is required")
     if "source_url" in fields and fields["source_url"]:
         parsed=urlsplit(fields["source_url"])
         if parsed.scheme not in {"http","https"} or not parsed.netloc:
