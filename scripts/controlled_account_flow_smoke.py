@@ -170,7 +170,7 @@ def main():
             assert computed_hash == saved_hash, f"Captured email token mismatch (length={len(mail_token)}, URL-safe={bool(re.fullmatch(r'[A-Za-z0-9_-]+', mail_token))})"
             page.goto(verification_link, wait_until="networkidle")
             page.get_by_role("button", name="Verify email").click()
-            page.wait_for_timeout(250)
+            page.wait_for_function("document.querySelector('#action-result').innerText.includes('Email verified')", timeout=5000)
             if "Email verified" not in page.locator("#action-result").inner_text():
                 raise AssertionError(f"Verification link rejected: {page.locator('#action-result').inner_text()}")
             page.wait_for_url(base + "/")
@@ -226,6 +226,12 @@ def main():
                 page.screenshot(path=str(visual_dir / f"fhq001-board23-{label}.png"), full_page=True, animations="disabled")
             page.set_viewport_size({"width": 1280, "height": 800})
             print("PASS: captured FH Q-001 Board 23 desktop, tablet, and mobile visual evidence")
+            for view, heading in (("portfolio", "Business portfolio"), ("venture", "Venture detail"), ("priorities", "Priorities"), ("plans", "Strategic plans"), ("decisions", "Decision center"), ("inbox", "Founder inbox"), ("activity", "Activity")):
+                page.locator(f'[data-fhq-view="{view}"]').first.click()
+                page.get_by_role("heading", name=heading, exact=True).wait_for()
+            page.locator('[data-fhq-view="overview"]').first.click()
+            page.get_by_role("heading", name="Good morning, QA.").wait_for()
+            print("PASS: Founder HQ portfolio, venture, priorities, plans, decisions, inbox, and activity workspaces render")
             page.locator('[data-division="legal-governance"]').click()
             page.locator('#mf-governance-hero').get_by_text('Make every important decision reviewable.').wait_for()
             assert page.locator('.mf-governance-metrics .stat').count()==4
