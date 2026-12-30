@@ -302,7 +302,7 @@ def main():
             account_form.locator('input[name="name"]').fill("QA Service revenue")
             account_form.locator('select[name="account_type"]').select_option("revenue")
             account_form.locator('button[type="submit"]').click()
-            page.get_by_text("Account created and audited.").wait_for()
+            page.locator("#finance-dashboard-root").get_by_text(revenue_code).wait_for()
             page.locator('[data-finance-tab="journal"]').click()
             page.get_by_text("Journal entries").wait_for()
             journal_form=page.locator("#finance-journal-form")
