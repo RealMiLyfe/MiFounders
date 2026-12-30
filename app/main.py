@@ -3077,11 +3077,17 @@ def finance_trial_balance(workspace_id: str, user=Depends(get_user)):
             LEFT JOIN finance_journal_entries e ON e.id=l.entry_id AND e.workspace_id=a.workspace_id 
             WHERE a.workspace_id=? GROUP BY a.id,a.code,a.name,a.account_type,a.currency,a.status
             ORDER BY a.code,a.currency""",(workspace_id,))
-        total_debits=sum(int(row["debit_minor"] or 0) for row in rows)
-        total_credits=sum(int(row["credit_minor"] or 0) for row in rows)
-        return {"workspace_id":workspace_id,"rows":rows,"total_debits_minor":total_debits,
-            "total_credits_minor":total_credits,"balanced":total_debits==total_credits,
-            "note":"All immutable journal entries, including reversals, are included; this does not verify bank or processor settlement."}
+        totals={}
+        for row in rows:
+            currency=row["currency"]
+            item=totals.setdefault(currency,{"currency":currency,"total_debits_minor":0,"total_credits_minor":0})
+            item["total_debits_minor"]+=int(row["debit_minor"] or 0)
+            item["total_credits_minor"]+=int(row["credit_minor"] or 0)
+        currency_totals=[{**item,"balanced":item["total_debits_minor"]==item["total_credits_minor"]}
+            for _,item in sorted(totals.items())]
+        return {"workspace_id":workspace_id,"rows":rows,"currency_totals":currency_totals,
+            "balanced":all(item["balanced"] for item in currency_totals),
+            "note":"Each currency is balanced independently. All immutable journal entries, including reversals, are included; this does not verify bank or processor settlement."}
 
 @app.get("/api/finance/audit/verify")
 def finance_verify_audit(workspace_id: str, user=Depends(get_user)):
