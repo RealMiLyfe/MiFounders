@@ -346,7 +346,15 @@ def main():
             page.get_by_text('Experiment outcome and evidence saved.').wait_for()
             page.locator('[data-mf-venture-stage-gate]').locator('textarea[name="rationale"]').fill('Founder-entered evidence supports a structured validation phase.')
             page.locator('[data-mf-venture-stage-gate] button[type="submit"]').click()
-            page.get_by_text('Stage gate submitted for independent review.').wait_for()
+            page.wait_for_function("""async () => {
+                const workspaceId = document.querySelector("#workspace-select")?.value;
+                if (!workspaceId) return false;
+                const response = await fetch("/api/venture/assessments?workspace_id=" + encodeURIComponent(workspaceId));
+                if (!response.ok) return false;
+                const assessments = await response.json();
+                const assessment = assessments.find(item => item.business_name === "QA Service Venture");
+                return Boolean(assessment?.stage_gate_requests?.some(request => request.status === "pending"));
+            }""", timeout=30000)
             venture_bundle=page.evaluate("fetch('/api/venture/assessments?workspace_id='+document.querySelector('#workspace-select').value).then(r=>r.json())")
             venture_assessment=next(x for x in venture_bundle if x['business_name']=='QA Service Venture')
             venture_stage_gate_approval_id=venture_assessment['stage_gate_requests'][0]['approval_id']
