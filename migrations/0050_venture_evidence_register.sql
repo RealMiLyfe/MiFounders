@@ -1,6 +1,6 @@
 -- Workspace-scoped evidence register with provenance, independent review and an append-only hash-chained decision trail.
 ALTER TABLE venture_stage_gate_requests
-    ADD COLUMN IF NOT EXISTS evidence_ids_json TEXT NOT NULL DEFAULT '[]';
+    ADD COLUMN evidence_ids_json TEXT NOT NULL DEFAULT '[]';
 
 CREATE TABLE IF NOT EXISTS venture_evidence (
     id TEXT PRIMARY KEY,
