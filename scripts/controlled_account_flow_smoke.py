@@ -100,7 +100,8 @@ def link_from_message(message, action):
 def navigate_division(page, division_id):
     """Navigate reliably in both desktop and collapsed mobile navigation."""
     nav = page.locator(f'[data-division="{division_id}"]')
-    if not nav.is_visible():
+    sidebar_classes = page.locator("#sidebar").get_attribute("class") or ""
+    if "open" not in sidebar_classes.split():
         page.locator("#menu-toggle").click()
     page.locator(".nav-list").evaluate("(el) => { el.scrollTop = el.scrollHeight; }")
     nav.click()
