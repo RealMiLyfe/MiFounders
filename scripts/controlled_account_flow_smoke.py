@@ -228,7 +228,7 @@ def main():
             print("PASS: captured FH Q-001 Board 23 desktop, tablet, and mobile visual evidence")
             for view, heading in (("portfolio", "Business portfolio"), ("venture", "Venture detail"), ("priorities", "Priorities"), ("plans", "Strategic plans"), ("decisions", "Decision center"), ("inbox", "Founder inbox"), ("activity", "Activity")):
                 page.locator(f'[data-fhq-view="{view}"]').first.click()
-                page.get_by_role("heading", name=heading, exact=True).wait_for()
+                page.locator("h1").get_by_text(heading, exact=True).wait_for()
             page.locator('[data-fhq-view="overview"]').first.click()
             page.get_by_role("heading", name="Good morning, QA.").wait_for()
             print("PASS: Founder HQ portfolio, venture, priorities, plans, decisions, inbox, and activity workspaces render")
