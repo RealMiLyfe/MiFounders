@@ -159,7 +159,7 @@ function ventureStudioPanel(){
   const evidenceForm=item=>{
    const e=item||{},observed=e.observed_at?e.observed_at.slice(0,16):'';
    const action=item?'data-mf-venture-evidence-edit="'+esc(e.id)+'"':'data-mf-venture-evidence-create="'+esc(assessment.id)+'"';
-   return '<form '+action+' class="mf-venture-evidence-form"><div class="mf-venture-evidence-form-head"><strong>'+(item?'Edit draft evidence':'Record evidence')+'</strong><span class="help-note">No file is uploaded; record a source reference and provenance.</span></div><div class="mf-venture-evidence-form-grid"><div class="field"><label>Evidence title</label><input name="title" required minlength="2" maxlength="180" value="'+esc(e.title||'')+'" placeholder="e.g. Interview findings — round one"></div><div class="field"><label>Evidence type</label><select name="evidence_type">'+evidenceTypes.map(t=>'<option value="'+t+'" '+(e.evidence_type===t?'selected':'')+'>'+t.replaceAll('_',' ')+'</option>').join('')+'</select></div><div class="field"><label>Source name</label><input name="source_name" required minlength="2" maxlength="160" value="'+esc(e.source_name||'')+'" placeholder="Research source or system"></div><div class="field"><label>Source reference</label><input name="source_reference" maxlength="1000" value="'+esc(e.source_reference||'')+'" placeholder="Document ID, interview code, report name"></div><div class="field"><label>Source URL</label><input name="source_url" type="url" maxlength="2048" value="'+esc(e.source_url||'')+'" placeholder="https://..."></div><div class="field"><label>Observed at</label><input name="observed_at" type="datetime-local" value="'+esc(observed)+'"></div><div class="field"><label>Linked experiment</label><select name="experiment_id"><option value="">Not linked</option>'+experiments.map(x=>'<option value="'+esc(x.id)+'" '+(e.experiment_id===x.id?'selected':'')+'>'+esc(x.title)+'</option>').join('')+'</select></div><div class="field"><label>SHA-256 checksum (optional)</label><input name="checksum_sha256" maxlength="64" value="'+esc(e.checksum_sha256||'')+'" placeholder="64 hexadecimal characters"></div></div><div class="field"><label>Evidence summary</label><textarea name="summary" required minlength="5" maxlength="4000" placeholder="What does this source establish, and what are its limitations?">'+esc(e.summary||'')+'</textarea></div><div class="mf-venture-provenance-grid"><div class="field"><label>Capture method</label><input name="capture_method" maxlength="1000" value="'+esc(e.provenance?.capture_method||'')+'" placeholder="Interview, survey, prototype test..."></div><div class="field"><label>Source owner</label><input name="source_owner" maxlength="1000" value="'+esc(e.provenance?.source_owner||'')+'" placeholder="Person or organization responsible"></div><div class="field"><label>Consent / lawful basis</label><input name="consent_basis" maxlength="1000" value="'+esc(e.provenance?.consent_basis||'')+'" placeholder="Consent, public source, contract..."></div><div class="field"><label>Provenance notes</label><input name="provenance_notes" maxlength="1000" value="'+esc(e.provenance?.notes||'')+'" placeholder="Redactions, capture context, limitations"></div></div><button class="button '+(item?'ghost':'primary')+' small" type="submit">'+(item?'Save evidence changes':'Add evidence record')+'</button></form>';
+   return '<div '+action+' class="mf-venture-evidence-form"><div class="mf-venture-evidence-form-head"><strong>'+(item?'Edit draft evidence':'Record evidence')+'</strong><span class="help-note">No file is uploaded; record a source reference and provenance.</span></div><div class="mf-venture-evidence-form-grid"><div class="field"><label>Evidence title</label><input name="title" required minlength="2" maxlength="180" value="'+esc(e.title||'')+'" placeholder="e.g. Interview findings — round one"></div><div class="field"><label>Evidence type</label><select name="evidence_type">'+evidenceTypes.map(t=>'<option value="'+t+'" '+(e.evidence_type===t?'selected':'')+'>'+t.replaceAll('_',' ')+'</option>').join('')+'</select></div><div class="field"><label>Source name</label><input name="source_name" required minlength="2" maxlength="160" value="'+esc(e.source_name||'')+'" placeholder="Research source or system"></div><div class="field"><label>Source reference</label><input name="source_reference" maxlength="1000" value="'+esc(e.source_reference||'')+'" placeholder="Document ID, interview code, report name"></div><div class="field"><label>Source URL</label><input name="source_url" type="url" maxlength="2048" value="'+esc(e.source_url||'')+'" placeholder="https://..."></div><div class="field"><label>Observed at</label><input name="observed_at" type="datetime-local" value="'+esc(observed)+'"></div><div class="field"><label>Linked experiment</label><select name="experiment_id"><option value="">Not linked</option>'+experiments.map(x=>'<option value="'+esc(x.id)+'" '+(e.experiment_id===x.id?'selected':'')+'>'+esc(x.title)+'</option>').join('')+'</select></div><div class="field"><label>SHA-256 checksum (optional)</label><input name="checksum_sha256" maxlength="64" value="'+esc(e.checksum_sha256||'')+'" placeholder="64 hexadecimal characters"></div></div><div class="field"><label>Evidence summary</label><textarea name="summary" required minlength="5" maxlength="4000" placeholder="What does this source establish, and what are its limitations?">'+esc(e.summary||'')+'</textarea></div><div class="mf-venture-provenance-grid"><div class="field"><label>Capture method</label><input name="capture_method" maxlength="1000" value="'+esc(e.provenance?.capture_method||'')+'" placeholder="Interview, survey, prototype test..."></div><div class="field"><label>Source owner</label><input name="source_owner" maxlength="1000" value="'+esc(e.provenance?.source_owner||'')+'" placeholder="Person or organization responsible"></div><div class="field"><label>Consent / lawful basis</label><input name="consent_basis" maxlength="1000" value="'+esc(e.provenance?.consent_basis||'')+'" placeholder="Consent, public source, contract..."></div><div class="field"><label>Provenance notes</label><input name="provenance_notes" maxlength="1000" value="'+esc(e.provenance?.notes||'')+'" placeholder="Redactions, capture context, limitations"></div></div><button class="button '+(item?'ghost':'primary')+' small" type="button" data-mf-venture-evidence-save>'+(item?'Save evidence changes':'Add evidence record')+'</button></div>';
   };
   html+='<section class="mf-venture-section mf-venture-evidence-section"><div class="panel-head"><div><div class="panel-title">Evidence register</div><div class="panel-sub">'+evidence.length+' record(s) · '+acceptedEvidence.length+' accepted · '+evidence.filter(e=>e.status==='pending_review').length+' awaiting independent review</div></div></div><p class="help-note">Track where evidence came from, how it was collected, what it supports, and who independently accepted or rejected it. Accepted records are locked; corrections create a new version or record.</p>';
   if(evidence.length){
@@ -1297,28 +1297,16 @@ document.addEventListener('change',event=>{
 });
 document.addEventListener('submit',async event=>{
  const submitTarget=event.submitter||event.target;
- const createEvidence=submitTarget.closest('[data-mf-venture-evidence-create]');
- const updateEvidence=submitTarget.closest('[data-mf-venture-evidence-edit]');
  const createExperiment=submitTarget.closest('[data-mf-venture-experiment-create]');
  const updateExperiment=submitTarget.closest('[data-mf-venture-experiment-update]');
  const stageGate=submitTarget.closest('[data-mf-venture-stage-gate]');
- const form=createEvidence||updateEvidence||createExperiment||updateExperiment||stageGate;
+ const form=createExperiment||updateExperiment||stageGate;
  if(!form)return;
  event.preventDefault();
  const data=new FormData(form);
- const provenance={capture_method:data.get('capture_method')||'',source_owner:data.get('source_owner')||'',consent_basis:data.get('consent_basis')||'',notes:data.get('provenance_notes')||''};
  try{
   let successMessage='';
-  if(createEvidence||updateEvidence){
-   const body={title:data.get('title'),evidence_type:data.get('evidence_type'),source_name:data.get('source_name'),source_reference:data.get('source_reference')||'',source_url:data.get('source_url')||'',summary:data.get('summary'),experiment_id:data.get('experiment_id')||null,observed_at:data.get('observed_at')||null,checksum_sha256:data.get('checksum_sha256')||null,provenance};
-   if(createEvidence){
-    await api('/venture/assessments/'+encodeURIComponent(createEvidence.dataset.mfVentureEvidenceCreate)+'/evidence',{method:'POST',body:JSON.stringify(body)});
-    successMessage='Evidence record created. Submit it for independent review when ready.';
-   }else{
-    await api('/venture/evidence/'+encodeURIComponent(updateEvidence.dataset.mfVentureEvidenceEdit),{method:'PATCH',body:JSON.stringify(body)});
-    successMessage='Evidence draft updated.';
-   }
-  }else if(createExperiment){
+  if(createExperiment){
    const body={title:data.get('title'),hypothesis:data.get('hypothesis'),method:data.get('method'),success_criteria:data.get('success_criteria'),owner_user_id:data.get('owner_user_id')||null,due_date:data.get('due_date')||null};
    await api('/venture/assessments/'+encodeURIComponent(createExperiment.dataset.mfVentureExperimentCreate)+'/experiments',{method:'POST',body:JSON.stringify(body)});
    successMessage='Validation experiment added.';
@@ -1337,13 +1325,29 @@ document.addEventListener('submit',async event=>{
 },true);
 
 document.addEventListener('click',async event=>{
+ const saveEvidence=event.target.closest('[data-mf-venture-evidence-save]');
  const submitEvidence=event.target.closest('[data-mf-venture-evidence-submit]');
  const reviewEvidence=event.target.closest('[data-mf-venture-evidence-review]');
- if(!submitEvidence&&!reviewEvidence)return;
+ if(!saveEvidence&&!submitEvidence&&!reviewEvidence)return;
  event.preventDefault();
  try{
   let successMessage='';
-  if(submitEvidence){
+  if(saveEvidence){
+   const evidenceForm=saveEvidence.closest('[data-mf-venture-evidence-create], [data-mf-venture-evidence-edit]');
+   if(!evidenceForm)throw new Error('Evidence form could not be identified.');
+   const read=name=>evidenceForm.querySelector('[name="'+name+'"]')?.value??'';
+   const title=read('title').trim(),sourceName=read('source_name').trim(),summary=read('summary').trim();
+   if(title.length<2||sourceName.length<2||summary.length<5){toast('Enter an evidence title, source name and meaningful summary.');return;}
+   const provenance={capture_method:read('capture_method'),source_owner:read('source_owner'),consent_basis:read('consent_basis'),notes:read('provenance_notes')};
+   const body={title,evidence_type:read('evidence_type'),source_name:sourceName,source_reference:read('source_reference'),source_url:read('source_url'),summary,experiment_id:read('experiment_id')||null,observed_at:read('observed_at')||null,checksum_sha256:read('checksum_sha256')||null,provenance};
+   if(evidenceForm.dataset.mfVentureEvidenceCreate){
+    await api('/venture/assessments/'+encodeURIComponent(evidenceForm.dataset.mfVentureEvidenceCreate)+'/evidence',{method:'POST',body:JSON.stringify(body)});
+    successMessage='Evidence record created. Submit it for independent review when ready.';
+   }else{
+    await api('/venture/evidence/'+encodeURIComponent(evidenceForm.dataset.mfVentureEvidenceEdit),{method:'PATCH',body:JSON.stringify(body)});
+    successMessage='Evidence draft updated.';
+   }
+  }else if(submitEvidence){
    await api('/venture/evidence/'+encodeURIComponent(submitEvidence.dataset.mfVentureEvidenceSubmit)+'/submit',{method:'POST'});
    successMessage='Evidence submitted for independent review.';
   }else{
