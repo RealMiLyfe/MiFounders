@@ -3465,16 +3465,6 @@ def _process_whop_event(conn, event):
             conn.execute("UPDATE billing_entitlements SET status='inactive',updated_at=? WHERE source_membership_id=?",(now(),order["whop_membership_id"]))
             conn.execute("UPDATE billing_subscriptions SET status='cancelled',updated_at=? WHERE membership_id=?",(now(),order["whop_membership_id"]))
         return "reconciliation_required" if credit_reconciliation else "processed"
-    if event_type in {"dispute.created","dispute.updated","resolution_center_case.created","resolution_center_case.updated"}:
-        payment_id=data.get("payment_id") or data.get("payment",{}).get("id") if isinstance(data.get("payment"),dict) else data.get("payment_id")
-        if payment_id:
-            order=one(conn,"SELECT * FROM billing_orders WHERE whop_payment_id=?",(payment_id,))
-            if order:
-                conn.execute("UPDATE billing_orders SET status='disputed',updated_at=? WHERE id=?",(now(),order["id"]))
-                if order["whop_membership_id"]:
-                    conn.execute("UPDATE billing_entitlements SET status='suspended',updated_at=? WHERE source_membership_id=?",(now(),order["whop_membership_id"]))
-                return "processed"
-        return "ignored"
     if event_type in {"dispute.created","dispute.updated","resolution_center_case.created","resolution_center_case.updated","resolution_center_case.decided"}:
         payment_obj=data.get("payment") if isinstance(data.get("payment"),dict) else {}
         payment_id=data.get("payment_id") or payment_obj.get("id")
