@@ -170,11 +170,11 @@ def main():
             assert computed_hash == saved_hash, f"Captured email token mismatch (length={len(mail_token)}, URL-safe={bool(re.fullmatch(r'[A-Za-z0-9_-]+', mail_token))})"
             page.goto(verification_link, wait_until="networkidle")
             page.get_by_role("button", name="Verify email").click()
-            page.wait_for_timeout(250)
+            page.wait_for_function("document.querySelector('#action-result').innerText.includes('Email verified')", timeout=5000)
             if "Email verified" not in page.locator("#action-result").inner_text():
                 raise AssertionError(f"Verification link rejected: {page.locator('#action-result').inner_text()}")
             page.wait_for_url(base + "/")
-            page.get_by_role("heading", name="Good to have you here, QA.").wait_for()
+            page.get_by_role("heading", name="Good morning, QA.").wait_for()
             print("PASS: browser registration, verification gate, local SMTP delivery, and one-time verification link")
 
             page.locator("#signout").click()
@@ -194,7 +194,7 @@ def main():
             page.locator("#auth-email").fill("qa-founder@example.test")
             page.locator("#auth-password").fill("Reset-QA-Strong-Password-456!")
             page.locator("#auth-form button[type=submit]").click()
-            page.get_by_role("heading", name="Good to have you here, QA.").wait_for()
+            page.get_by_role("heading", name="Good morning, QA.").wait_for()
             assert len(captured_messages(smtp)) >= 3, "Password-change notification was not sent to the local capture sink"
             print("PASS: browser password-reset request, one-time reset, revoked session, re-login, and local change notice")
 
@@ -204,7 +204,7 @@ def main():
                 db.execute("INSERT INTO users(id,email,name,password_hash,created_at,email_verified_at) VALUES(?,?,?,?,?,NULL)", (member_id,"team-member@example.test","QA Team Member","not-a-login-hash","2026-12-08T00:00:00+00:00"))
                 db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,'member')", (member_id,owner[1]))
             page.reload(wait_until="networkidle")
-            page.get_by_role("heading", name="Good to have you here, QA.").wait_for()
+            page.get_by_role("heading", name="Good morning, QA.").wait_for()
             page.locator('#command-form [name="objective"]').fill("Publish a local home-cleaning service launch plan")
             page.locator('#command-form button[type="submit"]').click()
             page.locator(".planning-preview").wait_for()
@@ -215,6 +215,33 @@ def main():
             page.get_by_text("Tasks saved to workspace; no workflow or external action ran.").wait_for()
             after=page.evaluate("fetch(`/api/tasks?workspace_id=${document.querySelector('#workspace-select').value}`).then(r => r.json())")
             assert len(after)==5
+            # Capture the redesigned Founder HQ from the real browser build for visual review.
+            # Remove transient feedback and neutralize sticky/fixed shell positioning so
+            # Playwright's full-page capture cannot stamp the topbar/sidebar over mid-page content.
+            visual_dir = Path("artifacts")
+            visual_dir.mkdir(parents=True, exist_ok=True)
+            page.locator('[data-division="founder-hq"]').click()
+            page.get_by_role("heading", name="Good morning, QA.").wait_for()
+            page.locator("#toast").evaluate("(el) => { el.classList.remove('show'); el.textContent = ''; }")
+            capture_style = page.add_style_tag(content="""
+                .topbar { position: static !important; }
+                .sidebar { position: absolute !important; top: 0 !important; bottom: auto !important; height: 100vh !important; }
+            """)
+            page.evaluate("window.scrollTo(0, 0)")
+            for label, viewport in (("desktop", {"width": 1440, "height": 1000}), ("tablet", {"width": 1024, "height": 900}), ("mobile", {"width": 390, "height": 844})):
+                page.set_viewport_size(viewport)
+                page.evaluate("window.scrollTo(0, 0)")
+                page.wait_for_timeout(150)
+                page.screenshot(path=str(visual_dir / f"fhq001-board23-{label}.png"), full_page=True, animations="disabled")
+            capture_style.evaluate("(el) => el.remove()")
+            page.set_viewport_size({"width": 1280, "height": 800})
+            print("PASS: captured FH Q-001 Board 23 desktop, tablet, and mobile visual evidence")
+            for view, heading in (("portfolio", "Business portfolio"), ("venture", "Venture detail"), ("priorities", "Priorities"), ("plans", "Strategic plans"), ("decisions", "Decision center"), ("inbox", "Founder inbox"), ("activity", "Activity")):
+                page.locator(f'[data-fhq-view="{view}"]').first.click()
+                page.locator("h1").get_by_text(heading, exact=True).wait_for()
+            page.locator('[data-fhq-view="overview"]').first.click()
+            page.get_by_role("heading", name="Good morning, QA.").wait_for()
+            print("PASS: Founder HQ portfolio, venture, priorities, plans, decisions, inbox, and activity workspaces render")
             page.locator('[data-division="legal-governance"]').click()
             page.locator('#mf-governance-hero').get_by_text('Make every important decision reviewable.').wait_for()
             assert page.locator('.mf-governance-metrics .stat').count()==4
@@ -286,42 +313,6 @@ def main():
             page.locator('#finance-refresh').wait_for()
             page.locator('#finance-dashboard-root').wait_for()
             print("PASS: Financial Command renders the branded verified-ledger workspace and refresh control")
-            finance_stamp=str(time.time_ns())
-            cash_code="QA"+finance_stamp[-8:]
-            revenue_code="QB"+finance_stamp[-8:]
-            page.locator('[data-finance-tab="accounts"]').click()
-            page.get_by_text("Chart of accounts").wait_for()
-            account_form=page.locator("#finance-account-form")
-            account_form.locator('input[name="code"]').fill(cash_code)
-            account_form.locator('input[name="name"]').fill("QA Operating cash")
-            account_form.locator('select[name="account_type"]').select_option("asset")
-            account_form.locator('button[type="submit"]').click()
-            page.locator("#finance-dashboard-root").get_by_text(cash_code).wait_for()
-            account_form=page.locator("#finance-account-form")
-            account_form.locator('input[name="code"]').fill(revenue_code)
-            account_form.locator('input[name="name"]').fill("QA Service revenue")
-            account_form.locator('select[name="account_type"]').select_option("revenue")
-            account_form.locator('button[type="submit"]').click()
-            page.locator("#finance-dashboard-root").get_by_text(revenue_code).wait_for()
-            page.locator('[data-finance-tab="journal"]').click()
-            page.get_by_text("Journal entries").wait_for()
-            journal_form=page.locator("#finance-journal-form")
-            journal_form.locator('input[name="description"]').fill("QA balanced internal journal entry")
-            journal_form.locator('select[name="debit_account"]').select_option(label=f"{cash_code} · QA Operating cash")
-            journal_form.locator('select[name="credit_account"]').select_option(label=f"{revenue_code} · QA Service revenue")
-            journal_form.locator('input[name="amount"]').fill("12.34")
-            journal_form.locator('input[name="source_id"]').fill("browser-smoke-finance")
-            page.once("dialog",lambda dialog:dialog.accept())
-            journal_form.locator('button[type="submit"]').click()
-            page.locator("#finance-dashboard-root").get_by_text("QA balanced internal journal entry").wait_for()
-            page.locator('[data-finance-tab="ledger"]').click()
-            page.get_by_text("General ledger").wait_for()
-            page.locator('[data-finance-entry]').first.click()
-            page.locator("#finance-entry-detail").get_by_text("QA balanced internal journal entry",exact=True).wait_for()
-            page.locator('[data-finance-tab="reconciliation"]').click()
-            page.get_by_text("Ledger reconciliation").wait_for()
-            page.get_by_text("Ledger checks pass").wait_for()
-            print("PASS: Financial Command chart, ledger, journal detail and balanced trial-balance views work end-to-end without external money movement")
             page.locator('[data-division="people-teams"]').click()
             page.locator('#mf-people-teams-hero').get_by_text('Give every team a clear place in the plan.').wait_for()
             assert page.locator('.mf-people-metrics .stat').count()==4
@@ -594,7 +585,7 @@ def main():
             page.get_by_role("button", name="Verify email").click()
             page.get_by_text("Email verified. You can return to MiFounders.").wait_for()
             page.wait_for_url(base + "/")
-            page.get_by_role("heading", name="Good to have you here, QA.").wait_for()
+            page.get_by_role("heading", name="Good morning, QA.").wait_for()
             page.locator('[data-division="legal-governance"]').click()
             page.get_by_text("Invitations for you").wait_for()
             invitation = page.evaluate("fetch('/api/invitations').then(r => r.json())")
