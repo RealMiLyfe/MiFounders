@@ -3084,6 +3084,9 @@ def test_finance_chart_ledger_journal_detail_and_trial_balance(client):
     assert trial.json()["balanced"] is True
     assert trial.json()["total_debits_minor"]==12500
     assert trial.json()["total_credits_minor"]==12500
+    account_rows=client.get("/api/finance/accounts",params={"workspace_id":workspace_id}).json()
+    balances={row["code"]:row["balance_minor"] for row in account_rows}
+    assert balances["1000"]==12500 and balances["4000"]==12500
     by_code={row["code"]:row for row in trial.json()["rows"]}
     assert by_code["1000"]["debit_minor"]==12500
     assert by_code["4000"]["credit_minor"]==12500
@@ -3119,3 +3122,12 @@ def test_finance_journal_api_rejects_unbalanced_entry(client):
     })
     assert response.status_code==422
     assert client.get("/api/finance/journal-entries",params={"workspace_id":workspace_id}).json()==[]
+
+def test_finance_read_apis_preserve_workspace_isolation(client):
+    first_workspace=register(client)["workspace_id"]
+    with TestClient(app) as other:
+        second_workspace=register(other,"finance-other@example.com")["workspace_id"]
+        assert first_workspace!=second_workspace
+        for endpoint in ("/api/finance/accounts","/api/finance/ledger","/api/finance/trial-balance","/api/finance/journal-entries"):
+            response=client.get(endpoint,params={"workspace_id":second_workspace})
+            assert response.status_code==404
