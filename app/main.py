@@ -1633,8 +1633,9 @@ def analytics_overview(workspace_id: str, user=Depends(get_user)):
 def export_workspace(workspace_id:str,user=Depends(get_user)):
     with connect() as conn:
         ws=member_workspace(conn,user["id"],workspace_id)
+        owner_required(ws)
         bundle={
-            "format":"mifounders-workspace-export-v1",
+            "format":"mifounders-workspace-export-v2",
             "generated_at":now(),
             "notice":"Workspace export can contain personal or confidential information. Store and share it securely.",
             "workspace":{"id":ws["id"],"name":ws["name"],"organization_id":ws["organization_id"]},
@@ -1665,6 +1666,52 @@ def export_workspace(workspace_id:str,user=Depends(get_user)):
             "automation_event_outbox":many(conn,"SELECT id,audit_event_id,workflow_version_id,workflow_name,event_type,status,attempts,available_at,last_error,created_at,processed_at FROM automation_event_outbox WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "workspace_retention_holds":many(conn,"SELECT id,reason,reference,created_by,starts_at,ends_at,released_at,released_by,created_at FROM workspace_retention_holds WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
             "audit_events":many(conn,"SELECT id,actor_id,event_type,details,created_at FROM audit_events WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "organization_memberships":many(conn,"SELECT m.user_id,u.name,u.email,m.role FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.organization_id=? ORDER BY m.user_id",(ws["organization_id"],)),
+            "organization_invitations":many(conn,"SELECT id,email,role,invited_by,expires_at,accepted_by,accepted_at,revoked_at,declined_at,created_at FROM organization_invitations WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "agents":many(conn,"SELECT id,spec_id,name,status,spec_version,created_at FROM agents WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "agent_specifications":many(conn,"SELECT id,owner_id,name,status,current_version,published_version,created_at,updated_at FROM agent_specifications WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "agent_spec_versions":many(conn,"SELECT v.id,v.specification_id,v.version,v.state,v.role_definition,v.mission,v.instructions_json,v.model_selection,v.requested_capabilities_json,v.allowed_data_scopes_json,v.proposed_actions_json,v.human_approval_actions_json,v.author_id,v.reviewer_id,v.review_notes,v.created_at,v.updated_at,v.published_at FROM agent_spec_versions v JOIN agent_specifications s ON s.id=v.specification_id WHERE s.workspace_id=? ORDER BY s.created_at,v.version",(workspace_id,)),
+            "planning_previews":many(conn,"SELECT id,requested_by,objective,draft_json,status,expires_at,created_at,committed_at,result_json FROM planning_previews WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "ai_planning_usage":many(conn,"SELECT user_id,utc_day,request_count,updated_at FROM ai_planning_usage WHERE workspace_id=? ORDER BY utc_day,user_id",(workspace_id,)),
+            "agent_jobs":many(conn,"SELECT id,agent_id,agent_version,capability_id,action,data_scope,requested_by,payload_json,payload_sha256,status,approval_required,reviewer_id,approval_decision,approval_notes,approved_at,attempt,result_json,error_code,idempotency_key,created_at,updated_at FROM agent_jobs WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "agent_job_events":many(conn,"SELECT id,job_id,actor_id,event_type,details_json,created_at FROM agent_job_events WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "agent_job_children":many(conn,"SELECT parent_job_id,child_job_id,required,delegated_by,created_at FROM agent_job_children WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "agent_tool_executions":many(conn,"SELECT id,job_id,tool_name,tool_version,result_json,created_at FROM agent_tool_executions WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "ai_agent_model_outputs":many(conn,"SELECT id,job_id,request_id,output_json,output_sha256,status,error_code,created_at FROM ai_agent_model_outputs WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "finance_accounts":many(conn,"SELECT id,code,name,account_type,currency,is_system,status,created_at FROM finance_accounts WHERE workspace_id=? ORDER BY code,currency",(workspace_id,)),
+            "finance_journal_entries":many(conn,"SELECT id,source_type,source_id,idempotency_key,description,payload_sha256,currency,status,effective_at,posted_at,posted_by,reversal_of FROM finance_journal_entries WHERE workspace_id=? ORDER BY posted_at",(workspace_id,)),
+            "finance_journal_lines":many(conn,"SELECT id,entry_id,account_id,currency,debit_minor,credit_minor,memo FROM finance_journal_lines WHERE workspace_id=? ORDER BY entry_id,id",(workspace_id,)),
+            "finance_audit_events":many(conn,"SELECT id,actor_id,event_type,details_json,event_seq,previous_hash,event_hash,created_at FROM finance_audit_events WHERE workspace_id=? ORDER BY event_seq",(workspace_id,)),
+            "ai_model_requests":many(conn,"SELECT id,user_id,venture_id,agent_id,workflow_id,model_id,price_version_id,task_class,status,input_tokens,output_token_cap,actual_input_tokens,actual_output_tokens,estimated_micro_usd,actual_micro_usd,provider_request_id,error_code,created_at,settled_at,request_sha256 FROM ai_model_requests WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "model_catalog":many(conn,"SELECT * FROM model_catalog WHERE id IN (SELECT DISTINCT model_id FROM ai_model_requests WHERE workspace_id=?) ORDER BY provider,model_name",(workspace_id,)),
+            "model_price_versions":many(conn,"SELECT * FROM model_price_versions WHERE id IN (SELECT DISTINCT price_version_id FROM ai_model_requests WHERE workspace_id=?) ORDER BY effective_from",(workspace_id,)),
+            "ai_model_privacy_approvals":many(conn,"SELECT * FROM ai_model_privacy_approvals WHERE model_id IN (SELECT DISTINCT model_id FROM ai_model_requests WHERE workspace_id=?) ORDER BY approved_at",(workspace_id,)),
+            "ai_cost_budgets":many(conn,"SELECT * FROM ai_cost_budgets WHERE (scope_type='workspace' AND scope_id=?) OR (scope_type='venture' AND scope_id IN (SELECT id FROM businesses WHERE workspace_id=?)) OR (scope_type='agent' AND scope_id IN (SELECT id FROM agents WHERE workspace_id=?)) ORDER BY scope_type,scope_id,period_start",(workspace_id,workspace_id,workspace_id)),
+            "ai_cost_reservations":many(conn,"SELECT r.* FROM ai_cost_reservations r JOIN ai_model_requests q ON q.id=r.request_id WHERE q.workspace_id=? ORDER BY r.created_at",(workspace_id,)),
+            "ai_usage_settlements":many(conn,"SELECT s.* FROM ai_usage_settlements s JOIN ai_model_requests q ON q.id=s.request_id WHERE q.workspace_id=? ORDER BY s.created_at",(workspace_id,)),
+            "billing_orders":many(conn,"SELECT id,user_id,venture_id,order_type,product_key,currency,amount_minor,credit_units,status,whop_checkout_id,failure_code,whop_payment_id,whop_membership_id,idempotency_key,metadata_json,created_at,updated_at FROM billing_orders WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "billing_subscriptions":many(conn,"SELECT id,user_id,venture_id,membership_id,product_key,status,current_period_start,current_period_end,updated_at FROM billing_subscriptions WHERE workspace_id=? ORDER BY updated_at",(workspace_id,)),
+            "billing_entitlements":many(conn,"SELECT id,user_id,product_key,status,source_membership_id,starts_at,ends_at,updated_at FROM billing_entitlements WHERE workspace_id=? ORDER BY updated_at",(workspace_id,)),
+            "billing_refunds":many(conn,"SELECT r.* FROM billing_refunds r JOIN billing_orders o ON o.id=r.order_id WHERE o.workspace_id=? ORDER BY r.created_at",(workspace_id,)),
+            "billing_payout_allocations":many(conn,"SELECT id,whop_payout_id,order_id,gross_amount_minor,fee_minor,markup_fee_minor,net_amount_minor,journal_entry_id,created_at FROM billing_payout_allocations WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "billing_payouts":many(conn,"SELECT p.* FROM billing_payouts p WHERE p.whop_payout_id IN (SELECT DISTINCT whop_payout_id FROM billing_payout_allocations WHERE workspace_id=?) ORDER BY p.created_at",(workspace_id,)),
+            "billing_resolution_cases":many(conn,"SELECT id,order_id,payment_id,membership_id,outcome,refund,status,reason,amount_minor,currency,opened_at,closed_at,last_event_id,created_at,updated_at FROM billing_resolution_cases WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "billing_subscription_cancellation_state":many(conn,"SELECT c.* FROM billing_subscription_cancellation_state c JOIN billing_subscriptions s ON s.membership_id=c.membership_id WHERE s.workspace_id=? ORDER BY c.updated_at",(workspace_id,)),
+            "ai_credit_accounts":many(conn,"SELECT id,user_id,balance_units,updated_at FROM ai_credit_accounts WHERE workspace_id=? ORDER BY user_id",(workspace_id,)),
+            "ai_credit_events":many(conn,"SELECT id,user_id,event_type,units,balance_after,order_id,idempotency_key,created_at FROM ai_credit_events WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "ai_credit_reservations":many(conn,"SELECT id,request_id,user_id,reserved_micro_usd,captured_micro_usd,released_micro_usd,status,created_at,settled_at FROM ai_credit_reservations WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "ai_credit_reservation_events":many(conn,"SELECT id,reservation_id,request_id,user_id,event_type,units_micro_usd,available_balance_after_micro_usd,created_at FROM ai_credit_reservation_events WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "ai_credit_lots":many(conn,"SELECT id,user_id,source_type,source_id,source_order_id,source_period_start,idempotency_key,granted_units,remaining_units,expires_at,status,created_at,updated_at FROM ai_credit_lots WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "ai_credit_reservation_lot_allocations":many(conn,"SELECT a.* FROM ai_credit_reservation_lot_allocations a JOIN ai_credit_reservations r ON r.id=a.reservation_id WHERE r.workspace_id=? ORDER BY a.created_at",(workspace_id,)),
+            "ai_credit_lot_events":many(conn,"SELECT id,lot_id,user_id,event_type,units,idempotency_key,details_json,created_at FROM ai_credit_lot_events WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "monetization_revenue_events":many(conn,"SELECT id,venture_id,source_type,source_id,currency,gross_amount_minor,platform_revenue_minor,partner_payable_minor,tax_liability_minor,settlement_state,approval_reference,journal_entry_id,payload_sha256,created_by,created_at FROM monetization_revenue_events WHERE workspace_id=? ORDER BY created_at",(workspace_id,)),
+            "export_exclusions":[
+                {"table":"sessions","reason":"Authentication sessions and session tokens are never exported."},
+                {"table":"email_action_tokens","reason":"Verification and password-reset token hashes are security credentials and are never exported."},
+                {"table":"whop_webhook_events","reason":"Whop-global webhook payloads have no workspace key; excluded to prevent cross-workspace data disclosure."},
+                {"table":"agent_worker_heartbeats","reason":"Global worker liveness records are operational infrastructure, not workspace-owned data."},
+                {"table":"ai_cost_budgets.platform","reason":"Platform-scoped budgets are excluded; workspace, member, venture and used-agent budgets are included."}
+            ],
         }
         audit(conn,user["id"],ws["organization_id"],workspace_id,"workspace.exported",{"format":bundle["format"]})
     content=json.dumps(bundle,ensure_ascii=False,sort_keys=True,default=str)
@@ -3356,6 +3403,21 @@ def _process_whop_event(conn, event):
                 units=int(order["credit_units"]),source_type="purchase",source_id=order["id"],
                 idempotency_key="whop-credit-grant:"+data["id"],expires_at=expires_at)
         return "processed"
+    if event_type=="membership.cancel_at_period_end_changed":
+        membership_id=data.get("id")
+        cancel_at_period_end=data.get("cancel_at_period_end")
+        if not isinstance(membership_id,str) or not isinstance(cancel_at_period_end,bool):
+            return "ignored"
+        subscription=one(conn,"SELECT membership_id FROM billing_subscriptions WHERE membership_id=?",(membership_id,))
+        if not subscription:
+            return "ignored"
+        conn.execute(
+            """INSERT INTO billing_subscription_cancellation_state(membership_id,cancel_at_period_end,cancels_at,updated_at)
+            VALUES(?,?,?,?) ON CONFLICT(membership_id) DO UPDATE SET
+            cancel_at_period_end=excluded.cancel_at_period_end,cancels_at=excluded.cancels_at,updated_at=excluded.updated_at""",
+            (membership_id,int(cancel_at_period_end),data.get("cancels_at"),now()),
+        )
+        return "processed"
     if event_type in {"membership.activated","membership.updated","membership.deactivated"}:
         membership_id=data.get("id")
         membership_metadata=data.get("metadata") if isinstance(data.get("metadata"),dict) else {}
@@ -3380,6 +3442,14 @@ def _process_whop_event(conn, event):
             period_start=data.get("current_period_start") or data.get("renewal_period_start")
             period_end=data.get("current_period_end") or data.get("renewal_period_end")
             _grant_subscription_ai_allowance(conn,order,membership_id,period_start,period_end)
+        cancellation_flag = False if event_type=="membership.deactivated" or status in {"cancelled","expired"} else data.get("cancel_at_period_end")
+        if isinstance(cancellation_flag,bool):
+            conn.execute(
+                """INSERT INTO billing_subscription_cancellation_state(membership_id,cancel_at_period_end,cancels_at,updated_at)
+                VALUES(?,?,?,?) ON CONFLICT(membership_id) DO UPDATE SET
+                cancel_at_period_end=excluded.cancel_at_period_end,cancels_at=excluded.cancels_at,updated_at=excluded.updated_at""",
+                (membership_id,int(cancellation_flag),None if not cancellation_flag else data.get("cancels_at"),now()),
+            )
         conn.execute("UPDATE billing_orders SET whop_membership_id=?,updated_at=? WHERE id=?",(membership_id,now(),order["id"]))
         return "processed"
     if event_type in {"refund.created","refund.updated"}:
@@ -3404,7 +3474,7 @@ def _process_whop_event(conn, event):
             (order["id"],refund_id))
         prior_refunded=int(prior["amount_minor"] or 0)
         cumulative_refunded=prior_refunded+refund_minor
-        if refund_minor<=0 or cumulative_refunded>order["amount_minor"] or order["status"]!="paid":
+        if refund_minor<=0 or cumulative_refunded>order["amount_minor"] or order["status"] not in {"paid","disputed"}:
             conn.execute("UPDATE billing_orders SET status='reconciliation_required',updated_at=? WHERE id=?",(now(),order["id"]))
             if seen_refund:
                 conn.execute("UPDATE billing_refunds SET amount_minor=?,status='reconciliation_required' WHERE provider_refund_id=?",(refund_minor,refund_id))
@@ -3470,21 +3540,83 @@ def _process_whop_event(conn, event):
             conn.execute("UPDATE billing_entitlements SET status='inactive',updated_at=? WHERE source_membership_id=?",(now(),order["whop_membership_id"]))
             conn.execute("UPDATE billing_subscriptions SET status='cancelled',updated_at=? WHERE membership_id=?",(now(),order["whop_membership_id"]))
         return "reconciliation_required" if credit_reconciliation else "processed"
-    if event_type in {"dispute.created","dispute.updated","resolution_center_case.created","resolution_center_case.updated"}:
-        payment_id=data.get("payment_id") or data.get("payment",{}).get("id") if isinstance(data.get("payment"),dict) else data.get("payment_id")
-        if payment_id:
-            order=one(conn,"SELECT * FROM billing_orders WHERE whop_payment_id=?",(payment_id,))
-            if order:
-                conn.execute("UPDATE billing_orders SET status='disputed',updated_at=? WHERE id=?",(now(),order["id"]))
-                if order["whop_membership_id"]:
-                    conn.execute("UPDATE billing_entitlements SET status='suspended',updated_at=? WHERE source_membership_id=?",(now(),order["whop_membership_id"]))
-                return "processed"
-        return "ignored"
-    if event_type in {"payment.requires_action","payment.failed"}:
+    if event_type in {"dispute.created","dispute.updated","resolution_center_case.created","resolution_center_case.updated","resolution_center_case.decided"}:
+        payment_obj=data.get("payment") if isinstance(data.get("payment"),dict) else {}
+        payment_id=data.get("payment_id") or payment_obj.get("id")
+        if not isinstance(payment_id,str):
+            return "ignored"
+        order=one(conn,"SELECT * FROM billing_orders WHERE whop_payment_id=?",(payment_id,))
+        if not order:
+            return "ignored"
+        membership_id=data.get("membership_id") or order["whop_membership_id"]
+        if event_type.startswith("resolution_center_case."):
+            case_id=data.get("id")
+            if isinstance(case_id,str):
+                outcome=data.get("outcome") if data.get("outcome") in {"customer_won","merchant_won","withdrawn"} else None
+                refund=data.get("refund") if data.get("refund") in {"none","merchant","platform"} else None
+                case_status=data.get("status") if data.get("status") in {"awaiting_merchant","awaiting_customer","under_review","closed"} else "unknown"
+                try:
+                    amount_minor=_minor_units(data.get("amount"),data.get("currency",""),int(data.get("decimals",2)))
+                except (ValueError,InvalidOperation,TypeError):
+                    amount_minor=None
+                currency=str(data.get("currency","")).upper()[:3] or None
+                conn.execute(
+                    """INSERT INTO billing_resolution_cases(
+                        id,workspace_id,order_id,payment_id,membership_id,outcome,refund,status,
+                        reason,amount_minor,currency,opened_at,closed_at,last_event_id,created_at,updated_at
+                    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        workspace_id=excluded.workspace_id,order_id=excluded.order_id,
+                        payment_id=excluded.payment_id,membership_id=excluded.membership_id,
+                        outcome=COALESCE(excluded.outcome,billing_resolution_cases.outcome),
+                        refund=COALESCE(excluded.refund,billing_resolution_cases.refund),
+                        status=excluded.status,reason=excluded.reason,
+                        amount_minor=COALESCE(excluded.amount_minor,billing_resolution_cases.amount_minor),
+                        currency=COALESCE(excluded.currency,billing_resolution_cases.currency),
+                        opened_at=COALESCE(excluded.opened_at,billing_resolution_cases.opened_at),
+                        closed_at=COALESCE(excluded.closed_at,billing_resolution_cases.closed_at),
+                        last_event_id=excluded.last_event_id,updated_at=excluded.updated_at""",
+                    (
+                        case_id,order["workspace_id"],order["id"],payment_id,membership_id,
+                        outcome,refund,case_status,str(data.get("reason",""))[:120],
+                        amount_minor,currency,data.get("created_at"),data.get("closed_at"),
+                        str(event.get("id",""))[:255],now(),data.get("updated_at") or now(),
+                    ),
+                )
+        if event_type=="resolution_center_case.decided":
+            outcome=data.get("outcome")
+            refund=data.get("refund")
+            restore_entitlement=outcome in {"merchant_won","withdrawn"} and refund in {"none","platform"}
+            if restore_entitlement:
+                if order["status"]=="disputed":
+                    conn.execute("UPDATE billing_orders SET status='paid',updated_at=? WHERE id=? AND status='disputed'",(now(),order["id"]))
+                if membership_id and order["status"] in {"disputed","paid"}:
+                    subscription=one(conn,"SELECT status FROM billing_subscriptions WHERE membership_id=?",(membership_id,))
+                    entitlement_status="active" if subscription and subscription["status"] in {"active","trialing"} else "inactive"
+                    conn.execute(
+                        "UPDATE billing_entitlements SET status=?,updated_at=? WHERE source_membership_id=? AND status='suspended'",
+                        (entitlement_status,now(),membership_id),
+                    )
+            else:
+                conn.execute("UPDATE billing_orders SET status='disputed',updated_at=? WHERE id=? AND status='paid'",(now(),order["id"]))
+                if membership_id:
+                    conn.execute(
+                        "UPDATE billing_entitlements SET status='suspended',updated_at=? WHERE source_membership_id=? AND status='active'",
+                        (now(),membership_id),
+                    )
+            return "processed"
+        conn.execute("UPDATE billing_orders SET status='disputed',updated_at=? WHERE id=? AND status='paid'",(now(),order["id"]))
+        if membership_id:
+            conn.execute(
+                "UPDATE billing_entitlements SET status='suspended',updated_at=? WHERE source_membership_id=? AND status='active'",
+                (now(),membership_id),
+            )
+        return "processed"
+    if event_type in {"payment.requires_action","payment.failed","payment.canceled"}:
         order_id=metadata.get("mifounders_order_id")
         if isinstance(order_id,str):
             status="requires_action" if event_type=="payment.requires_action" else "failed"
-            failure_code=str(data.get("decline_code") or data.get("failure_message") or event_type)[:160]
+            failure_code=("payment_canceled" if event_type=="payment.canceled" else str(data.get("decline_code") or data.get("failure_message") or event_type))[:160]
             conn.execute("UPDATE billing_orders SET status=?,failure_code=?,updated_at=? WHERE id=? AND status IN ('pending','checkout_created','requires_action')",
                 (status,failure_code,now(),order_id))
             return "processed"
@@ -3635,7 +3767,11 @@ def ai_credit_balance(workspace_id: str, user=Depends(get_user)):
 def billing_entitlements(workspace_id: str, user=Depends(get_user)):
     with connect() as conn:
         member_workspace(conn,user["id"],workspace_id)
-        return many(conn,"SELECT product_key,status,starts_at,ends_at,updated_at FROM billing_entitlements WHERE workspace_id=? AND user_id=? ORDER BY updated_at DESC",(workspace_id,user["id"]))
+        return many(conn,"""SELECT e.product_key,e.status,e.starts_at,e.ends_at,e.updated_at,
+            COALESCE(c.cancel_at_period_end,0) AS cancel_at_period_end,c.cancels_at
+            FROM billing_entitlements e
+            LEFT JOIN billing_subscription_cancellation_state c ON c.membership_id=e.source_membership_id
+            WHERE e.workspace_id=? AND e.user_id=? ORDER BY e.updated_at DESC""",(workspace_id,user["id"]))
 
 @app.post("/api/finance/revenue-events", status_code=201)
 def finance_create_revenue_event(body: dict, user=Depends(get_user)):
