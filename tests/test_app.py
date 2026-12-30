@@ -3052,3 +3052,60 @@ def test_global_ai_model_mutations_require_named_operator_and_emit_audit(client,
     assert privacy_event is not None and privacy_event["actor_id"]==operator_id
     reenable=client.post(f"/api/admin/ai/models/{model_id}/enable",headers=headers)
     assert reenable.status_code==409
+
+
+def test_finance_chart_ledger_journal_detail_and_trial_balance(client):
+    workspace_id=register(client)["workspace_id"]
+    cash=client.post("/api/finance/accounts",json={
+        "workspace_id":workspace_id,"code":"1000","name":"Operating cash","account_type":"asset","currency":"USD"
+    })
+    income=client.post("/api/finance/accounts",json={
+        "workspace_id":workspace_id,"code":"4000","name":"Service revenue","account_type":"revenue","currency":"USD"
+    })
+    assert cash.status_code==200 and income.status_code==200
+    accounts=client.get("/api/finance/accounts",params={"workspace_id":workspace_id})
+    assert accounts.status_code==200 and len(accounts.json())==2
+    posted=client.post("/api/finance/journal-entries",json={
+        "workspace_id":workspace_id,"source_type":"manual","source_id":"test-sale-1",
+        "idempotency_key":"test-finance-entry-1","description":"Record verified test sale","currency":"USD",
+        "lines":[
+            {"account_id":cash.json()["id"],"debit_minor":12500,"credit_minor":0,"memo":"Cash received"},
+            {"account_id":income.json()["id"],"debit_minor":0,"credit_minor":12500,"memo":"Revenue earned"}
+        ]
+    })
+    assert posted.status_code==200, posted.text
+    entry_id=posted.json()["id"]
+    detail=client.get(f"/api/finance/journal-entries/{entry_id}",params={"workspace_id":workspace_id})
+    assert detail.status_code==200 and len(detail.json()["lines"])==2
+    ledger=client.get("/api/finance/ledger",params={"workspace_id":workspace_id})
+    assert ledger.status_code==200 and len(ledger.json())==2
+    trial=client.get("/api/finance/trial-balance",params={"workspace_id":workspace_id})
+    assert trial.status_code==200
+    assert trial.json()["balanced"] is True
+    assert trial.json()["total_debits_minor"]==12500
+    assert trial.json()["total_credits_minor"]==12500
+    by_code={row["code"]:row for row in trial.json()["rows"]}
+    assert by_code["1000"]["debit_minor"]==12500
+    assert by_code["4000"]["credit_minor"]==12500
+    audit=client.get("/api/finance/audit/verify",params={"workspace_id":workspace_id})
+    assert audit.status_code==200 and audit.json()["valid"] is True
+
+
+def test_finance_journal_api_rejects_unbalanced_entry(client):
+    workspace_id=register(client)["workspace_id"]
+    cash=client.post("/api/finance/accounts",json={
+        "workspace_id":workspace_id,"code":"1000","name":"Operating cash","account_type":"asset","currency":"USD"
+    }).json()
+    income=client.post("/api/finance/accounts",json={
+        "workspace_id":workspace_id,"code":"4000","name":"Service revenue","account_type":"revenue","currency":"USD"
+    }).json()
+    response=client.post("/api/finance/journal-entries",json={
+        "workspace_id":workspace_id,"source_type":"manual","source_id":"bad-entry",
+        "idempotency_key":"test-finance-unbalanced","description":"Must not post","currency":"USD",
+        "lines":[
+            {"account_id":cash["id"],"debit_minor":10000,"credit_minor":0},
+            {"account_id":income["id"],"debit_minor":0,"credit_minor":9999}
+        ]
+    })
+    assert response.status_code==422
+    assert client.get("/api/finance/journal-entries",params={"workspace_id":workspace_id}).json()==[]
