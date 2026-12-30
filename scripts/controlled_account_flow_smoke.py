@@ -581,6 +581,13 @@ def main():
                     page.wait_for_timeout(250)
                     page.locator("#sidebar").evaluate("(element) => element.classList.remove('open')")
                     page.locator("#scrim").evaluate("(element) => element.classList.remove('show')")
+                    page.evaluate("""() => {
+                        window.scrollTo(0, 0);
+                        document.documentElement.scrollTop = 0;
+                        document.body.scrollTop = 0;
+                        for (const element of document.querySelectorAll("*")) element.scrollTop = 0;
+                    }""")
+                    page.wait_for_timeout(80)
                     overflow = page.evaluate("""() => {
                         const viewport = window.innerWidth;
                         const offenders = [...document.querySelectorAll('body *')].map(element => {
