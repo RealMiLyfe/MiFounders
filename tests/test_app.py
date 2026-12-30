@@ -3148,6 +3148,8 @@ def test_whop_resolution_case_merchant_win_restores_subscription_entitlement(cli
     assert order["status"] == "paid"
     assert entitlement["status"] == "active"
     assert case["outcome"] == "merchant_won" and case["refund"] == "none" and case["status"] == "closed"
+    exported = client.get(f"/api/workspaces/{workspace_id}/export").json()
+    assert any(item["id"] == "reso_resolution_merchant" for item in exported["billing_resolution_cases"])
 
 def test_whop_customer_won_refund_is_processed_after_dispute_marked_order(client, monkeypatch):
     from app import main as main_module
@@ -3256,6 +3258,9 @@ def test_whop_customer_won_refund_is_processed_after_dispute_marked_order(client
     assert entitlement["status"] == "inactive"
     assert entry["status"] == "reversed"
     assert case["outcome"] == "customer_won" and case["refund"] == "merchant" and case["status"] == "closed"
+    exported = client.get(f"/api/workspaces/{workspace_id}/export").json()
+    assert any(item["id"] == "reso_resolution_customer" for item in exported["billing_resolution_cases"])
+    assert any(item["order_id"] == order_id for item in exported["billing_refunds"])
 
 def test_whop_membership_cancel_at_period_end_event_preserves_access_until_deactivated(client, monkeypatch):
     from app import main as main_module
