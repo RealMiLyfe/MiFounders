@@ -395,8 +395,8 @@ def main():
             evidence_form.locator('input[name="consent_basis"]').fill('Synthetic test data only')
             evidence_form.locator('input[name="provenance_notes"]').fill('No real participant data is included.')
             evidence_form.locator('button[data-mf-venture-evidence-save]').click()
-            evidence_toast=page.locator('#toast')
-            evidence_toast.wait_for(state='visible',timeout=5000)
+            evidence_toast=page.locator('#toast').filter(has_text='Evidence record created. Submit it for independent review when ready.')
+            evidence_toast.wait_for(state='visible',timeout=10000)
             evidence_toast_text=evidence_toast.inner_text()
             assert evidence_toast_text=='Evidence record created. Submit it for independent review when ready.', f'Evidence create failed in browser: {evidence_toast_text}'
             page.get_by_text('QA interview evidence', exact=True).wait_for()
