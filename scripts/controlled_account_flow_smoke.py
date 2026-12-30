@@ -175,6 +175,7 @@ def main():
                 raise AssertionError(f"Verification link rejected: {page.locator('#action-result').inner_text()}")
             page.wait_for_url(base + "/")
             page.get_by_role("heading", name="Good morning, QA.").wait_for()
+            owner_workspace_id = page.locator("#workspace-select").input_value()
             print("PASS: browser registration, verification gate, local SMTP delivery, and one-time verification link")
 
             page.locator("#signout").click()
@@ -592,17 +593,20 @@ def main():
             assert len(invitation) == 1 and invitation[0]["email"] == "qa-invitee@example.test"
             page.locator(f'[data-invite-accept="{invitation[0]["id"]}"]').click()
             page.locator(".panel-title").filter(has_text="Team & access").wait_for()
+            if page.locator("#workspace-select").input_value() != owner_workspace_id:
+                page.locator("#workspace-select").select_option(owner_workspace_id)
+                wait_for(lambda: page.locator("#workspace-select").input_value() == owner_workspace_id, "original workspace selected after invitation acceptance")
             page.locator('[data-division="legal-governance"]').click()
-            approvals=page.evaluate("fetch('/api/approvals?workspace_id='+document.querySelector('#workspace-select').value).then(r=>r.json())")
+            approvals=page.evaluate("(wid)=>fetch('/api/approvals?workspace_id='+wid).then(r=>r.json())", owner_workspace_id)
             sop_approval=next((item for item in approvals if item.get('action')=='sop.publish' and item.get('status')=='pending'),None)
             assert sop_approval, approvals
             page.locator(f'[data-review="{sop_approval["id"]}"][data-decision="approved"]').click()
-            wait_for(lambda: page.evaluate("(sopId)=>fetch('/api/sops?workspace_id='+document.querySelector('#workspace-select').value).then(r=>r.json()).then(rows=>rows.some(x=>x.id===sopId&&x.status==='published'))",sop_id), "independent SOP publication review")
+            wait_for(lambda: page.evaluate("(args)=>fetch('/api/sops?workspace_id='+args.wid).then(r=>r.json()).then(rows=>rows.some(x=>x.id===args.sopId&&x.status==='published'))",{wid:owner_workspace_id,sopId:sop_id}), "independent SOP publication review")
             page.locator('[data-division="legal-governance"]').click()
-            venture_approval=next((item for item in page.evaluate("fetch('/api/approvals?workspace_id='+document.querySelector('#workspace-select').value).then(r=>r.json())") if item.get('id')==venture_stage_gate_approval_id and item.get('status')=='pending'),None)
+            venture_approval=next((item for item in page.evaluate("(wid)=>fetch('/api/approvals?workspace_id='+wid).then(r=>r.json())", owner_workspace_id) if item.get('id')==venture_stage_gate_approval_id and item.get('status')=='pending'),None)
             assert venture_approval, "Venture stage-gate approval must be present for an independent reviewer"
             page.locator(f'[data-review="{venture_stage_gate_approval_id}"][data-decision="approved"]').click()
-            wait_for(lambda: page.evaluate("(businessId)=>fetch('/api/businesses?workspace_id='+document.querySelector('#workspace-select').value).then(r=>r.json()).then(rows=>rows.some(x=>x.id===businessId&&x.stage==='validating'))",venture_business_id), "approved Venture Studio stage transition")
+            wait_for(lambda: page.evaluate("(args)=>fetch('/api/businesses?workspace_id='+args.wid).then(r=>r.json()).then(rows=>rows.some(x=>x.id===args.businessId&&x.stage==='validating'))",{wid:owner_workspace_id,businessId:venture_business_id}), "approved Venture Studio stage transition")
             print("PASS: SOP publication and Venture Studio stage changes require separate independent admin approvals")
             page.get_by_text("qa-invitee@example.test").wait_for()
             wait_for(lambda: page.locator("#workspace-select").input_value() == invitation[0]["workspace_id"], "invited workspace selection")
