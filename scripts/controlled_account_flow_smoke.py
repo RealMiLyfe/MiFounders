@@ -215,6 +215,8 @@ def main():
             page.get_by_text("Tasks saved to workspace; no workflow or external action ran.").wait_for()
             after=page.evaluate("fetch(`/api/tasks?workspace_id=${document.querySelector('#workspace-select').value}`).then(r => r.json())")
             assert len(after)==5
+            # The screenshot loop leaves the mobile sidebar closed; reopen it for the export/security check.
+            page.locator("#menu-toggle").click()
             page.locator('[data-division="legal-governance"]').click()
             page.locator('#mf-governance-hero').get_by_text('Make every important decision reviewable.').wait_for()
             assert page.locator('.mf-governance-metrics .stat').count()==4
