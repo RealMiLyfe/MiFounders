@@ -3089,6 +3089,16 @@ def test_finance_chart_ledger_journal_detail_and_trial_balance(client):
     assert by_code["4000"]["credit_minor"]==12500
     audit=client.get("/api/finance/audit/verify",params={"workspace_id":workspace_id})
     assert audit.status_code==200 and audit.json()["valid"] is True
+    reversed=client.post(f"/api/finance/journal-entries/{entry_id}/reverse",json={
+        "workspace_id":workspace_id,"idempotency_key":"test-finance-entry-1-reversal","reason":"Regression test reversal"
+    })
+    assert reversed.status_code==200, reversed.text
+    after_accounts=client.get("/api/finance/accounts",params={"workspace_id":workspace_id}).json()
+    assert all(row["balance_minor"]==0 for row in after_accounts)
+    after_trial=client.get("/api/finance/trial-balance",params={"workspace_id":workspace_id}).json()
+    assert after_trial["balanced"] is True
+    assert after_trial["total_debits_minor"]==25000
+    assert after_trial["total_credits_minor"]==25000
 
 
 def test_finance_journal_api_rejects_unbalanced_entry(client):
