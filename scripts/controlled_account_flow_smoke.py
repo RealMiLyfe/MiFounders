@@ -97,6 +97,16 @@ def link_from_message(message, action):
     return match.group(0).strip()
 
 
+def navigate_division(page, division_id):
+    """Navigate reliably in both desktop and collapsed mobile navigation."""
+    nav = page.locator(f'[data-division="{division_id}"]')
+    sidebar_classes = page.locator("#sidebar").get_attribute("class") or ""
+    if "open" not in sidebar_classes.split():
+        page.locator("#menu-toggle").click()
+    page.locator(".nav-list").evaluate("(el) => { el.scrollTop = el.scrollHeight; }")
+    nav.click()
+
+
 def main():
     import uvicorn
     from playwright.sync_api import sync_playwright
@@ -243,7 +253,7 @@ def main():
             page.locator('[data-fhq-view="overview"]').first.click()
             page.get_by_role("heading", name="Good morning, QA.").wait_for()
             print("PASS: Founder HQ portfolio, venture, priorities, plans, decisions, inbox, and activity workspaces render")
-            page.locator('[data-division="legal-governance"]').click()
+            navigate_division(page, "legal-governance")
             page.locator('#mf-governance-hero').get_by_text('Make every important decision reviewable.').wait_for()
             assert page.locator('.mf-governance-metrics .stat').count()==4
             page.get_by_text("Bound to a planned workflow payload · approval never executes it.").wait_for()
@@ -267,7 +277,7 @@ def main():
             page.locator('[data-search-clear]').click()
             print("PASS: browser planning-linked approval shows payload binding, blocks self-review, and approval/plan search finds both record types")
             print("PASS: browser planning preview stays unsaved until explicit confirmation; durable plan record created without execution")
-            page.locator('[data-division="ai-workforce"]').click()
+            navigate_division(page, "ai-workforce")
             page.locator('#mf-ai-workforce-hero').get_by_text('Put every agent to work with clear boundaries.').wait_for()
             assert page.locator('.mf-ai-workforce-metrics .stat').count()==4
             page.get_by_text("Agent job queue").wait_for()
@@ -374,9 +384,27 @@ def main():
             page.get_by_text('Experiment outcome and evidence saved.').wait_for()
             page.locator('[data-mf-venture-stage-gate]').locator('textarea[name="rationale"]').fill('Founder-entered evidence supports a structured validation phase.')
             page.locator('[data-mf-venture-stage-gate] button[type="submit"]').click()
-            page.get_by_text('Stage gate submitted for independent review.').wait_for()
-            venture_bundle=page.evaluate("fetch('/api/venture/assessments?workspace_id='+document.querySelector('#workspace-select').value).then(r=>r.json())")
-            venture_assessment=next(x for x in venture_bundle if x['business_name']=='QA Service Venture')
+            venture_workspace_id = page.locator("#workspace-select").input_value()
+            page.wait_for_function("""async (workspaceId) => {
+                if (!workspaceId) return false;
+                const response = await fetch("/api/venture/assessments?workspace_id=" + encodeURIComponent(workspaceId), {cache: "no-store"});
+                if (!response.ok) return false;
+                const assessments = await response.json();
+                const assessment = assessments.find(item => item.business_name === "QA Service Venture");
+                return Boolean(assessment?.stage_gate_requests?.some(request => request.status === "pending"));
+            }""", arg=venture_workspace_id, timeout=30000)
+            venture_assessment = None
+            venture_bundle = []
+            for _ in range(5):
+                venture_bundle = page.evaluate("""async (workspaceId) => {
+                    const response = await fetch("/api/venture/assessments?workspace_id=" + encodeURIComponent(workspaceId), {cache: "no-store"});
+                    return response.ok ? await response.json() : [];
+                }""", venture_workspace_id)
+                venture_assessment = next((item for item in venture_bundle if item.get("business_name") == "QA Service Venture"), None)
+                if venture_assessment and venture_assessment.get("stage_gate_requests"):
+                    break
+                page.wait_for_timeout(150)
+            assert venture_assessment and venture_assessment.get("stage_gate_requests"), f"Venture stage-gate request was not readable after persistence poll: {venture_bundle}"
             venture_stage_gate_approval_id=venture_assessment['stage_gate_requests'][0]['approval_id']
             venture_business_id=venture_assessment['business_id']
             assert venture_assessment['experiments'][0]['outcome']=='validated'
@@ -514,7 +542,7 @@ def main():
             page.get_by_text('Work by division').wait_for()
             page.get_by_text('Opportunity pipeline').wait_for()
             print("PASS: browser analytics shows operational counts and explicit financial data boundaries")
-            page.locator('[data-division="legal-governance"]').click()
+            navigate_division(page, "legal-governance")
 
             page.locator(".panel-title").filter(has_text="Team & access").wait_for()
             with page.expect_download() as export_download:
@@ -530,15 +558,31 @@ def main():
             accept_dialog = lambda dialog: dialog.accept()
             page.on("dialog", accept_dialog)
             page.locator(f'[data-member-remove="{member_id}"]').click()
+            last_members_response = {}
             def member_absent_from_api():
-                remaining_members=page.evaluate("fetch('/api/workspaces/' + document.querySelector('#workspace-select').value + '/members').then(r => r.json())")
-                return all(member["id"] != member_id for member in remaining_members)
-            wait_for(member_absent_from_api,"removed member disappears from authoritative membership API")
+                payload=page.evaluate("""async () => {
+                    const workspaceId = document.querySelector("#workspace-select")?.value;
+                    const response = await fetch("/api/workspaces/" + encodeURIComponent(workspaceId || "") + "/members", {cache: "no-store"});
+                    return {status: response.status, body: await response.json()};
+                }""")
+                last_members_response["value"] = payload
+                if payload["status"] != 200:
+                    return False
+                remaining_members = payload["body"]
+                if isinstance(remaining_members, dict):
+                    remaining_members = remaining_members.get("members")
+                if not isinstance(remaining_members, list):
+                    return False
+                return all((member.get("id") if isinstance(member, dict) else member) != member_id for member in remaining_members)
+            try:
+                wait_for(member_absent_from_api,"removed member disappears from authoritative membership API")
+            except AssertionError as exc:
+                raise AssertionError(f"{exc}; last membership API response: {last_members_response.get('value')}") from exc
             wait_for(lambda: "Member access removed and audited." in page.locator("#toast").inner_text(), "member removal page refresh")
             page.remove_listener("dialog", accept_dialog)
             print("PASS: browser governance roster, audited role change/removal, workspace JSON export, and session rotation/revocation controls")
 
-            page.locator('[data-division="ai-workforce"]').click()
+            navigate_division(page, "ai-workforce")
             page.locator("[data-spec-create]").wait_for()
             page.locator("[data-spec-create]").click()
             page.locator("#agent-spec-form").wait_for()
@@ -560,7 +604,7 @@ def main():
             page.locator(f'[data-spec-submit="{qa_spec["id"]}"]').click()
             page.get_by_text("in_review", exact=True).wait_for()
             print("PASS: browser AI workforce creates and submits a versioned role draft; no model execution")
-            page.locator('[data-division="legal-governance"]').click()
+            navigate_division(page, "legal-governance")
             page.locator("#invite-form #invite-email").wait_for()
 
             page.locator("#invite-form #invite-email").fill("qa-invitee@example.test")
@@ -569,6 +613,67 @@ def main():
             page.get_by_text("qa-invitee@example.test").wait_for()
             wait_for(lambda: len(captured_messages(smtp)) >= 4, "local workspace invitation notice")
             assert "invited to join" in captured_messages(smtp)[3].lower()
+
+            # Capture the populated owner workspace against the 12-division visual QA matrix.
+            visual_root = Path(os.environ.get("MIFOUNDERS_VISUAL_QA_DIR", "artifacts/visual-qa"))
+            visual_root.mkdir(parents=True, exist_ok=True)
+            visual_divisions = [
+                "founder-hq", "venture-studio", "business-builder", "financial-command",
+                "marketing-studio", "sales-growth", "operations-center", "people-teams",
+                "ai-workforce", "automation-engine", "legal-governance", "intelligence-analytics",
+            ]
+            visual_viewports = [
+                ("desktop", 1440, 1000),
+                ("tablet", 1024, 900),
+                ("mobile", 390, 844),
+            ]
+            page.locator("#toast").evaluate("(el) => { el.classList.remove('show'); el.textContent = ''; }")
+            visual_capture_style = page.add_style_tag(content="""
+                .topbar { position: static !important; }
+                .sidebar { position: absolute !important; top: 0 !important; bottom: auto !important; height: 100vh !important; }
+            """)
+            for viewport_name, viewport_width, viewport_height in visual_viewports:
+                page.set_viewport_size({"width": viewport_width, "height": viewport_height})
+                for division_id in visual_divisions:
+                    nav_item = page.locator(f'[data-division="{division_id}"]')
+                    assert nav_item.count() == 1, f"Missing division navigation item: {division_id}"
+                    nav_item.evaluate("(element) => element.click()")
+                    page.wait_for_timeout(250)
+                    page.locator("#sidebar").evaluate("(element) => element.classList.remove('open')")
+                    page.locator("#scrim").evaluate("(element) => element.classList.remove('show')")
+                    page.evaluate("""() => {
+                        window.scrollTo(0, 0);
+                        document.documentElement.scrollTop = 0;
+                        document.body.scrollTop = 0;
+                        for (const element of document.querySelectorAll("*")) element.scrollTop = 0;
+                    }""")
+                    page.wait_for_timeout(80)
+                    overflow = page.evaluate("""() => {
+                        const viewport = window.innerWidth;
+                        const offenders = [...document.querySelectorAll('body *')].map(element => {
+                            const rect = element.getBoundingClientRect();
+                            const style = getComputedStyle(element);
+                            return {tag:element.tagName,id:element.id,cls:typeof element.className==='string'?element.className:'',
+                                left:Math.round(rect.left),right:Math.round(rect.right),width:Math.round(rect.width),
+                                scrollWidth:element.scrollWidth,clientWidth:element.clientWidth,position:style.position,
+                                text:(element.innerText||'').slice(0,90)};
+                        }).filter(item => item.right > viewport + 1 || item.left < -1)
+                          .sort((a,b)=>b.right-a.right).slice(0,18);
+                        return {width:document.documentElement.scrollWidth,viewport,offenders};
+                    }""")
+                    assert overflow["width"] <= overflow["viewport"] + 1, (
+                        f"Horizontal overflow in {division_id} at {viewport_name}: {overflow}"
+                    )
+                    page.screenshot(
+                        path=str(visual_root / f"{division_id}-{viewport_name}.png"),
+                        full_page=True,
+                        animations="disabled",
+                    )
+            print(f"PASS: captured {len(visual_divisions) * len(visual_viewports)} division/viewport screenshots with horizontal-overflow checks")
+            visual_capture_style.evaluate("(el) => el.remove()")
+
+            # The visual loop closes the mobile sidebar; reopen it before using its sign-out control.
+            page.locator("#menu-toggle").click()
             page.locator("#signout").click()
             page.locator("#auth-screen").wait_for(state="visible")
             if page.locator("#auth-name").count() == 0:
@@ -587,23 +692,24 @@ def main():
             page.get_by_text("Email verified. You can return to MiFounders.").wait_for()
             page.wait_for_url(base + "/")
             page.get_by_role("heading", name="Good morning, QA.").wait_for()
-            page.locator('[data-division="legal-governance"]').click()
+            navigate_division(page, "legal-governance")
             page.get_by_text("Invitations for you").wait_for()
             invitation = page.evaluate("fetch('/api/invitations').then(r => r.json())")
             assert len(invitation) == 1 and invitation[0]["email"] == "qa-invitee@example.test"
             page.locator(f'[data-invite-accept="{invitation[0]["id"]}"]').click()
             page.locator(".panel-title").filter(has_text="Team & access").wait_for()
+            wait_for(lambda: page.locator("#workspace-select").input_value() == owner_workspace_id, "invited owner workspace selected")
             if page.locator("#workspace-select").input_value() != owner_workspace_id:
                 page.locator("#workspace-select").select_option(owner_workspace_id)
                 wait_for(lambda: page.locator("#workspace-select").input_value() == owner_workspace_id, "original workspace selected after invitation acceptance")
-            page.locator('[data-division="legal-governance"]').click()
+            navigate_division(page, "legal-governance")
             approvals=page.evaluate("(wid)=>fetch('/api/approvals?workspace_id='+wid).then(r=>r.json())", owner_workspace_id)
             sop_approval=next((item for item in approvals if item.get('action')=='sop.publish' and item.get('status')=='pending'),None)
             assert sop_approval, approvals
             wait_for(lambda: page.locator(f'[data-review="{sop_approval["id"]}"][data-decision="approved"]').count() > 0, "SOP approval action rendered")
             page.locator(f'[data-review="{sop_approval["id"]}"][data-decision="approved"]').click()
             wait_for(lambda: page.evaluate("(args)=>fetch('/api/sops?workspace_id='+args.wid).then(r=>r.json()).then(rows=>rows.some(x=>x.id===args.sopId&&x.status==='published'))",{"wid":owner_workspace_id,"sopId":sop_id}), "independent SOP publication review")
-            page.locator('[data-division="legal-governance"]').click()
+            navigate_division(page, "legal-governance")
             venture_approval=next((item for item in page.evaluate("(wid)=>fetch('/api/approvals?workspace_id='+wid).then(r=>r.json())", owner_workspace_id) if item.get('id')==venture_stage_gate_approval_id and item.get('status')=='pending'),None)
             assert venture_approval, "Venture stage-gate approval must be present for an independent reviewer"
             wait_for(lambda: page.locator(f'[data-review="{venture_stage_gate_approval_id}"][data-decision="approved"]').count() > 0, "Venture stage-gate approval action rendered")
@@ -612,13 +718,13 @@ def main():
             print("PASS: SOP publication and Venture Studio stage changes require separate independent admin approvals")
             page.get_by_text("qa-invitee@example.test").wait_for()
             wait_for(lambda: page.locator("#workspace-select").input_value() == invitation[0]["workspace_id"], "invited workspace selection")
-            page.locator('[data-division="ai-workforce"]').click()
+            navigate_division(page, "ai-workforce")
             page.get_by_role("heading", name="QA Planning Role").wait_for()
             page.once("dialog", lambda dialog: dialog.accept("Reviewed scope and wording; no execution permission granted."))
             page.locator(f'[data-spec-review="approve"][data-spec-id="{qa_spec["id"]}"]').click()
             page.get_by_text("approved", exact=True).wait_for()
             print("PASS: browser independent member review of the versioned AI role draft")
-            page.locator('[data-division="legal-governance"]').click()
+            navigate_division(page, "legal-governance")
             page.once("dialog", lambda dialog: dialog.accept())
             page.locator('[data-leave-organization]').click()
             wait_for(lambda: page.locator("#workspace-select").input_value() != invitation[0]["workspace_id"], "self-service organization leave")
