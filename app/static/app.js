@@ -1296,11 +1296,12 @@ document.addEventListener('change',event=>{
  if(select){state.ventureSelectedBusiness=select.value;render()}
 });
 document.addEventListener('submit',async event=>{
- const createEvidence=event.target.closest('[data-mf-venture-evidence-create]');
- const updateEvidence=event.target.closest('[data-mf-venture-evidence-edit]');
- const createExperiment=event.target.closest('[data-mf-venture-experiment-create]');
- const updateExperiment=event.target.closest('[data-mf-venture-experiment-update]');
- const stageGate=event.target.closest('[data-mf-venture-stage-gate]');
+ const submitTarget=event.submitter||event.target;
+ const createEvidence=submitTarget.closest('[data-mf-venture-evidence-create]');
+ const updateEvidence=submitTarget.closest('[data-mf-venture-evidence-edit]');
+ const createExperiment=submitTarget.closest('[data-mf-venture-experiment-create]');
+ const updateExperiment=submitTarget.closest('[data-mf-venture-experiment-update]');
+ const stageGate=submitTarget.closest('[data-mf-venture-stage-gate]');
  const form=createEvidence||updateEvidence||createExperiment||updateExperiment||stageGate;
  if(!form)return;
  event.preventDefault();
