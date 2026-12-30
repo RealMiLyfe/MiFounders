@@ -3179,6 +3179,100 @@ def test_whop_resolution_case_merchant_win_restores_subscription_entitlement(cli
     exported = client.get(f"/api/workspaces/{workspace_id}/export").json()
     assert any(item["id"] == "reso_resolution_merchant" for item in exported["billing_resolution_cases"])
 
+
+def test_whop_withdrawn_resolution_case_restores_entitlement_when_no_refund(client, monkeypatch):
+    from app import main as main_module
+    registered = register(client, "resolution-withdrawn@example.com")
+    workspace_id = registered["workspace_id"]
+    with connect() as conn:
+        user_id = conn.execute(
+            "SELECT id FROM users WHERE email='resolution-withdrawn@example.com'"
+        ).fetchone()["id"]
+    order_id = str(uuid.uuid4())
+    with connect() as conn:
+        conn.execute(
+            "INSERT INTO billing_orders(id,workspace_id,user_id,order_type,product_key,amount_minor,currency,credit_units,status,idempotency_key,metadata_json,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,0,'USD',0,'checkout_created',?,'{}','2026-12-10','2026-12-10')",
+            (order_id, workspace_id, user_id, "subscription", "founder_monthly", "resolution-withdrawn-order"),
+        )
+
+    def deliver(event):
+        monkeypatch.setattr(main_module, "verify_whop_webhook", lambda raw, headers: event)
+        response = client.post(
+            "/api/webhooks/whop", content=b"signed-test-event", headers={"webhook-id": event["id"]}
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["outcome"]
+
+    assert deliver({
+        "id": "msg_resolution_withdrawn_payment",
+        "type": "payment.succeeded",
+        "data": {
+            "id": "pay_resolution_withdrawn",
+            "amount": "20.00",
+            "currency": "usd",
+            "decimals": 2,
+            "membership_id": "mem_resolution_withdrawn",
+            "metadata": {"mifounders_order_id": order_id},
+        },
+    }) == "processed"
+    assert deliver({
+        "id": "msg_resolution_withdrawn_membership",
+        "type": "membership.activated",
+        "data": {
+            "id": "mem_resolution_withdrawn",
+            "status": "active",
+            "metadata": {"mifounders_order_id": order_id},
+            "created_at": "2026-12-10T00:00:00Z",
+        },
+    }) == "processed"
+    assert deliver({
+        "id": "msg_resolution_withdrawn_case_open",
+        "type": "resolution_center_case.created",
+        "data": {
+            "id": "reso_resolution_withdrawn",
+            "payment": {"id": "pay_resolution_withdrawn"},
+            "amount": 20,
+            "currency": "usd",
+            "status": "awaiting_merchant",
+            "reason": "product_not_received",
+            "created_at": "2026-12-11T00:00:00Z",
+            "updated_at": "2026-12-11T00:00:00Z",
+        },
+    }) == "processed"
+    with connect() as conn:
+        assert conn.execute("SELECT status FROM billing_orders WHERE id=?", (order_id,)).fetchone()["status"] == "disputed"
+        assert conn.execute("SELECT status FROM billing_entitlements WHERE source_membership_id='mem_resolution_withdrawn'").fetchone()["status"] == "suspended"
+
+    assert deliver({
+        "id": "msg_resolution_withdrawn_case_decided",
+        "type": "resolution_center_case.decided",
+        "data": {
+            "id": "reso_resolution_withdrawn",
+            "payment": {"id": "pay_resolution_withdrawn"},
+            "amount": 20,
+            "currency": "usd",
+            "status": "closed",
+            "outcome": "withdrawn",
+            "refund": "none",
+            "reason": "product_not_received",
+            "created_at": "2026-12-11T00:00:00Z",
+            "closed_at": "2026-12-12T00:00:00Z",
+            "updated_at": "2026-12-12T00:00:00Z",
+        },
+    }) == "processed"
+    with connect() as conn:
+        order = conn.execute("SELECT status FROM billing_orders WHERE id=?", (order_id,)).fetchone()
+        entitlement = conn.execute(
+            "SELECT status FROM billing_entitlements WHERE source_membership_id='mem_resolution_withdrawn'"
+        ).fetchone()
+        case = conn.execute(
+            "SELECT outcome,refund,status FROM billing_resolution_cases WHERE id='reso_resolution_withdrawn'"
+        ).fetchone()
+    assert order["status"] == "paid"
+    assert entitlement["status"] == "active"
+    assert case["outcome"] == "withdrawn" and case["refund"] == "none" and case["status"] == "closed"
+
 def test_whop_customer_won_refund_is_processed_after_dispute_marked_order(client, monkeypatch):
     from app import main as main_module
     registered = register(client, "resolution-customer-win@example.com")
