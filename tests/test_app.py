@@ -3418,8 +3418,8 @@ def test_workspace_export_includes_finance_and_model_usage_records(client):
                      ("line-debit-" + suffix, entry_id, workspace_id, debit_id))
         conn.execute("INSERT INTO finance_journal_lines(id,entry_id,workspace_id,account_id,currency,debit_minor,credit_minor,memo) VALUES(?,?,?,?,'USD',0,100,'credit')",
                      ("line-credit-" + suffix, entry_id, workspace_id, credit_id))
-        conn.execute("INSERT INTO model_catalog(id,provider,model_name,model_tier,input_enabled,output_enabled,status,data_policy,created_at) VALUES(?,'test','export-fixture','economy',1,1,'disabled','test',?)",
-                     (model_id, now))
+        conn.execute("INSERT INTO model_catalog(id,provider,model_name,model_tier,input_enabled,output_enabled,status,data_policy,created_at) VALUES(?,'test',?,'economy',1,1,'disabled','test',?)",
+                     (model_id, "export-fixture-" + suffix, now))
         conn.execute("INSERT INTO model_price_versions(id,model_id,currency,input_micro_usd_per_million,output_micro_usd_per_million,cached_input_micro_usd_per_million,effective_from,source_url,created_at) VALUES(?,?,'USD',1,1,0,?,'test://export-fixture',?)",
                      (price_id, model_id, now, now))
         conn.execute("INSERT INTO ai_model_requests(id,idempotency_key,request_sha256,workspace_id,user_id,model_id,price_version_id,task_class,status,input_tokens,output_token_cap,actual_input_tokens,actual_output_tokens,estimated_micro_usd,actual_micro_usd,provider_request_id,created_at,settled_at) VALUES(?,?,?,?,?,?,?,'export_test','succeeded',10,10,10,5,15,15,?,?,?)",
