@@ -1344,8 +1344,9 @@ document.addEventListener('click',async event=>{
    toast('Evidence submitted for independent review.');
   }else{
    const decision=reviewEvidence.dataset.decision;
-   const reason=decision==='accepted'?'':(prompt(decision==='rejected'?'Explain why this evidence is rejected.':'Explain what needs to change before acceptance.')||'');
-   if(decision!=='accepted'&&!reason.trim())return;
+   const promptText=decision==='accepted'?'Explain why this evidence is accepted.':(decision==='rejected'?'Explain why this evidence is rejected.':'Explain what needs to change before acceptance.');
+   const reason=(prompt(promptText)||'').trim();
+   if(reason.length<5)return;
    await api('/venture/evidence/'+encodeURIComponent(reviewEvidence.dataset.mfVentureEvidenceReview)+'/review',{method:'POST',body:JSON.stringify({decision,reason})});
    toast('Evidence review recorded in the audit trail.');
   }
