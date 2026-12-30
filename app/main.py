@@ -3399,7 +3399,7 @@ def _process_whop_event(conn, event):
             (order["id"],refund_id))
         prior_refunded=int(prior["amount_minor"] or 0)
         cumulative_refunded=prior_refunded+refund_minor
-        if refund_minor<=0 or cumulative_refunded>order["amount_minor"] or order["status"]!="paid":
+        if refund_minor<=0 or cumulative_refunded>order["amount_minor"] or order["status"] not in {"paid","disputed"}:
             conn.execute("UPDATE billing_orders SET status='reconciliation_required',updated_at=? WHERE id=?",(now(),order["id"]))
             if seen_refund:
                 conn.execute("UPDATE billing_refunds SET amount_minor=?,status='reconciliation_required' WHERE provider_refund_id=?",(refund_minor,refund_id))
