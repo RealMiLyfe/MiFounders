@@ -97,6 +97,15 @@ def link_from_message(message, action):
     return match.group(0).strip()
 
 
+def navigate_division(page, division_id):
+    """Navigate reliably in both desktop and collapsed mobile navigation."""
+    nav = page.locator(f'[data-division="{division_id}"]')
+    if not nav.is_visible():
+        page.locator("#menu-toggle").click()
+    page.locator(".nav-list").evaluate("(el) => { el.scrollTop = el.scrollHeight; }")
+    nav.click()
+
+
 def main():
     import uvicorn
     from playwright.sync_api import sync_playwright
@@ -215,9 +224,6 @@ def main():
             page.get_by_text("Tasks saved to workspace; no workflow or external action ran.").wait_for()
             after=page.evaluate("fetch(`/api/tasks?workspace_id=${document.querySelector('#workspace-select').value}`).then(r => r.json())")
             assert len(after)==5
-            # The screenshot loop leaves the mobile sidebar closed; reopen it for the export/security check.
-            page.locator("#menu-toggle").click()
-            page.locator(".nav-list").evaluate("(el) => { el.scrollTop = el.scrollHeight; }")
             page.locator('[data-division="legal-governance"]').click()
             page.locator('#mf-governance-hero').get_by_text('Make every important decision reviewable.').wait_for()
             assert page.locator('.mf-governance-metrics .stat').count()==4
@@ -618,19 +624,19 @@ def main():
             page.get_by_text("Email verified. You can return to MiFounders.").wait_for()
             page.wait_for_url(base + "/")
             page.get_by_role("heading", name="Good to have you here, QA.").wait_for()
-            page.locator('[data-division="legal-governance"]').click()
+            navigate_division(page, "legal-governance")
             page.get_by_text("Invitations for you").wait_for()
             invitation = page.evaluate("fetch('/api/invitations').then(r => r.json())")
             assert len(invitation) == 1 and invitation[0]["email"] == "qa-invitee@example.test"
             page.locator(f'[data-invite-accept="{invitation[0]["id"]}"]').click()
             page.locator(".panel-title").filter(has_text="Team & access").wait_for()
-            page.locator('[data-division="legal-governance"]').click()
+            navigate_division(page, "legal-governance")
             approvals=page.evaluate("fetch('/api/approvals?workspace_id='+document.querySelector('#workspace-select').value).then(r=>r.json())")
             sop_approval=next((item for item in approvals if item.get('action')=='sop.publish' and item.get('status')=='pending'),None)
             assert sop_approval, approvals
             page.locator(f'[data-review="{sop_approval["id"]}"][data-decision="approved"]').click()
             wait_for(lambda: page.evaluate("(sopId)=>fetch('/api/sops?workspace_id='+document.querySelector('#workspace-select').value).then(r=>r.json()).then(rows=>rows.some(x=>x.id===sopId&&x.status==='published'))",sop_id), "independent SOP publication review")
-            page.locator('[data-division="legal-governance"]').click()
+            navigate_division(page, "legal-governance")
             venture_approval=next((item for item in page.evaluate("fetch('/api/approvals?workspace_id='+document.querySelector('#workspace-select').value).then(r=>r.json())") if item.get('id')==venture_stage_gate_approval_id and item.get('status')=='pending'),None)
             assert venture_approval, "Venture stage-gate approval must be present for an independent reviewer"
             page.locator(f'[data-review="{venture_stage_gate_approval_id}"][data-decision="approved"]').click()
@@ -638,13 +644,13 @@ def main():
             print("PASS: SOP publication and Venture Studio stage changes require separate independent admin approvals")
             page.get_by_text("qa-invitee@example.test").wait_for()
             wait_for(lambda: page.locator("#workspace-select").input_value() == invitation[0]["workspace_id"], "invited workspace selection")
-            page.locator('[data-division="ai-workforce"]').click()
+            navigate_division(page, "ai-workforce")
             page.get_by_role("heading", name="QA Planning Role").wait_for()
             page.once("dialog", lambda dialog: dialog.accept("Reviewed scope and wording; no execution permission granted."))
             page.locator(f'[data-spec-review="approve"][data-spec-id="{qa_spec["id"]}"]').click()
             page.get_by_text("approved", exact=True).wait_for()
             print("PASS: browser independent member review of the versioned AI role draft")
-            page.locator('[data-division="legal-governance"]').click()
+            navigate_division(page, "legal-governance")
             page.once("dialog", lambda dialog: dialog.accept())
             page.locator('[data-leave-organization]').click()
             wait_for(lambda: page.locator("#workspace-select").input_value() != invitation[0]["workspace_id"], "self-service organization leave")
