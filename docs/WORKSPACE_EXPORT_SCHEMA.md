@@ -42,7 +42,7 @@ The export response is marked `Cache-Control: no-store` and includes a warning t
 - AI model requests and usage settlements.
 - Model catalog entries and price versions referenced by this workspace's requests.
 - Model privacy approvals for models referenced by this workspace's requests.
-- Workspace, organization-member, venture and used-agent cost budgets; platform-wide budgets are excluded.
+- Workspace, organization-member, venture and workspace-agent cost budgets; platform-wide budgets are excluded.
 - Cost reservations, AI credit accounts/events, credit reservations/events, credit lots, lot events and reservation-to-lot allocations.
 
 ## Scope and privacy rules
