@@ -1298,11 +1298,14 @@ document.addEventListener('change',event=>{
 document.addEventListener('submit',async event=>{
  const createExperiment=event.target.closest('[data-mf-venture-experiment-create]');
  const updateExperiment=event.target.closest('[data-mf-venture-experiment-update]');
+ const createEvidence=event.target.closest('[data-mf-venture-evidence-create]');
+ const updateEvidence=event.target.closest('[data-mf-venture-evidence-edit]');
  const stageGate=event.target.closest('[data-mf-venture-stage-gate]');
- const form=createExperiment||updateExperiment||stageGate;
+ const form=createExperiment||updateExperiment||createEvidence||updateEvidence||stageGate;
  if(!form)return;
  event.preventDefault();
  const data=new FormData(form);
+ const provenance={capture_method:data.get('capture_method')||'',source_owner:data.get('source_owner')||'',consent_basis:data.get('consent_basis')||'',notes:data.get('provenance_notes')||''};
  try{
   if(createExperiment){
    const body={title:data.get('title'),hypothesis:data.get('hypothesis'),method:data.get('method'),success_criteria:data.get('success_criteria'),owner_user_id:data.get('owner_user_id')||null,due_date:data.get('due_date')||null};
@@ -1312,10 +1315,39 @@ document.addEventListener('submit',async event=>{
    const body={outcome:data.get('outcome'),result_notes:data.get('result_notes')};
    await api('/venture/experiments/'+encodeURIComponent(updateExperiment.dataset.mfVentureExperimentUpdate),{method:'PATCH',body:JSON.stringify(body)});
    toast('Experiment outcome and evidence saved.');
+  }else if(createEvidence||updateEvidence){
+   const body={title:data.get('title'),evidence_type:data.get('evidence_type'),source_name:data.get('source_name'),source_reference:data.get('source_reference')||'',source_url:data.get('source_url')||'',summary:data.get('summary'),experiment_id:data.get('experiment_id')||null,observed_at:data.get('observed_at')||null,checksum_sha256:data.get('checksum_sha256')||null,provenance};
+   if(createEvidence){
+    await api('/venture/assessments/'+encodeURIComponent(createEvidence.dataset.mfVentureEvidenceCreate)+'/evidence',{method:'POST',body:JSON.stringify(body)});
+    toast('Evidence record created. Submit it for independent review when ready.');
+   }else{
+    await api('/venture/evidence/'+encodeURIComponent(updateEvidence.dataset.mfVentureEvidenceEdit),{method:'PATCH',body:JSON.stringify(body)});
+    toast('Evidence draft updated.');
+   }
   }else{
-   const body={proposed_business_stage:data.get('proposed_business_stage'),rationale:data.get('rationale')};
+   const body={proposed_business_stage:data.get('proposed_business_stage'),rationale:data.get('rationale'),evidence_ids:data.getAll('evidence_ids')};
    await api('/venture/assessments/'+encodeURIComponent(stageGate.dataset.mfVentureStageGate)+'/stage-gates',{method:'POST',body:JSON.stringify(body)});
-   toast('Stage gate submitted for independent review.');
+   toast('Stage gate submitted with its evidence references for independent review.');
+  }
+  await loadPage();
+ }catch(err){toast(err.message)}
+},true);
+
+document.addEventListener('click',async event=>{
+ const submitEvidence=event.target.closest('[data-mf-venture-evidence-submit]');
+ const reviewEvidence=event.target.closest('[data-mf-venture-evidence-review]');
+ if(!submitEvidence&&!reviewEvidence)return;
+ event.preventDefault();
+ try{
+  if(submitEvidence){
+   await api('/venture/evidence/'+encodeURIComponent(submitEvidence.dataset.mfVentureEvidenceSubmit)+'/submit',{method:'POST'});
+   toast('Evidence submitted for independent review.');
+  }else{
+   const decision=reviewEvidence.dataset.decision;
+   const reason=decision==='accepted'?'':(prompt(decision==='rejected'?'Explain why this evidence is rejected.':'Explain what needs to change before acceptance.')||'');
+   if(decision!=='accepted'&&!reason.trim())return;
+   await api('/venture/evidence/'+encodeURIComponent(reviewEvidence.dataset.mfVentureEvidenceReview)+'/review',{method:'POST',body:JSON.stringify({decision,reason})});
+   toast('Evidence review recorded in the audit trail.');
   }
   await loadPage();
  }catch(err){toast(err.message)}
