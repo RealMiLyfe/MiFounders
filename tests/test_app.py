@@ -113,6 +113,10 @@ def test_session_inventory_rotation_and_revoke_others(client):
 
 def test_workspace_export_contains_records_without_credentials_and_is_scoped(client):
     wid=register(client)['workspace_id']
+    owner_id=client.get("/api/auth/me").json()["user"]["id"]
+    from app.db import connect
+    with connect() as db:
+        db.execute("INSERT INTO ai_cost_budgets(id,scope_type,scope_id,period_type,period_start,limit_micro_usd,updated_at) VALUES(?,?,?,?,?,?,?)",("global-user-budget","user",owner_id,"monthly","2026-12-01",1000000,"2026-12-29T00:00:00Z"))
     export_business=client.post('/api/businesses',json={'workspace_id':wid,'name':'Export Venture','description':'Test'}).json()
     client.post(f"/api/businesses/{export_business['id']}/milestones",json={'title':'Export milestone','due_date':'2027-02-01'}).raise_for_status()
     export_task=client.post('/api/tasks',json={'workspace_id':wid,'title':'Export task'}).json()
@@ -127,7 +131,7 @@ def test_workspace_export_contains_records_without_credentials_and_is_scoped(cli
     payload=client.get(f'/api/workspaces/{wid}/export')
     assert payload.status_code==200 and 'attachment' in payload.headers['content-disposition']
     data=payload.json()
-    assert data['format']=='mifounders-workspace-export-v1' and data['businesses'][0]['name']=='Export Venture'
+    assert data['format']=='mifounders-workspace-export-v2' and data['businesses'][0]['name']=='Export Venture'
     assert data['contacts'][0]['name']=='Export Contact' and data['opportunities'][0]['name']=='Export Deal'
     assert data['task_comments'][0]['body']=='Exported task handoff note'
     assert data['business_milestones'][0]['title']=='Export milestone'
@@ -135,6 +139,9 @@ def test_workspace_export_contains_records_without_credentials_and_is_scoped(cli
     assert data['project_status_history'][0]['to_status']=='active'
     assert data['projects'][0]['name']=='Export Project' and data['sops'][0]['title']=='Export Procedure'
     assert not {'password_hash','token_hash','sessions'} & set(data)
+    assert all(isinstance(data.get(key), list) for key in ["organization_memberships","organization_invitations","agents","agent_specifications","agent_spec_versions","planning_previews","ai_planning_usage","agent_jobs","agent_job_events","agent_job_children","agent_tool_executions","ai_agent_model_outputs","finance_accounts","finance_journal_entries","finance_journal_lines","finance_audit_events","ai_model_requests","model_catalog","model_price_versions","ai_model_privacy_approvals","ai_cost_budgets","ai_cost_reservations","ai_usage_settlements","billing_orders","billing_subscriptions","billing_entitlements","billing_refunds","billing_payout_allocations","billing_payouts","billing_resolution_cases","billing_subscription_cancellation_state","ai_credit_accounts","ai_credit_events","ai_credit_reservations","ai_credit_reservation_events","ai_credit_lots","ai_credit_reservation_lot_allocations","ai_credit_lot_events","monetization_revenue_events"])
+    assert any(item['table']=='whop_webhook_events' for item in data['export_exclusions'])
+    assert not any(item['scope_type']=='user' for item in data['ai_cost_budgets'])
     with TestClient(app) as outsider:
         register(outsider,'export-outsider@example.com')
         assert outsider.get(f'/api/workspaces/{wid}/export').status_code==404
@@ -430,7 +437,7 @@ def test_migrations_are_versioned(client):
     from app.db import connect, many, DATABASE_URL
     with connect() as db:
         versions=many(db,'SELECT version FROM schema_migrations ORDER BY version')
-        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps','0023_whop_payout_fee_and_net_fields','0024_whop_withdrawal_fee_type','0025_whop_payout_workspace_allocations','0026_ai_credit_usage_reservations','0027_verified_provider_model_ids_and_prices','0028_current_anthropic_model_aliases','0029_ai_agent_model_outputs','0030_ai_credit_lots_and_expiry','0031_agent_worker_heartbeats','0032_monetization_revenue_events','0033_current_provider_catalog_refresh','0034_correct_openai_standard_model_and_price','0035_agent_capability_matrix','0036_agent_job_delegation','0037_daily_retention_lease','0038_workspace_retention_holds','0039_marketing_campaign_lifecycle','0040_workspace_teams','0041_venture_validation_assessments','0042_business_operating_blueprints','0043_sop_publication_approvals','0044_sales_growth_pipeline_activity','0045_automation_workflow_builder','0046_automation_trigger_outbox','0047_ai_model_privacy_approvals']
+        assert [r['version'] for r in versions]==['0001_initial','0002_auth_rate_limits','0003_account_email_flows','0004_organization_invitations','0005_agent_spec_governance','0006_planning_and_workflow_drafts','0007_optional_ai_planning_usage','0008_core_business_operations','0009_projects_and_sops','0010_task_comments','0011_milestones_dependencies_history','0012_pending_invitation_uniqueness','0013_agent_workforce_jobs','0014_agent_job_recovery','0015_agent_tool_execution_audit','0016_financial_ledger_and_ai_cost_metering','0017_ai_dispatch_claim','0018_seed_initial_model_catalog','0019_cached_input_usage_settlement','0020_model_price_input_tier_caps','0021_whop_billing_entitlements_and_credits','0022_correct_provider_prices_and_context_caps','0023_whop_payout_fee_and_net_fields','0024_whop_withdrawal_fee_type','0025_whop_payout_workspace_allocations','0026_ai_credit_usage_reservations','0027_verified_provider_model_ids_and_prices','0028_current_anthropic_model_aliases','0029_ai_agent_model_outputs','0030_ai_credit_lots_and_expiry','0031_agent_worker_heartbeats','0032_monetization_revenue_events','0033_current_provider_catalog_refresh','0034_correct_openai_standard_model_and_price','0035_agent_capability_matrix','0036_agent_job_delegation','0037_daily_retention_lease','0038_workspace_retention_holds','0039_marketing_campaign_lifecycle','0040_workspace_teams','0041_venture_validation_assessments','0042_business_operating_blueprints','0043_sop_publication_approvals','0044_sales_growth_pipeline_activity','0045_automation_workflow_builder','0046_automation_trigger_outbox','0047_ai_model_privacy_approvals','0048_whop_resolution_cases','0049_whop_subscription_cancellation_state']
         if DATABASE_URL.startswith(("postgresql://", "postgres://")):
             table= db.execute("SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='auth_rate_limits'").fetchone()
         else:
@@ -1138,7 +1145,7 @@ def test_migrations_are_idempotent_and_add_pending_invitation_index(client):
         else:
             index_row=db.execute("SELECT name FROM sqlite_master WHERE type='index' AND name='uq_org_invitations_pending_email'").fetchone()
         assert index_row is not None
-        assert len(versions)==len(set(versions)) and versions[-1]=='0047_ai_model_privacy_approvals'
+        assert len(versions)==len(set(versions)) and versions[-1]=='0049_whop_subscription_cancellation_state'
         organization_id=db.execute('SELECT organization_id FROM workspaces WHERE id=?',(workspace_id,)).fetchone()['organization_id']
         owner_id=db.execute("SELECT id FROM users WHERE email='founder@example.com'").fetchone()['id']
         stamp='2026-12-09T00:00:00+00:00'
@@ -3052,6 +3059,536 @@ def test_global_ai_model_mutations_require_named_operator_and_emit_audit(client,
     assert privacy_event is not None and privacy_event["actor_id"]==operator_id
     reenable=client.post(f"/api/admin/ai/models/{model_id}/enable",headers=headers)
     assert reenable.status_code==409
+
+
+def test_whop_resolution_case_merchant_win_restores_subscription_entitlement(client, monkeypatch):
+    from app import main as main_module
+    registered = register(client, "resolution-merchant-win@example.com")
+    workspace_id = registered["workspace_id"]
+    with connect() as conn:
+        user_id = conn.execute(
+            "SELECT id FROM users WHERE email='resolution-merchant-win@example.com'"
+        ).fetchone()["id"]
+    order_id = str(uuid.uuid4())
+    with connect() as conn:
+        conn.execute(
+            "INSERT INTO billing_orders(id,workspace_id,user_id,order_type,product_key,amount_minor,currency,credit_units,status,idempotency_key,metadata_json,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,0,'USD',0,'checkout_created',?,'{}','2026-12-10','2026-12-10')",
+            (order_id, workspace_id, user_id, "subscription", "founder_monthly", "resolution-merchant-order"),
+        )
+
+    def deliver(event):
+        monkeypatch.setattr(main_module, "verify_whop_webhook", lambda raw, headers: event)
+        response = client.post(
+            "/api/webhooks/whop", content=b"signed-test-event", headers={"webhook-id": event["id"]}
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["outcome"]
+
+    assert deliver({
+        "id": "msg_resolution_merchant_payment",
+        "type": "payment.succeeded",
+        "data": {
+            "id": "pay_resolution_merchant",
+            "amount": "20.00",
+            "currency": "usd",
+            "decimals": 2,
+            "membership_id": "mem_resolution_merchant",
+            "metadata": {"mifounders_order_id": order_id},
+        },
+    }) == "processed"
+    assert deliver({
+        "id": "msg_resolution_merchant_membership",
+        "type": "membership.activated",
+        "data": {
+            "id": "mem_resolution_merchant",
+            "status": "active",
+            "metadata": {"mifounders_order_id": order_id},
+            "created_at": "2026-12-10T00:00:00Z",
+        },
+    }) == "processed"
+    assert deliver({
+        "id": "msg_resolution_merchant_case_open",
+        "type": "resolution_center_case.created",
+        "data": {
+            "id": "reso_resolution_merchant",
+            "payment": {"id": "pay_resolution_merchant"},
+            "amount": 20,
+            "currency": "usd",
+            "status": "under_review",
+            "reason": "product_not_received",
+            "created_at": "2026-12-11T00:00:00Z",
+            "updated_at": "2026-12-11T00:00:00Z",
+        },
+    }) == "processed"
+    with connect() as conn:
+        case = conn.execute(
+            "SELECT status,reason,last_event_id FROM billing_resolution_cases WHERE id='reso_resolution_merchant'"
+        ).fetchone()
+    assert case["status"] == "under_review"
+    assert case["reason"] == "product_not_received"
+    assert case["last_event_id"] == "msg_resolution_merchant_case_open"
+
+    assert deliver({
+        "id": "msg_resolution_merchant_case_updated",
+        "type": "resolution_center_case.updated",
+        "data": {
+            "id": "reso_resolution_merchant",
+            "payment": {"id": "pay_resolution_merchant"},
+            "amount": 20,
+            "currency": "usd",
+            "status": "awaiting_customer",
+            "reason": "product_not_received",
+            "created_at": "2026-12-11T00:00:00Z",
+            "updated_at": "2026-12-11T12:00:00Z",
+        },
+    }) == "processed"
+    with connect() as conn:
+        case = conn.execute(
+            "SELECT status,reason,last_event_id FROM billing_resolution_cases WHERE id='reso_resolution_merchant'"
+        ).fetchone()
+    assert case["status"] == "awaiting_customer"
+    assert case["last_event_id"] == "msg_resolution_merchant_case_updated"
+    with connect() as conn:
+        assert conn.execute("SELECT status FROM billing_orders WHERE id=?", (order_id,)).fetchone()["status"] == "disputed"
+        assert conn.execute("SELECT status FROM billing_entitlements WHERE source_membership_id='mem_resolution_merchant'").fetchone()["status"] == "suspended"
+
+    assert deliver({
+        "id": "msg_resolution_merchant_case_decided",
+        "type": "resolution_center_case.decided",
+        "data": {
+            "id": "reso_resolution_merchant",
+            "payment": {"id": "pay_resolution_merchant"},
+            "amount": 20,
+            "currency": "usd",
+            "status": "closed",
+            "outcome": "merchant_won",
+            "refund": "none",
+            "reason": "product_not_received",
+            "created_at": "2026-12-11T00:00:00Z",
+            "closed_at": "2026-12-12T00:00:00Z",
+            "updated_at": "2026-12-12T00:00:00Z",
+        },
+    }) == "processed"
+    with connect() as conn:
+        order = conn.execute("SELECT status FROM billing_orders WHERE id=?", (order_id,)).fetchone()
+        entitlement = conn.execute(
+            "SELECT status FROM billing_entitlements WHERE source_membership_id='mem_resolution_merchant'"
+        ).fetchone()
+        case = conn.execute(
+            "SELECT outcome,refund,status FROM billing_resolution_cases WHERE id='reso_resolution_merchant'"
+        ).fetchone()
+    assert order["status"] == "paid"
+    assert entitlement["status"] == "active"
+    assert case["outcome"] == "merchant_won" and case["refund"] == "none" and case["status"] == "closed"
+    exported = client.get(f"/api/workspaces/{workspace_id}/export").json()
+    assert any(item["id"] == "reso_resolution_merchant" for item in exported["billing_resolution_cases"])
+
+
+def test_whop_withdrawn_resolution_case_restores_entitlement_when_no_refund(client, monkeypatch):
+    from app import main as main_module
+    registered = register(client, "resolution-withdrawn@example.com")
+    workspace_id = registered["workspace_id"]
+    with connect() as conn:
+        user_id = conn.execute(
+            "SELECT id FROM users WHERE email='resolution-withdrawn@example.com'"
+        ).fetchone()["id"]
+    order_id = str(uuid.uuid4())
+    with connect() as conn:
+        conn.execute(
+            "INSERT INTO billing_orders(id,workspace_id,user_id,order_type,product_key,amount_minor,currency,credit_units,status,idempotency_key,metadata_json,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,0,'USD',0,'checkout_created',?,'{}','2026-12-10','2026-12-10')",
+            (order_id, workspace_id, user_id, "subscription", "founder_monthly", "resolution-withdrawn-order"),
+        )
+
+    def deliver(event):
+        monkeypatch.setattr(main_module, "verify_whop_webhook", lambda raw, headers: event)
+        response = client.post(
+            "/api/webhooks/whop", content=b"signed-test-event", headers={"webhook-id": event["id"]}
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["outcome"]
+
+    assert deliver({
+        "id": "msg_resolution_withdrawn_payment",
+        "type": "payment.succeeded",
+        "data": {
+            "id": "pay_resolution_withdrawn",
+            "amount": "20.00",
+            "currency": "usd",
+            "decimals": 2,
+            "membership_id": "mem_resolution_withdrawn",
+            "metadata": {"mifounders_order_id": order_id},
+        },
+    }) == "processed"
+    assert deliver({
+        "id": "msg_resolution_withdrawn_membership",
+        "type": "membership.activated",
+        "data": {
+            "id": "mem_resolution_withdrawn",
+            "status": "active",
+            "metadata": {"mifounders_order_id": order_id},
+            "created_at": "2026-12-10T00:00:00Z",
+        },
+    }) == "processed"
+    assert deliver({
+        "id": "msg_resolution_withdrawn_case_open",
+        "type": "resolution_center_case.created",
+        "data": {
+            "id": "reso_resolution_withdrawn",
+            "payment": {"id": "pay_resolution_withdrawn"},
+            "amount": 20,
+            "currency": "usd",
+            "status": "awaiting_merchant",
+            "reason": "product_not_received",
+            "created_at": "2026-12-11T00:00:00Z",
+            "updated_at": "2026-12-11T00:00:00Z",
+        },
+    }) == "processed"
+    with connect() as conn:
+        assert conn.execute("SELECT status FROM billing_orders WHERE id=?", (order_id,)).fetchone()["status"] == "disputed"
+        assert conn.execute("SELECT status FROM billing_entitlements WHERE source_membership_id='mem_resolution_withdrawn'").fetchone()["status"] == "suspended"
+
+    assert deliver({
+        "id": "msg_resolution_withdrawn_case_decided",
+        "type": "resolution_center_case.decided",
+        "data": {
+            "id": "reso_resolution_withdrawn",
+            "payment": {"id": "pay_resolution_withdrawn"},
+            "amount": 20,
+            "currency": "usd",
+            "status": "closed",
+            "outcome": "withdrawn",
+            "refund": "none",
+            "reason": "product_not_received",
+            "created_at": "2026-12-11T00:00:00Z",
+            "closed_at": "2026-12-12T00:00:00Z",
+            "updated_at": "2026-12-12T00:00:00Z",
+        },
+    }) == "processed"
+    with connect() as conn:
+        order = conn.execute("SELECT status FROM billing_orders WHERE id=?", (order_id,)).fetchone()
+        entitlement = conn.execute(
+            "SELECT status FROM billing_entitlements WHERE source_membership_id='mem_resolution_withdrawn'"
+        ).fetchone()
+        case = conn.execute(
+            "SELECT outcome,refund,status FROM billing_resolution_cases WHERE id='reso_resolution_withdrawn'"
+        ).fetchone()
+    assert order["status"] == "paid"
+    assert entitlement["status"] == "active"
+    assert case["outcome"] == "withdrawn" and case["refund"] == "none" and case["status"] == "closed"
+
+def test_whop_customer_won_refund_is_processed_after_dispute_marked_order(client, monkeypatch):
+    from app import main as main_module
+    registered = register(client, "resolution-customer-win@example.com")
+    workspace_id = registered["workspace_id"]
+    with connect() as conn:
+        user_id = conn.execute(
+            "SELECT id FROM users WHERE email='resolution-customer-win@example.com'"
+        ).fetchone()["id"]
+    order_id = str(uuid.uuid4())
+    with connect() as conn:
+        conn.execute(
+            "INSERT INTO billing_orders(id,workspace_id,user_id,order_type,product_key,amount_minor,currency,credit_units,status,idempotency_key,metadata_json,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,0,'USD',0,'checkout_created',?,'{}','2026-12-10','2026-12-10')",
+            (order_id, workspace_id, user_id, "subscription", "founder_monthly", "resolution-customer-order"),
+        )
+
+    def deliver(event):
+        monkeypatch.setattr(main_module, "verify_whop_webhook", lambda raw, headers: event)
+        response = client.post(
+            "/api/webhooks/whop", content=b"signed-test-event", headers={"webhook-id": event["id"]}
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["outcome"]
+
+    assert deliver({
+        "id": "msg_resolution_customer_payment",
+        "type": "payment.succeeded",
+        "data": {
+            "id": "pay_resolution_customer",
+            "amount": "20.00",
+            "currency": "usd",
+            "decimals": 2,
+            "membership_id": "mem_resolution_customer",
+            "metadata": {"mifounders_order_id": order_id},
+        },
+    }) == "processed"
+    assert deliver({
+        "id": "msg_resolution_customer_membership",
+        "type": "membership.activated",
+        "data": {
+            "id": "mem_resolution_customer",
+            "status": "active",
+            "metadata": {"mifounders_order_id": order_id},
+            "created_at": "2026-12-10T00:00:00Z",
+        },
+    }) == "processed"
+    assert deliver({
+        "id": "msg_resolution_customer_case_open",
+        "type": "resolution_center_case.created",
+        "data": {
+            "id": "reso_resolution_customer",
+            "payment": {"id": "pay_resolution_customer"},
+            "amount": 20,
+            "currency": "usd",
+            "status": "under_review",
+            "reason": "product_not_received",
+            "created_at": "2026-12-11T00:00:00Z",
+            "updated_at": "2026-12-11T00:00:00Z",
+        },
+    }) == "processed"
+    assert deliver({
+        "id": "msg_resolution_customer_case_decided",
+        "type": "resolution_center_case.decided",
+        "data": {
+            "id": "reso_resolution_customer",
+            "payment": {"id": "pay_resolution_customer"},
+            "amount": 20,
+            "currency": "usd",
+            "status": "closed",
+            "outcome": "customer_won",
+            "refund": "merchant",
+            "reason": "product_not_received",
+            "created_at": "2026-12-11T00:00:00Z",
+            "closed_at": "2026-12-12T00:00:00Z",
+            "updated_at": "2026-12-12T00:00:00Z",
+        },
+    }) == "processed"
+    with connect() as conn:
+        assert conn.execute("SELECT status FROM billing_orders WHERE id=?", (order_id,)).fetchone()["status"] == "disputed"
+        assert conn.execute("SELECT status FROM billing_entitlements WHERE source_membership_id='mem_resolution_customer'").fetchone()["status"] == "suspended"
+
+    assert deliver({
+        "id": "msg_resolution_customer_refund",
+        "type": "refund.updated",
+        "data": {
+            "id": "ref_resolution_customer",
+            "payment_id": "pay_resolution_customer",
+            "amount": {"amount": "20.00", "currency": "usd", "decimals": 2},
+            "status": "succeeded",
+        },
+    }) == "processed"
+    with connect() as conn:
+        order = conn.execute("SELECT status FROM billing_orders WHERE id=?", (order_id,)).fetchone()
+        entitlement = conn.execute(
+            "SELECT status FROM billing_entitlements WHERE source_membership_id='mem_resolution_customer'"
+        ).fetchone()
+        entry = conn.execute(
+            "SELECT status FROM finance_journal_entries WHERE workspace_id=? AND source_type='whop_payment'",
+            (workspace_id,),
+        ).fetchone()
+        case = conn.execute(
+            "SELECT outcome,refund,status FROM billing_resolution_cases WHERE id='reso_resolution_customer'"
+        ).fetchone()
+    assert order["status"] == "refunded"
+    assert entitlement["status"] == "inactive"
+    assert entry["status"] == "reversed"
+    assert case["outcome"] == "customer_won" and case["refund"] == "merchant" and case["status"] == "closed"
+    exported = client.get(f"/api/workspaces/{workspace_id}/export").json()
+    assert any(item["id"] == "reso_resolution_customer" for item in exported["billing_resolution_cases"])
+    assert any(item["order_id"] == order_id for item in exported["billing_refunds"])
+
+def test_whop_membership_cancel_at_period_end_event_preserves_access_until_deactivated(client, monkeypatch):
+    from app import main as main_module
+    registered = register(client, "membership-cancel-schedule@example.com")
+    workspace_id = registered["workspace_id"]
+    with connect() as conn:
+        user_id = conn.execute(
+            "SELECT id FROM users WHERE email='membership-cancel-schedule@example.com'"
+        ).fetchone()["id"]
+    order_id = str(uuid.uuid4())
+    with connect() as conn:
+        conn.execute(
+            "INSERT INTO billing_orders(id,workspace_id,user_id,order_type,product_key,amount_minor,currency,credit_units,status,idempotency_key,metadata_json,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,0,'USD',0,'checkout_created',?,'{}','2026-12-10','2026-12-10')",
+            (order_id, workspace_id, user_id, "subscription", "founder_monthly", "membership-cancel-schedule-order"),
+        )
+
+    def deliver(event):
+        monkeypatch.setattr(main_module, "verify_whop_webhook", lambda raw, headers: event)
+        response = client.post(
+            "/api/webhooks/whop", content=b"signed-test-event", headers={"webhook-id": event["id"]}
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["outcome"]
+
+    assert deliver({
+        "id": "msg_cancel_schedule_payment",
+        "type": "payment.succeeded",
+        "data": {
+            "id": "pay_cancel_schedule",
+            "amount": "20.00",
+            "currency": "usd",
+            "decimals": 2,
+            "membership_id": "mem_cancel_schedule",
+            "metadata": {"mifounders_order_id": order_id},
+        },
+    }) == "processed"
+    assert deliver({
+        "id": "msg_cancel_schedule_membership",
+        "type": "membership.activated",
+        "data": {
+            "id": "mem_cancel_schedule",
+            "status": "active",
+            "cancel_at_period_end": False,
+            "metadata": {"mifounders_order_id": order_id},
+            "created_at": "2026-12-10T00:00:00Z",
+        },
+    }) == "processed"
+    assert deliver({
+        "id": "msg_cancel_schedule_true",
+        "type": "membership.cancel_at_period_end_changed",
+        "data": {
+            "id": "mem_cancel_schedule",
+            "cancel_at_period_end": True,
+            "cancels_at": "2027-01-10T00:00:00Z",
+            "updated_at": "2026-12-12T00:00:00Z",
+        },
+    }) == "processed"
+    entitlement = client.get("/api/billing/entitlements", params={"workspace_id": workspace_id})
+    assert entitlement.status_code == 200
+    assert entitlement.json()[0]["status"] == "active"
+    assert entitlement.json()[0]["cancel_at_period_end"] in (1, True)
+    assert entitlement.json()[0]["cancels_at"] == "2027-01-10T00:00:00Z"
+    exported = client.get(f"/api/workspaces/{workspace_id}/export").json()
+    assert any(item["membership_id"] == "mem_cancel_schedule" and item["cancel_at_period_end"] in (1, True) for item in exported["billing_subscription_cancellation_state"])
+
+    assert deliver({
+        "id": "msg_cancel_schedule_false",
+        "type": "membership.cancel_at_period_end_changed",
+        "data": {
+            "id": "mem_cancel_schedule",
+            "cancel_at_period_end": False,
+            "cancels_at": None,
+            "updated_at": "2026-12-13T00:00:00Z",
+        },
+    }) == "processed"
+    entitlement = client.get("/api/billing/entitlements", params={"workspace_id": workspace_id})
+    assert entitlement.json()[0]["status"] == "active"
+    assert entitlement.json()[0]["cancel_at_period_end"] in (0, False)
+    assert entitlement.json()[0]["cancels_at"] is None
+
+    assert deliver({
+        "id": "msg_cancel_schedule_deactivated",
+        "type": "membership.deactivated",
+        "data": {
+            "id": "mem_cancel_schedule",
+            "status": "cancelled",
+            "metadata": {"mifounders_order_id": order_id},
+            "updated_at": "2026-12-14T00:00:00Z",
+        },
+    }) == "processed"
+    entitlement = client.get("/api/billing/entitlements", params={"workspace_id": workspace_id})
+    assert entitlement.json()[0]["status"] == "inactive"
+    assert entitlement.json()[0]["cancel_at_period_end"] in (0, False)
+
+def test_whop_payment_canceled_marks_unpaid_checkout_failed(client, monkeypatch):
+    from app import main as main_module
+    registered = register(client, "payment-canceled@example.com")
+    workspace_id = registered["workspace_id"]
+    with connect() as conn:
+        user_id = conn.execute(
+            "SELECT id FROM users WHERE email='payment-canceled@example.com'"
+        ).fetchone()["id"]
+    order_id = str(uuid.uuid4())
+    with connect() as conn:
+        conn.execute(
+            "INSERT INTO billing_orders(id,workspace_id,user_id,order_type,product_key,amount_minor,currency,credit_units,status,idempotency_key,metadata_json,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,0,'USD',0,'checkout_created',?,'{}','2026-12-10','2026-12-10')",
+            (order_id, workspace_id, user_id, "service", "founder_match", "payment-canceled-order"),
+        )
+
+    event = {
+        "id": "msg_payment_canceled",
+        "type": "payment.canceled",
+        "data": {
+            "id": "pay_canceled",
+            "status": "canceled",
+            "metadata": {"mifounders_order_id": order_id},
+        },
+    }
+    monkeypatch.setattr(main_module, "verify_whop_webhook", lambda raw, headers: event)
+    response = client.post(
+        "/api/webhooks/whop", content=b"signed-test-event", headers={"webhook-id": event["id"]}
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["outcome"] == "processed"
+    with connect() as conn:
+        order = conn.execute(
+            "SELECT status,failure_code FROM billing_orders WHERE id=?", (order_id,)
+        ).fetchone()
+        journal_count = conn.execute(
+            "SELECT COUNT(*) AS n FROM finance_journal_entries WHERE source_id=?", (order_id,)
+        ).fetchone()["n"]
+    assert order["status"] == "failed"
+    assert order["failure_code"] == "payment_canceled"
+    assert journal_count == 0
+
+def test_workspace_export_includes_finance_and_model_usage_records(client):
+    import hashlib
+    from app.db import connect
+
+    registered = register(client, "export-finance-" + uuid.uuid4().hex + "@example.com")
+    workspace_id = registered["workspace_id"]
+    user_id = client.get("/api/auth/me").json()["user"]["id"]
+    suffix = uuid.uuid4().hex[:10]
+    now = "2026-12-30T00:00:00Z"
+    debit_id, credit_id = "acct-export-debit-" + suffix, "acct-export-credit-" + suffix
+    entry_id, model_id, price_id, request_id = (
+        "entry-export-" + suffix, "model-export-" + suffix,
+        "price-export-" + suffix, "request-export-" + suffix
+    )
+    with connect() as conn:
+        conn.execute("INSERT INTO finance_accounts(id,workspace_id,code,name,account_type,currency,is_system,status,created_at) VALUES(?,?,?,?,?,'USD',0,'active',?)",
+                     (debit_id, workspace_id, "QA-D-" + suffix, "Export QA debit", "asset", now))
+        conn.execute("INSERT INTO finance_accounts(id,workspace_id,code,name,account_type,currency,is_system,status,created_at) VALUES(?,?,?,?,?,'USD',0,'active',?)",
+                     (credit_id, workspace_id, "QA-C-" + suffix, "Export QA credit", "revenue", now))
+        conn.execute("INSERT INTO finance_journal_entries(id,workspace_id,source_type,source_id,idempotency_key,description,payload_sha256,currency,status,effective_at,posted_at,posted_by) VALUES(?,?,?,?,?,?,?,'USD','posted',?,?,?)",
+                     (entry_id, workspace_id, "export_test", entry_id, "export-test-" + suffix, "Export QA journal", hashlib.sha256(entry_id.encode()).hexdigest(), now, now, user_id))
+        conn.execute("INSERT INTO finance_journal_lines(id,entry_id,workspace_id,account_id,currency,debit_minor,credit_minor,memo) VALUES(?,?,?,?,'USD',100,0,'debit')",
+                     ("line-debit-" + suffix, entry_id, workspace_id, debit_id))
+        conn.execute("INSERT INTO finance_journal_lines(id,entry_id,workspace_id,account_id,currency,debit_minor,credit_minor,memo) VALUES(?,?,?,?,'USD',0,100,'credit')",
+                     ("line-credit-" + suffix, entry_id, workspace_id, credit_id))
+        conn.execute("INSERT INTO model_catalog(id,provider,model_name,model_tier,input_enabled,output_enabled,status,data_policy,created_at) VALUES(?,'test',?,'economy',1,1,'disabled','test',?)",
+                     (model_id, "export-fixture-" + suffix, now))
+        conn.execute("INSERT INTO model_price_versions(id,model_id,currency,input_micro_usd_per_million,output_micro_usd_per_million,cached_input_micro_usd_per_million,effective_from,source_url,created_at) VALUES(?,?,'USD',1,1,0,?,'test://export-fixture',?)",
+                     (price_id, model_id, now, now))
+        conn.execute("INSERT INTO ai_model_requests(id,idempotency_key,request_sha256,workspace_id,user_id,model_id,price_version_id,task_class,status,input_tokens,output_token_cap,actual_input_tokens,actual_output_tokens,estimated_micro_usd,actual_micro_usd,provider_request_id,created_at,settled_at) VALUES(?,?,?,?,?,?,?,'export_test','succeeded',10,10,10,5,15,15,?,?,?)",
+                     (request_id, "export-request-" + suffix, hashlib.sha256(request_id.encode()).hexdigest(), workspace_id, user_id, model_id, price_id, "provider-export-" + suffix, now, now))
+        conn.execute("INSERT INTO ai_usage_settlements(id,request_id,provider_receipt_id,input_tokens,output_tokens,actual_micro_usd,price_version_id,reconciled,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                     ("settle-" + suffix, request_id, "receipt-" + suffix, 10, 5, 15, price_id, 1, now))
+        conn.execute("INSERT INTO ai_cost_budgets(id,scope_type,scope_id,period_type,period_start,currency,limit_micro_usd,reserved_micro_usd,spent_micro_usd,status,updated_at) VALUES(?,'workspace',?,'daily',?,'USD',1000,0,15,'active',?)",
+                     ("budget-" + suffix, workspace_id, "2099-12-30-" + suffix, now))
+
+    exported = client.get(f"/api/workspaces/{workspace_id}/export")
+    assert exported.status_code == 200, exported.text
+    data = exported.json()
+    assert data["format"] == "mifounders-workspace-export-v2"
+    assert any(row["id"] == entry_id for row in data["finance_journal_entries"])
+    assert any(row["id"] == debit_id for row in data["finance_accounts"])
+    assert len([row for row in data["finance_journal_lines"] if row["entry_id"] == entry_id]) == 2
+    assert any(row["id"] == request_id for row in data["ai_model_requests"])
+    assert any(row["id"] == model_id for row in data["model_catalog"])
+    assert any(row["id"] == price_id for row in data["model_price_versions"])
+    assert any(row["request_id"] == request_id for row in data["ai_usage_settlements"])
+    assert any(row["id"] == "budget-" + suffix for row in data["ai_cost_budgets"])
+
+
+def test_workspace_export_requires_owner_or_admin_role(client):
+    owner=register(client)
+    workspace_id=owner["workspace_id"]
+    from app.db import connect
+    with connect() as db:
+        organization_id=db.execute("SELECT organization_id FROM workspaces WHERE id=?",(workspace_id,)).fetchone()["organization_id"]
+    for role,expected in (("member",403),("viewer",403),("admin",200)):
+        with TestClient(app) as role_client:
+            register(role_client,f"workspace-export-{role}@example.com")
+            user_id=role_client.get("/api/auth/me").json()["user"]["id"]
+            with connect() as db:
+                db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,?)",(user_id,organization_id,role))
+            assert role_client.get(f"/api/workspaces/{workspace_id}/export").status_code==expected
+    assert client.get(f"/api/workspaces/{workspace_id}/export").status_code==200
 
 
 def test_finance_chart_ledger_journal_detail_and_trial_balance(client):
