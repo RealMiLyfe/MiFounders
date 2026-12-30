@@ -437,3 +437,6 @@ tr:hover td{background:#f9fcfb}
 .mf-venture-evidence-card .panel-head small{color:var(--muted);font-size:11px}
 .mf-venture-section .record>div strong,.mf-venture-section .record>div small{display:block;line-height:1.4}
 .mf-venture-section .record>div small{margin-top:4px}
+.mf-venture-experiment .panel-head>div{display:grid;gap:4px;min-width:0}
+.mf-venture-experiment .panel-head strong,.mf-venture-experiment .panel-head small{display:block;line-height:1.4;overflow-wrap:anywhere}
+.mf-venture-experiment .panel-head small{font-size:11px;color:var(--muted)}
