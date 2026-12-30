@@ -564,7 +564,19 @@ def main():
                     page.wait_for_timeout(250)
                     page.locator("#sidebar").evaluate("(element) => element.classList.remove('open')")
                     page.locator("#scrim").evaluate("(element) => element.classList.remove('show')")
-                    overflow = page.evaluate("({width: document.documentElement.scrollWidth, viewport: window.innerWidth})")
+                    overflow = page.evaluate("""() => {
+                        const viewport = window.innerWidth;
+                        const offenders = [...document.querySelectorAll('body *')].map(element => {
+                            const rect = element.getBoundingClientRect();
+                            const style = getComputedStyle(element);
+                            return {tag:element.tagName,id:element.id,cls:typeof element.className==='string'?element.className:'',
+                                left:Math.round(rect.left),right:Math.round(rect.right),width:Math.round(rect.width),
+                                scrollWidth:element.scrollWidth,clientWidth:element.clientWidth,position:style.position,
+                                text:(element.innerText||'').slice(0,90)};
+                        }).filter(item => item.right > viewport + 1 || item.left < -1)
+                          .sort((a,b)=>b.right-a.right).slice(0,18);
+                        return {width:document.documentElement.scrollWidth,viewport,offenders};
+                    }""")
                     assert overflow["width"] <= overflow["viewport"] + 1, (
                         f"Horizontal overflow in {division_id} at {viewport_name}: {overflow}"
                     )
