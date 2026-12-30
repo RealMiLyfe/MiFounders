@@ -653,6 +653,7 @@ def main():
             assert len(invitation) == 1 and invitation[0]["email"] == "qa-invitee@example.test"
             page.locator(f'[data-invite-accept="{invitation[0]["id"]}"]').click()
             page.locator(".panel-title").filter(has_text="Team & access").wait_for()
+            wait_for(lambda: page.locator("#workspace-select").input_value() == invitation[0]["workspace_id"], "invited workspace selection")
             navigate_division(page, "legal-governance")
             approvals=page.evaluate("fetch('/api/approvals?workspace_id='+document.querySelector('#workspace-select').value).then(r=>r.json())")
             sop_approval=next((item for item in approvals if item.get('action')=='sop.publish' and item.get('status')=='pending'),None)
@@ -666,7 +667,6 @@ def main():
             wait_for(lambda: page.evaluate("(businessId)=>fetch('/api/businesses?workspace_id='+document.querySelector('#workspace-select').value).then(r=>r.json()).then(rows=>rows.some(x=>x.id===businessId&&x.stage==='validating'))",venture_business_id), "approved Venture Studio stage transition")
             print("PASS: SOP publication and Venture Studio stage changes require separate independent admin approvals")
             page.get_by_text("qa-invitee@example.test").wait_for()
-            wait_for(lambda: page.locator("#workspace-select").input_value() == invitation[0]["workspace_id"], "invited workspace selection")
             navigate_division(page, "ai-workforce")
             page.get_by_role("heading", name="QA Planning Role").wait_for()
             page.once("dialog", lambda dialog: dialog.accept("Reviewed scope and wording; no execution permission granted."))
