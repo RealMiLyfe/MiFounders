@@ -56,3 +56,11 @@ jobs:
         run: docker compose --env-file staging.env.example -f compose.yaml config --quiet
       - name: Build application and worker container
         run: docker build --pull -t mifounders-ci:${{ github.sha }} .
+      - name: Upload Founder HQ visual evidence
+        if: always() && hashFiles('artifacts/fhq001-board23-*.png') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fhq001-board23-visual-evidence-${{ github.sha }}
+          path: artifacts/fhq001-board23-*.png
+          if-no-files-found: error
+          retention-days: 14
