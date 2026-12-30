@@ -3082,8 +3082,7 @@ def test_finance_chart_ledger_journal_detail_and_trial_balance(client):
     trial=client.get("/api/finance/trial-balance",params={"workspace_id":workspace_id})
     assert trial.status_code==200
     assert trial.json()["balanced"] is True
-    assert trial.json()["total_debits_minor"]==12500
-    assert trial.json()["total_credits_minor"]==12500
+    assert trial.json()["currency_totals"]==[{"currency":"USD","total_debits_minor":12500,"total_credits_minor":12500,"balanced":True}]
     account_rows=client.get("/api/finance/accounts",params={"workspace_id":workspace_id}).json()
     balances={row["code"]:row["balance_minor"] for row in account_rows}
     assert balances["1000"]==12500 and balances["4000"]==12500
@@ -3100,8 +3099,7 @@ def test_finance_chart_ledger_journal_detail_and_trial_balance(client):
     assert all(row["balance_minor"]==0 for row in after_accounts)
     after_trial=client.get("/api/finance/trial-balance",params={"workspace_id":workspace_id}).json()
     assert after_trial["balanced"] is True
-    assert after_trial["total_debits_minor"]==25000
-    assert after_trial["total_credits_minor"]==25000
+    assert after_trial["currency_totals"]==[{"currency":"USD","total_debits_minor":25000,"total_credits_minor":25000,"balanced":True}]
 
 
 def test_finance_journal_api_rejects_unbalanced_entry(client):
@@ -3131,3 +3129,27 @@ def test_finance_read_apis_preserve_workspace_isolation(client):
         for endpoint in ("/api/finance/accounts","/api/finance/ledger","/api/finance/trial-balance","/api/finance/journal-entries"):
             response=client.get(endpoint,params={"workspace_id":second_workspace})
             assert response.status_code==404
+
+def test_finance_trial_balance_never_nets_different_currencies(client):
+    workspace_id=register(client)["workspace_id"]
+    usd_cash=client.post("/api/finance/accounts",json={"workspace_id":workspace_id,"code":"1000","name":"USD cash","account_type":"asset","currency":"USD"}).json()
+    usd_revenue=client.post("/api/finance/accounts",json={"workspace_id":workspace_id,"code":"4000","name":"USD revenue","account_type":"revenue","currency":"USD"}).json()
+    eur_cash=client.post("/api/finance/accounts",json={"workspace_id":workspace_id,"code":"1000","name":"EUR cash","account_type":"asset","currency":"EUR"}).json()
+    eur_revenue=client.post("/api/finance/accounts",json={"workspace_id":workspace_id,"code":"4000","name":"EUR revenue","account_type":"revenue","currency":"EUR"}).json()
+    for currency,source,cash,revenue,amount in (
+        ("USD","usd-sale",usd_cash,usd_revenue,12500),
+        ("EUR","eur-sale",eur_cash,eur_revenue,25000),
+    ):
+        posted=client.post("/api/finance/journal-entries",json={
+            "workspace_id":workspace_id,"source_type":"manual","source_id":source,"idempotency_key":source,
+            "description":"Currency-specific test entry","currency":currency,
+            "lines":[{"account_id":cash["id"],"debit_minor":amount,"credit_minor":0},
+                     {"account_id":revenue["id"],"debit_minor":0,"credit_minor":amount}]
+        })
+        assert posted.status_code==200, posted.text
+    trial=client.get("/api/finance/trial-balance",params={"workspace_id":workspace_id})
+    assert trial.status_code==200 and trial.json()["balanced"] is True
+    totals={item["currency"]:item for item in trial.json()["currency_totals"]}
+    assert totals["USD"]["total_debits_minor"]==12500
+    assert totals["EUR"]["total_debits_minor"]==25000
+    assert totals["USD"]["balanced"] is True and totals["EUR"]["balanced"] is True
