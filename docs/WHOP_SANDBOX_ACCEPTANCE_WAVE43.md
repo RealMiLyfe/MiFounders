@@ -12,6 +12,7 @@ Set these values only in the staging secret manager/environment, never in Git or
 - WHOP_ACCOUNT_ID
 - MIFOUNDERS_PUBLIC_BASE_URL — public HTTPS staging URL
 - WHOP_API_VERSION_DATE=2026-12-23
+- In the Whop sandbox dashboard, pin the sandbox API key's stored `api_version_date` to `2026-12-23` as well. The adapter sends an explicit `Api-Version-Date` header for outbound calls, but the API-key pin is separate and controls versioned webhook payloads. Verify both before webhook acceptance; see [Whop API versioning](https://docs.whop.com/developer/api/versioning).
 - WHOP_VARIANT_FOUNDER_MONTHLY
 - WHOP_VARIANT_PROFESSIONAL_MONTHLY
 - WHOP_VARIANT_BUSINESS_MONTHLY
