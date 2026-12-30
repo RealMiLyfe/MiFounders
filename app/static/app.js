@@ -213,6 +213,8 @@ function financeMoneyMinor(v){return new Intl.NumberFormat(undefined,{style:'cur
 function financeMoneyMicro(v){return new Intl.NumberFormat(undefined,{style:'currency',currency:'USD',maximumFractionDigits:6}).format((Number(v)||0)/1000000)}
 function bindFinanceTabs(){
  document.querySelectorAll('[data-finance-tab]').forEach(button=>{
+  const active=button.dataset.financeTab===state.financeTab;
+  button.classList.toggle('active',active);button.setAttribute('aria-selected',active?'true':'false');
   button.onclick=()=>{const tab=button.dataset.financeTab;if(tab==='overview'){state.financeTab='overview';state.financeEntryDetail=null;loadFinanceDashboard();}else loadFinanceSubpage(tab)};
  });
 }
