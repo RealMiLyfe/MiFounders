@@ -113,6 +113,10 @@ def test_session_inventory_rotation_and_revoke_others(client):
 
 def test_workspace_export_contains_records_without_credentials_and_is_scoped(client):
     wid=register(client)['workspace_id']
+    owner_id=client.get("/api/auth/me").json()["user"]["id"]
+    from app.db import connect
+    with connect() as db:
+        db.execute("INSERT INTO ai_cost_budgets(id,scope_type,scope_id,period_type,period_start,limit_micro_usd,updated_at) VALUES(?,?,?,?,?,?,?)",("global-user-budget","user",owner_id,"monthly","2026-12-01",1000000,"2026-12-29T00:00:00Z"))
     export_business=client.post('/api/businesses',json={'workspace_id':wid,'name':'Export Venture','description':'Test'}).json()
     client.post(f"/api/businesses/{export_business['id']}/milestones",json={'title':'Export milestone','due_date':'2027-02-01'}).raise_for_status()
     export_task=client.post('/api/tasks',json={'workspace_id':wid,'title':'Export task'}).json()
@@ -137,6 +141,7 @@ def test_workspace_export_contains_records_without_credentials_and_is_scoped(cli
     assert not {'password_hash','token_hash','sessions'} & set(data)
     assert all(isinstance(data.get(key), list) for key in ["organization_memberships","organization_invitations","agents","agent_specifications","agent_spec_versions","planning_previews","ai_planning_usage","agent_jobs","agent_job_events","agent_job_children","agent_tool_executions","ai_agent_model_outputs","finance_accounts","finance_journal_entries","finance_journal_lines","finance_audit_events","ai_model_requests","model_catalog","model_price_versions","ai_model_privacy_approvals","ai_cost_budgets","ai_cost_reservations","ai_usage_settlements","billing_orders","billing_subscriptions","billing_entitlements","billing_refunds","billing_payout_allocations","billing_payouts","billing_resolution_cases","billing_subscription_cancellation_state","ai_credit_accounts","ai_credit_events","ai_credit_reservations","ai_credit_reservation_events","ai_credit_lots","ai_credit_reservation_lot_allocations","ai_credit_lot_events","monetization_revenue_events"])
     assert any(item['table']=='whop_webhook_events' for item in data['export_exclusions'])
+    assert not any(item['scope_type']=='user' for item in data['ai_cost_budgets'])
     with TestClient(app) as outsider:
         register(outsider,'export-outsider@example.com')
         assert outsider.get(f'/api/workspaces/{wid}/export').status_code==404
