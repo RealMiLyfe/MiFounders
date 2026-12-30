@@ -392,3 +392,18 @@ tr:hover td{background:#f9fcfb}
 .fhq23-venture-detail>p{grid-column:1/-1;margin:0;color:var(--muted,#607180);font-size:14px;line-height:1.6}
 .fhq23-venture-detail .record-actions{grid-column:1/-1;display:flex;gap:10px;flex-wrap:wrap}
 @media(max-width:720px){.fhq23-subnav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.fhq23-subnav button{width:100%;text-align:left}.fhq23-venture-detail{padding:17px;grid-template-columns:minmax(0,1fr)}.fhq23-venture-detail>p,.fhq23-venture-detail .record-actions{grid-column:1}}
+
+
+/* Mobile hardening for Automation Engine workflow records and JSON editors. */
+#mf-automation-builder,#mf-division-workflow-launch,#mf-automation-job-queue{min-width:0;max-width:100%}
+#mf-automation-builder .record>div:first-child{min-width:0;flex:1 1 0;overflow-wrap:anywhere}
+#mf-automation-builder .record small{overflow-wrap:anywhere;word-break:break-word}
+#mf-automation-builder textarea,#mf-automation-builder input,#mf-automation-builder select{width:100%;min-width:0;max-width:100%}
+@media(max-width:760px){#mf-automation-builder .record{flex-wrap:wrap}#mf-automation-builder .record-actions{width:100%;min-width:0;justify-content:flex-start}#mf-automation-builder .panel-head{align-items:flex-start;gap:10px}#mf-automation-builder .panel-head>div{min-width:0;overflow-wrap:anywhere}}
+
+
+/* Mobile containment for the shared division-workflow launch form. */
+#mf-division-workflow-launch{min-width:0;width:100%;max-width:100%;box-sizing:border-box}
+#mf-division-workflow-launch form,#mf-division-workflow-launch .field{min-width:0;width:100%;max-width:100%;box-sizing:border-box}
+#mf-division-workflow-launch input,#mf-division-workflow-launch textarea,#mf-division-workflow-launch select{display:block;width:100%;min-width:0;max-width:100%;box-sizing:border-box}
+#mf-division-workflow-launch button{max-width:100%;white-space:normal}
