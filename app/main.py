@@ -1707,7 +1707,7 @@ def export_workspace(workspace_id:str,user=Depends(get_user)):
             "export_exclusions":[
                 {"table":"sessions","reason":"Authentication sessions and session tokens are never exported."},
                 {"table":"email_action_tokens","reason":"Verification and password-reset token hashes are security credentials and are never exported."},
-                {"table":"billing_provider_events","reason":"Provider-global webhook payloads have no workspace key; excluded to prevent cross-workspace data disclosure."},
+                {"table":"whop_webhook_events","reason":"Whop-global webhook payloads have no workspace key; excluded to prevent cross-workspace data disclosure."},
                 {"table":"agent_worker_heartbeats","reason":"Global worker liveness records are operational infrastructure, not workspace-owned data."},
                 {"table":"ai_cost_budgets.platform","reason":"Platform-scoped budgets are excluded; workspace, member, venture and used-agent budgets are included."}
             ],
