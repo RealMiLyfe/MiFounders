@@ -356,20 +356,27 @@ def main():
             page.get_by_text('Experiment outcome and evidence saved.').wait_for()
             page.locator('[data-mf-venture-stage-gate]').locator('textarea[name="rationale"]').fill('Founder-entered evidence supports a structured validation phase.')
             page.locator('[data-mf-venture-stage-gate] button[type="submit"]').click()
-            page.wait_for_function("""async () => {
-                const workspaceId = document.querySelector("#workspace-select")?.value;
+            venture_workspace_id = page.locator("#workspace-select").input_value()
+            page.wait_for_function("""async (workspaceId) => {
                 if (!workspaceId) return false;
                 const response = await fetch("/api/venture/assessments?workspace_id=" + encodeURIComponent(workspaceId), {cache: "no-store"});
                 if (!response.ok) return false;
                 const assessments = await response.json();
                 const assessment = assessments.find(item => item.business_name === "QA Service Venture");
-                if (assessment?.stage_gate_requests?.some(request => request.status === "pending")) {
-                    window.__mfVentureAssessmentForSmoke = assessment;
-                    return true;
-                }
-                return false;
-            }""", timeout=30000)
-            venture_assessment = page.evaluate("window.__mfVentureAssessmentForSmoke")
+                return Boolean(assessment?.stage_gate_requests?.some(request => request.status === "pending"));
+            }""", arg=venture_workspace_id, timeout=30000)
+            venture_assessment = None
+            venture_bundle = []
+            for _ in range(5):
+                venture_bundle = page.evaluate("""async (workspaceId) => {
+                    const response = await fetch("/api/venture/assessments?workspace_id=" + encodeURIComponent(workspaceId), {cache: "no-store"});
+                    return response.ok ? await response.json() : [];
+                }""", venture_workspace_id)
+                venture_assessment = next((item for item in venture_bundle if item.get("business_name") == "QA Service Venture"), None)
+                if venture_assessment and venture_assessment.get("stage_gate_requests"):
+                    break
+                page.wait_for_timeout(150)
+            assert venture_assessment and venture_assessment.get("stage_gate_requests"), f"Venture stage-gate request was not readable after persistence poll: {venture_bundle}"
             venture_stage_gate_approval_id=venture_assessment['stage_gate_requests'][0]['approval_id']
             venture_business_id=venture_assessment['business_id']
             assert venture_assessment['experiments'][0]['outcome']=='validated'
