@@ -1296,27 +1296,19 @@ document.addEventListener('change',event=>{
  if(select){state.ventureSelectedBusiness=select.value;render()}
 });
 document.addEventListener('submit',async event=>{
- const createExperiment=event.target.closest('[data-mf-venture-experiment-create]');
- const updateExperiment=event.target.closest('[data-mf-venture-experiment-update]');
  const createEvidence=event.target.closest('[data-mf-venture-evidence-create]');
  const updateEvidence=event.target.closest('[data-mf-venture-evidence-edit]');
+ const createExperiment=event.target.closest('[data-mf-venture-experiment-create]');
+ const updateExperiment=event.target.closest('[data-mf-venture-experiment-update]');
  const stageGate=event.target.closest('[data-mf-venture-stage-gate]');
- const form=createExperiment||updateExperiment||createEvidence||updateEvidence||stageGate;
+ const form=createEvidence||updateEvidence||createExperiment||updateExperiment||stageGate;
  if(!form)return;
  event.preventDefault();
  const data=new FormData(form);
  const provenance={capture_method:data.get('capture_method')||'',source_owner:data.get('source_owner')||'',consent_basis:data.get('consent_basis')||'',notes:data.get('provenance_notes')||''};
  try{
   let successMessage='';
-  if(createExperiment){
-   const body={title:data.get('title'),hypothesis:data.get('hypothesis'),method:data.get('method'),success_criteria:data.get('success_criteria'),owner_user_id:data.get('owner_user_id')||null,due_date:data.get('due_date')||null};
-   await api('/venture/assessments/'+encodeURIComponent(createExperiment.dataset.mfVentureExperimentCreate)+'/experiments',{method:'POST',body:JSON.stringify(body)});
-   successMessage='Validation experiment added.';
-  }else if(updateExperiment){
-   const body={outcome:data.get('outcome'),result_notes:data.get('result_notes')};
-   await api('/venture/experiments/'+encodeURIComponent(updateExperiment.dataset.mfVentureExperimentUpdate),{method:'PATCH',body:JSON.stringify(body)});
-   successMessage='Experiment outcome and evidence saved.';
-  }else if(createEvidence||updateEvidence){
+  if(createEvidence||updateEvidence){
    const body={title:data.get('title'),evidence_type:data.get('evidence_type'),source_name:data.get('source_name'),source_reference:data.get('source_reference')||'',source_url:data.get('source_url')||'',summary:data.get('summary'),experiment_id:data.get('experiment_id')||null,observed_at:data.get('observed_at')||null,checksum_sha256:data.get('checksum_sha256')||null,provenance};
    if(createEvidence){
     await api('/venture/assessments/'+encodeURIComponent(createEvidence.dataset.mfVentureEvidenceCreate)+'/evidence',{method:'POST',body:JSON.stringify(body)});
@@ -1325,6 +1317,14 @@ document.addEventListener('submit',async event=>{
     await api('/venture/evidence/'+encodeURIComponent(updateEvidence.dataset.mfVentureEvidenceEdit),{method:'PATCH',body:JSON.stringify(body)});
     successMessage='Evidence draft updated.';
    }
+  }else if(createExperiment){
+   const body={title:data.get('title'),hypothesis:data.get('hypothesis'),method:data.get('method'),success_criteria:data.get('success_criteria'),owner_user_id:data.get('owner_user_id')||null,due_date:data.get('due_date')||null};
+   await api('/venture/assessments/'+encodeURIComponent(createExperiment.dataset.mfVentureExperimentCreate)+'/experiments',{method:'POST',body:JSON.stringify(body)});
+   successMessage='Validation experiment added.';
+  }else if(updateExperiment){
+   const body={outcome:data.get('outcome'),result_notes:data.get('result_notes')};
+   await api('/venture/experiments/'+encodeURIComponent(updateExperiment.dataset.mfVentureExperimentUpdate),{method:'PATCH',body:JSON.stringify(body)});
+   successMessage='Experiment outcome and evidence saved.';
   }else{
    const body={proposed_business_stage:data.get('proposed_business_stage'),rationale:data.get('rationale'),evidence_ids:data.getAll('evidence_ids')};
    await api('/venture/assessments/'+encodeURIComponent(stageGate.dataset.mfVentureStageGate)+'/stage-gates',{method:'POST',body:JSON.stringify(body)});
