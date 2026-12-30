@@ -174,7 +174,7 @@ def main():
             if "Email verified" not in page.locator("#action-result").inner_text():
                 raise AssertionError(f"Verification link rejected: {page.locator('#action-result').inner_text()}")
             page.wait_for_url(base + "/")
-            page.get_by_role("heading", name="Good to have you here, QA.").wait_for()
+            page.get_by_role("heading", name="Good morning, QA.").wait_for()
             print("PASS: browser registration, verification gate, local SMTP delivery, and one-time verification link")
 
             page.locator("#signout").click()
@@ -194,7 +194,7 @@ def main():
             page.locator("#auth-email").fill("qa-founder@example.test")
             page.locator("#auth-password").fill("Reset-QA-Strong-Password-456!")
             page.locator("#auth-form button[type=submit]").click()
-            page.get_by_role("heading", name="Good to have you here, QA.").wait_for()
+            page.get_by_role("heading", name="Good morning, QA.").wait_for()
             assert len(captured_messages(smtp)) >= 3, "Password-change notification was not sent to the local capture sink"
             print("PASS: browser password-reset request, one-time reset, revoked session, re-login, and local change notice")
 
@@ -204,7 +204,7 @@ def main():
                 db.execute("INSERT INTO users(id,email,name,password_hash,created_at,email_verified_at) VALUES(?,?,?,?,?,NULL)", (member_id,"team-member@example.test","QA Team Member","not-a-login-hash","2026-12-08T00:00:00+00:00"))
                 db.execute("INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,'member')", (member_id,owner[1]))
             page.reload(wait_until="networkidle")
-            page.get_by_role("heading", name="Good to have you here, QA.").wait_for()
+            page.get_by_role("heading", name="Good morning, QA.").wait_for()
             page.locator('#command-form [name="objective"]').fill("Publish a local home-cleaning service launch plan")
             page.locator('#command-form button[type="submit"]').click()
             page.locator(".planning-preview").wait_for()
@@ -558,7 +558,7 @@ def main():
             page.get_by_role("button", name="Verify email").click()
             page.get_by_text("Email verified. You can return to MiFounders.").wait_for()
             page.wait_for_url(base + "/")
-            page.get_by_role("heading", name="Good to have you here, QA.").wait_for()
+            page.get_by_role("heading", name="Good morning, QA.").wait_for()
             page.locator('[data-division="legal-governance"]').click()
             page.get_by_text("Invitations for you").wait_for()
             invitation = page.evaluate("fetch('/api/invitations').then(r => r.json())")
