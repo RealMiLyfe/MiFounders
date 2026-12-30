@@ -2011,7 +2011,7 @@ def review_venture_evidence(evidence_id:str,body:VentureEvidenceReviewIn,user=De
         ws=member_workspace(conn,user["id"],row["workspace_id"]); owner_required(ws)
         if _venture_pending_stage_gate(conn,row["assessment_id"]): raise HTTPException(409,"Evidence is locked while stage-gate review is pending")
         if row["status"]!="pending_review": raise HTTPException(409,"Evidence is not awaiting review")
-        if row["submitted_by"]==user["id"]: raise HTTPException(403,"The evidence submitter cannot review their own evidence")
+        if row["submitted_by"]==user["id"] or row["created_by"]==user["id"]: raise HTTPException(403,"The evidence author or submitter cannot review their own evidence")
         stamp=now()
         conn.execute("""UPDATE venture_evidence SET status=?,reviewed_by=?,reviewed_at=?,review_notes=?,updated_by=?,updated_at=?
           WHERE id=? AND status='pending_review'""",
@@ -2120,17 +2120,22 @@ def request_venture_stage_gate(assessment_id: str,body: VentureStageGateIn,user=
         allowed={"idea":{"validating","paused"},"validating":{"building","paused"},"building":{"launched","paused"},"paused":{"validating","building"},"launched":set()}
         if body.proposed_business_stage not in allowed.get(assessment["business_stage"],set()):
             raise HTTPException(409,f"Stage transition from {assessment['business_stage']} to {body.proposed_business_stage} is not allowed")
+        accepted=[]
         if evidence_ids:
             placeholders=",".join("?" for _ in evidence_ids)
-            accepted=many(conn,f"SELECT id FROM venture_evidence WHERE workspace_id=? AND assessment_id=? AND status='accepted' AND id IN ({placeholders})",
+            accepted=many(conn,f"SELECT id,experiment_id FROM venture_evidence WHERE workspace_id=? AND assessment_id=? AND status='accepted' AND id IN ({placeholders})",
                           (assessment["workspace_id"],assessment_id,*evidence_ids))
             if {item["id"] for item in accepted}!=set(evidence_ids):
                 raise HTTPException(409,"Every attached stage-gate evidence record must be independently accepted for this assessment")
         if body.proposed_business_stage in {"building","launched"}:
             if not evidence_ids:
                 raise HTTPException(409,"Attach at least one independently accepted evidence record before requesting a build or launch stage")
-            if not one(conn,"SELECT id FROM venture_experiments WHERE assessment_id=? AND workspace_id=? AND outcome='validated'",(assessment_id,assessment["workspace_id"])):
+            validated_experiments=many(conn,"SELECT id FROM venture_experiments WHERE assessment_id=? AND workspace_id=? AND outcome='validated'",(assessment_id,assessment["workspace_id"]))
+            validated_ids={item["id"] for item in validated_experiments}
+            if not validated_ids:
                 raise HTTPException(409,"Complete at least one validated experiment before requesting a build or launch stage")
+            if not any(item["experiment_id"] in validated_ids for item in accepted):
+                raise HTTPException(409,"At least one attached accepted evidence record must be linked to a validated experiment")
         approval_id=uid(); request_id=uid(); stamp=now()
         summary=(f"Venture stage gate: {assessment['title']} — {assessment['business_stage']} → {body.proposed_business_stage}. "
           f"Problem: {assessment['customer_problem'][:180]}. Customer: {assessment['target_customer'][:120]}. "
