@@ -348,3 +348,10 @@ tr:hover td{background:#f9fcfb}
 #mf-automation-builder .record small{overflow-wrap:anywhere;word-break:break-word}
 #mf-automation-builder textarea,#mf-automation-builder input,#mf-automation-builder select{width:100%;min-width:0;max-width:100%}
 @media(max-width:760px){#mf-automation-builder .record{flex-wrap:wrap}#mf-automation-builder .record-actions{width:100%;min-width:0;justify-content:flex-start}#mf-automation-builder .panel-head{align-items:flex-start;gap:10px}#mf-automation-builder .panel-head>div{min-width:0;overflow-wrap:anywhere}}
+
+
+/* Mobile containment for the shared division-workflow launch form. */
+#mf-division-workflow-launch{min-width:0;width:100%;max-width:100%;box-sizing:border-box}
+#mf-division-workflow-launch form,#mf-division-workflow-launch .field{min-width:0;width:100%;max-width:100%;box-sizing:border-box}
+#mf-division-workflow-launch input,#mf-division-workflow-launch textarea,#mf-division-workflow-launch select{display:block;width:100%;min-width:0;max-width:100%;box-sizing:border-box}
+#mf-division-workflow-launch button{max-width:100%;white-space:normal}
