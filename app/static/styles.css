@@ -344,11 +344,12 @@ tr:hover td{background:#f9fcfb}
 
 /* Financial Command P0 subviews */
 .mf-finance-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}
-.mf-finance-tab{appearance:none;border:1px solid var(--border,#e3eaed);background:#fff;color:var(--slate,#607180);border-radius:10px;padding:10px 14px;font-weight:600;font-size:13px;line-height:1.2;font-family:inherit;cursor:pointer}
+.mf-finance-tab{appearance:none;border:1px solid var(--border,#e3eaed);background:#fff;color:var(--slate,#607180);border-radius:10px;padding:10px 14px;min-height:44px;font-weight:600;font-size:13px;line-height:1.2;font-family:inherit;cursor:pointer}
 .mf-finance-tab:hover{border-color:var(--teal,#148a83);color:var(--navy,#102638)}
 .mf-finance-tab.active{background:var(--navy,#102638);border-color:var(--navy,#102638);color:#fff}
 .mf-finance-subpanel{margin-top:18px;padding:16px}
 .mf-finance-subpanel form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}
 .mf-finance-subpanel form .field{min-width:0}
+.mf-finance-subpanel input,.mf-finance-subpanel select,.mf-finance-subpanel form button,.mf-finance-subpanel .record-actions .button{min-height:44px}
 .mf-finance-subpanel form button{align-self:end;justify-self:start}
 @media(max-width:700px){.mf-finance-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.mf-finance-tab{min-width:0;padding:10px 8px}.mf-finance-subpanel form{grid-template-columns:minmax(0,1fr)}}
