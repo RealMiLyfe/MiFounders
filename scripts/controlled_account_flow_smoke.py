@@ -101,7 +101,7 @@ def navigate_division(page, division_id):
     """Navigate reliably in both desktop and collapsed mobile navigation."""
     nav = page.locator(f'[data-division="{division_id}"]')
     sidebar_classes = page.locator("#sidebar").get_attribute("class") or ""
-    if "open" not in sidebar_classes.split():
+    if page.locator("#menu-toggle").is_visible() and "open" not in sidebar_classes.split():
         page.locator("#menu-toggle").click()
     page.locator(".nav-list").evaluate("(el) => { el.scrollTop = el.scrollHeight; }")
     nav.click()
