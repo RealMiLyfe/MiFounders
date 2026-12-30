@@ -2707,10 +2707,27 @@ def test_venture_evidence_register_provenance_review_hash_chain_and_stage_gate(c
         assert accepted.status_code==200,accepted.text
         assert accepted.json()["status"]=="accepted"
 
+        unlinked=client.post(f"/api/venture/assessments/{assessment_id}/evidence",json={
+            "title":"Unlinked background research","evidence_type":"market_research",
+            "source_name":"Market research digest","source_reference":"MARKET-2026-002",
+            "summary":"A background market note without an experiment link."
+        })
+        assert unlinked.status_code==201,unlinked.text
+        unlinked_id=unlinked.json()["id"]
+        assert client.post(f"/api/venture/evidence/{unlinked_id}/submit").status_code==200
+        unlinked_review=reviewer.post(f"/api/venture/evidence/{unlinked_id}/review",json={
+            "decision":"accepted","reason":"Source and summary are adequate for background context."
+        })
+        assert unlinked_review.status_code==200,unlinked_review.text
+
         no_evidence_gate=client.post(f"/api/venture/assessments/{assessment_id}/stage-gates",json={
             "proposed_business_stage":"building","rationale":"Request a build stage without attaching evidence.","evidence_ids":[]
         })
         assert no_evidence_gate.status_code==409,no_evidence_gate.text
+        unlinked_gate=client.post(f"/api/venture/assessments/{assessment_id}/stage-gates",json={
+            "proposed_business_stage":"building","rationale":"Try to build using unlinked background evidence.","evidence_ids":[unlinked_id]
+        })
+        assert unlinked_gate.status_code==409,unlinked_gate.text
         gate=client.post(f"/api/venture/assessments/{assessment_id}/stage-gates",json={
             "proposed_business_stage":"building","rationale":"The accepted research and validated experiment support a controlled build.","evidence_ids":[evidence_id]
         })
@@ -2724,7 +2741,7 @@ def test_venture_evidence_register_provenance_review_hash_chain_and_stage_gate(c
     listed=client.get("/api/venture/assessments",params={"workspace_id":workspace_id})
     assert listed.status_code==200,listed.text
     venture=next(item for item in listed.json() if item["id"]==assessment_id)
-    evidence=venture["evidence"][0]
+    evidence=next(item for item in venture["evidence"] if item["id"]==evidence_id)
     assert evidence["status"]=="accepted"
     assert evidence["provenance"]["capture_method"]=="Structured interview notes"
     assert [event["event_type"] for event in evidence["events"]]==["created","updated","submitted","accepted"]
@@ -2750,8 +2767,8 @@ def test_venture_evidence_register_provenance_review_hash_chain_and_stage_gate(c
     exported=client.get(f"/api/workspaces/{workspace_id}/export")
     assert exported.status_code==200,exported.text
     bundle=exported.json()
-    assert bundle["venture_evidence"][0]["id"]==evidence_id
-    assert len(bundle["venture_evidence_events"])==4
+    assert next(item for item in bundle["venture_evidence"] if item["id"]==evidence_id)["id"]==evidence_id
+    assert len(bundle["venture_evidence_events"])==7
     assert json.loads(bundle["venture_stage_gate_requests"][0]["evidence_ids_json"])==[evidence_id]
 
     outsider=TestClient(app)
